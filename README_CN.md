@@ -78,13 +78,19 @@
        pull_policy: always
        restart: unless-stopped
        ports:
+         # 默认仅监听本机回环，供宝塔 Nginx 反代；如需 IP 直连改为 "8080:8080"
          - "127.0.0.1:8080:8080"
        volumes:
+         # 全部数据（应用、密钥、PostgreSQL、Redis）均在此目录；冒号后 :/data 勿改
          - /www/wwwroot/sub2apipro:/data
        environment:
          - TZ=Asia/Shanghai
-         - ADMIN_EMAIL=admin@yourdomain.com
-         - ADMIN_PASSWORD=change_me_123456
+         # 管理员登录账号（仅首次初始化生效，留空则自动生成并打印到容器日志）
+         # 注意：必须是合法邮箱格式（含 @ 与域名，如 xxx@qq.com），不能填纯用户名（如 admin）、不能含中文或空格
+         - ADMIN_EMAIL=管理员邮箱
+         # 管理员登录密码（仅首次初始化生效，留空则自动生成并打印到容器日志）
+         # 注意：长度 8～72 位；建议用英文+数字，不要用中文/空格/#/:，也不要用 $（YAML 中 $ 会触发变量替换）
+         - ADMIN_PASSWORD=管理员密码
    ```
    - 全部数据（应用数据、自动生成的密钥、PostgreSQL、Redis）均保存在 `/www/wwwroot/sub2apipro` 单个目录中。
    - 如需外置独立数据库/Redis，只需在 `environment` 中补充 `DATABASE_HOST` / `REDIS_HOST`，容器会自动跳过内置库并直连外部集群。

@@ -74,13 +74,19 @@ The container image bundles **VSVE + embedded PostgreSQL 17 + embedded Redis** a
        pull_policy: always
        restart: unless-stopped
        ports:
+         # Loopback only by default for Nginx/Baota reverse proxy; use "8080:8080" for direct IP access
          - "127.0.0.1:8080:8080"
        volumes:
+         # Single persistent directory (app + secrets + PostgreSQL + Redis); keep ":/data" unchanged
          - /www/wwwroot/sub2apipro:/data
        environment:
          - TZ=Asia/Shanghai
-         - ADMIN_EMAIL=admin@yourdomain.com
-         - ADMIN_PASSWORD=change_me_123456
+         # Admin login email (first boot only; omit to auto-generate in container logs)
+         # Rules: valid email format required (e.g. you@example.com); plain usernames like "admin" or spaces are rejected
+         - ADMIN_EMAIL=admin@example.com
+         # Admin login password (first boot only; omit to auto-generate in container logs)
+         # Rules: 8-72 bytes; use ASCII letters/digits; avoid spaces, "#", ":", and "$" ("$" triggers Compose variable interpolation)
+         - ADMIN_PASSWORD=ChangeMe123456
    ```
    - **Upgrade**: click **Update / Pull & Rebuild** in Baota UI — graceful shutdown flushes Redis & PostgreSQL cleanly with zero data loss.
    - **Migration**: archive `/www/wwwroot/sub2apipro`, move to any new server, paste the same 11 lines, done.
