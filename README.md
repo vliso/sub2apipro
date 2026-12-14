@@ -56,25 +56,37 @@ Each release ships complete archives for every deployment scenario plus SHA-256 
 
 > For complete step-by-step instructions (including Baota private GHCR auth, Nginx SSE reverse proxy, backups, and troubleshooting), see **[deploy/MANUAL_DEPLOY.md](./deploy/MANUAL_DEPLOY.md)** and **[README_CN.md](./README_CN.md)**.
 
-### Method A: Baota Panel Docker Compose (Recommended — 1-Click Image Update)
+### Method A: All-in-One Single-Container (Recommended — Zero `.env`, Baota Panel 1-Click Update)
 
-1. **Add Private GHCR Registry in Baota UI**:
+The container image bundles **VSVE + embedded PostgreSQL 17 + embedded Redis** and automatically generates & persists `JWT_SECRET` and `TOTP_ENCRYPTION_KEY` in `/data/app/.secrets` on first run. All state lives in one mounted folder (`/data`).
+
+1. **Add Private GHCR Registry in Baota UI** (first time only):
    - Open Baota Panel → **Docker → Registry (仓库) → Add Registry**:
      - Registry URL: `ghcr.io`
-     - Username: `<your-github-username>`
+     - Username & Namespace: `vliso` (your GitHub username)
      - Password: a GitHub Personal Access Token (classic) with `read:packages` scope.
-2. **Prepare Deployment Directory**:
-   ```bash
-   mkdir -p /opt/sub2apipro && cd /opt/sub2apipro
-   tar -xzf sub2apipro_2.1.0_docker_deploy.tar.gz --strip-components=1
-   cp .env.example .env && chmod 600 .env
+2. **Paste 11-Line Compose in Baota UI (`Docker → Compose → Edit`)**:
+   ```yaml
+   services:
+     sub2apipro:
+       image: ghcr.io/vliso/sub2apipro:latest
+       container_name: sub2apipro
+       pull_policy: always
+       restart: unless-stopped
+       ports:
+         - "127.0.0.1:8080:8080"
+       volumes:
+         - /www/wwwroot/sub2apipro:/data
+       environment:
+         - TZ=Asia/Shanghai
+         - ADMIN_EMAIL=admin@yourdomain.com
+         - ADMIN_PASSWORD=change_me_123456
    ```
-   Edit `.env` and fill in `IMAGE_REPO=ghcr.io/<your-github-username>/sub2apipro`, `IMAGE_TAG=latest` (or `2.1.0`), `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `JWT_SECRET`, `TOTP_ENCRYPTION_KEY`, `ADMIN_EMAIL`, and `ADMIN_PASSWORD`.
-3. **Deploy & Upgrade in Baota UI**:
-   - In Baota **Docker → Compose (编排) → Add Compose**, select `/opt/sub2apipro/docker-compose.bt.yml` and start.
-   - To upgrade to future releases: click **Pull Image & Rebuild (拉取镜像并重建)** in Baota UI — all data in `./data`, `./postgres_data`, and `./redis_data` is preserved automatically.
-4. **Configure HTTPS Reverse Proxy**:
-   - Create a site in Baota, enable SSL, and merge `deploy/baota/site.conf` (ensures `proxy_buffering off` for SSE streaming & WebSocket upgrades) pointing to `http://127.0.0.1:8080`.
+   - **Upgrade**: click **Update / Pull & Rebuild** in Baota UI — graceful shutdown flushes Redis & PostgreSQL cleanly with zero data loss.
+   - **Migration**: archive `/www/wwwroot/sub2apipro`, move to any new server, paste the same 11 lines, done.
+   - **External DB/Redis**: set `DATABASE_HOST` and/or `REDIS_HOST` to automatically bypass the embedded instances.
+3. **Configure HTTPS Reverse Proxy**:
+   - Create a site in Baota, enable SSL, proxy to `http://127.0.0.1:8080`, and add `proxy_buffering off;` + `proxy_read_timeout 600s;` for SSE streaming.
 
 ### Method B: Standard Docker Compose (CLI)
 

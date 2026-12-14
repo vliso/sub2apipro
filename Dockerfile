@@ -99,41 +99,30 @@ RUN --mount=type=cache,id=sub2api-gomod,target=/go/pkg/mod \
     ./cmd/server
 
 # -----------------------------------------------------------------------------
-# Stage 3: PostgreSQL Client (version-matched with docker-compose)
-# -----------------------------------------------------------------------------
-FROM ${POSTGRES_IMAGE} AS pg-client
-
-# -----------------------------------------------------------------------------
-# Stage 4: Final Runtime Image
+# Stage 3: Final All-in-One Runtime Image (embedded PostgreSQL 17 + Redis)
 # -----------------------------------------------------------------------------
 FROM ${ALPINE_IMAGE}
 
 # Labels
 LABEL maintainer="VSVE"
-LABEL description="VSVE (sub2apipro) - Unified AI Model API Gateway"
+LABEL description="VSVE (sub2apipro) - Unified AI Model API Gateway (All-in-One)"
 LABEL org.opencontainers.image.title="sub2apipro"
-LABEL org.opencontainers.image.description="VSVE (sub2apipro) - Unified AI Model API Gateway"
+LABEL org.opencontainers.image.description="VSVE (sub2apipro) - Unified AI Model API Gateway (All-in-One)"
 
-# Install runtime dependencies
+# Install runtime + embedded PostgreSQL 17 & Redis
 RUN apk add --no-cache \
     ca-certificates \
     tzdata \
+    curl \
+    openssl \
     su-exec \
-    libpq \
-    zstd-libs \
-    lz4-libs \
-    krb5-libs \
-    libldap \
-    libedit \
+    postgresql17 \
+    postgresql17-contrib \
+    postgresql17-client \
+    redis \
     && rm -rf /var/cache/apk/*
 
-# Copy pg_dump and psql from the same postgres image used in docker-compose
-# This ensures version consistency between backup tools and the database server
-COPY --from=pg-client /usr/local/bin/pg_dump /usr/local/bin/pg_dump
-COPY --from=pg-client /usr/local/bin/psql /usr/local/bin/psql
-COPY --from=pg-client /usr/local/lib/libpq.so.5* /usr/local/lib/
-
-# Create non-root user
+# Create non-root app user (postgres user is created by postgresql17 package)
 RUN addgroup -g 1000 sub2api && \
     adduser -u 1000 -G sub2api -s /bin/sh -D sub2api
 
@@ -145,20 +134,26 @@ COPY --from=backend-builder --chown=sub2api:sub2api /app/sub2apipro /app/sub2api
 RUN ln -sf /app/sub2apipro /app/sub2api
 COPY --from=backend-builder --chown=sub2api:sub2api /app/backend/resources /app/resources
 
-# Create data directory
-RUN mkdir -p /app/data && chown sub2api:sub2api /app/data
+# Create unified single-volume data directory (/data) + legacy /app/data path
+RUN mkdir -p /data/app /data/postgres /data/redis /app/data /run/postgresql && \
+    chown -R sub2api:sub2api /app /data/app /data/redis && \
+    chown -R postgres:postgres /data/postgres /run/postgresql && \
+    chmod 700 /data/postgres
 
-# Copy entrypoint script (fixes volume permissions then drops to sub2api)
+# Copy smart All-in-One entrypoint script
 COPY deploy/docker-entrypoint.sh /app/docker-entrypoint.sh
 RUN chmod +x /app/docker-entrypoint.sh
+
+# Single persistent volume (app + postgres + redis + auto-generated secrets)
+VOLUME /data
 
 # Expose port (can be overridden by SERVER_PORT env var)
 EXPOSE 8080
 
 # Health check
-HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
-    CMD wget -q -T 5 -O /dev/null http://localhost:${SERVER_PORT:-8080}/health || exit 1
+HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
+    CMD curl -f http://localhost:${SERVER_PORT:-8080}/health || exit 1
 
-# Run the application (entrypoint fixes /app/data ownership then execs as sub2api)
+# Run the application via smart All-in-One entrypoint
 ENTRYPOINT ["/app/docker-entrypoint.sh"]
 CMD ["/app/sub2apipro"]

@@ -1,42 +1,35 @@
 # =============================================================================
-# VSVE (sub2apipro) Dockerfile for GoReleaser / CI Release
+# VSVE (sub2apipro) All-in-One Dockerfile for GoReleaser / CI Release
 # =============================================================================
-# Packages the pre-built multi-arch binary with embedded frontend & pg tools.
+# Packages the pre-built multi-arch binary with embedded frontend + embedded
+# PostgreSQL 17 & Redis for zero-config single-container deployment (magpie-style).
+# Still supports external PostgreSQL / Redis automatically when DATABASE_HOST or
+# REDIS_HOST is provided.
 # =============================================================================
 
 ARG ALPINE_IMAGE=alpine:3.21
-ARG POSTGRES_IMAGE=postgres:18-alpine
-
-FROM ${POSTGRES_IMAGE} AS pg-client
 
 FROM ${ALPINE_IMAGE}
 
 LABEL maintainer="VSVE"
-LABEL description="VSVE (sub2apipro) - Unified AI Model API Gateway"
+LABEL description="VSVE (sub2apipro) - Unified AI Model API Gateway (All-in-One)"
 LABEL org.opencontainers.image.title="sub2apipro"
-LABEL org.opencontainers.image.description="VSVE (sub2apipro) - Unified AI Model API Gateway"
+LABEL org.opencontainers.image.description="VSVE (sub2apipro) - Unified AI Model API Gateway (All-in-One)"
 
-# Install runtime dependencies
+# Install runtime + embedded PostgreSQL 17 & Redis (native Alpine packages, multi-arch)
 RUN apk add --no-cache \
     ca-certificates \
     tzdata \
     curl \
+    openssl \
     su-exec \
-    libpq \
-    zstd-libs \
-    lz4-libs \
-    krb5-libs \
-    libldap \
-    libedit \
+    postgresql17 \
+    postgresql17-contrib \
+    postgresql17-client \
+    redis \
     && rm -rf /var/cache/apk/*
 
-# Copy pg_dump and psql from a version-matched PostgreSQL image so backup and
-# restore work in the runtime container without requiring Docker socket access.
-COPY --from=pg-client /usr/local/bin/pg_dump /usr/local/bin/pg_dump
-COPY --from=pg-client /usr/local/bin/psql /usr/local/bin/psql
-COPY --from=pg-client /usr/local/lib/libpq.so.5* /usr/local/lib/
-
-# Create non-root user
+# Create non-root app user (postgres user is created by postgresql17 package)
 RUN addgroup -g 1000 sub2api && \
     adduser -u 1000 -G sub2api -s /bin/sh -D sub2api
 
@@ -47,16 +40,20 @@ COPY sub2apipro /app/sub2apipro
 RUN ln -sf /app/sub2apipro /app/sub2api
 COPY --chown=sub2api:sub2api backend/resources /app/resources
 
-# Create data directory
-RUN mkdir -p /app/data && chown -R sub2api:sub2api /app
+# Create unified single-volume data directory (/data) + legacy /app/data path
+RUN mkdir -p /data/app /data/postgres /data/redis /app/data /run/postgresql && \
+    chown -R sub2api:sub2api /app /data/app /data/redis && \
+    chown -R postgres:postgres /data/postgres /run/postgresql && \
+    chmod 700 /data/postgres
 
-# Copy entrypoint script (fixes volume permissions then drops to sub2api)
+# Copy smart All-in-One entrypoint script
 COPY deploy/docker-entrypoint.sh /app/docker-entrypoint.sh
 RUN chmod +x /app/docker-entrypoint.sh
 
+VOLUME /data
 EXPOSE 8080
 
-HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
+HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
     CMD curl -f http://localhost:${SERVER_PORT:-8080}/health || exit 1
 
 ENTRYPOINT ["/app/docker-entrypoint.sh"]

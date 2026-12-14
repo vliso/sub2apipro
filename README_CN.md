@@ -56,46 +56,43 @@
 
 > 更详尽的故障排查、密钥生成、数据备份/恢复与回滚操作，请查阅 **[deploy/MANUAL_DEPLOY.md](./deploy/MANUAL_DEPLOY.md)**。
 
-### 方式一：宝塔面板 Docker UI 部署与一键更新镜像（推荐）
+### 方式一：宝塔面板极简单容器部署与一键更新（推荐，零 `.env`、零手工密钥）
+
+镜像内置 **VSVE + PostgreSQL 17 + Redis**，首次启动自动生成并持久化 `JWT_SECRET` / `TOTP_ENCRYPTION_KEY` 到 `/data/app/.secrets`，所有数据集中在一个目录，**迁移只需打包一个文件夹，更新只需在宝塔点一下更新镜像**。
 
 1. **在宝塔添加 GitHub 私有镜像仓库认证（仅首次）**
    - 登录 GitHub → `Settings → Developer settings → Personal access tokens → Tokens (classic)` → 生成勾选 **`read:packages`** 权限的 Token。
    - 登录宝塔面板 → **Docker → 仓库 → 添加仓库**：
-     - 仓库名称：`GHCR-sub2apipro`
      - 仓库地址：`ghcr.io`
-     - 用户名：你的 GitHub 用户名
+     - 仓库名：`sub2apipro`
+     - 用户名：`vliso`（你的 GitHub 用户名）
      - 密码：上面生成的 GitHub PAT
-2. **准备目录与环境变量**
-   ```bash
-   mkdir -p /opt/sub2apipro && cd /opt/sub2apipro
-   tar -xzf sub2apipro_2.1.0_docker_deploy.tar.gz --strip-components=1
-   cp .env.example .env && chmod 600 .env
+     - 命名空间：`vliso`
+2. **在宝塔 UI 直接粘贴 11 行编排并启动（无需上传压缩包、无需 `.env`）**
+   - 进入宝塔 **Docker → 容器编排 → 添加容器编排 → 编辑**，直接粘贴以下内容（只需改管理员邮箱和密码），点确定即可运行：
+   ```yaml
+   services:
+     sub2apipro:
+       image: ghcr.io/vliso/sub2apipro:latest
+       container_name: sub2apipro
+       pull_policy: always
+       restart: unless-stopped
+       ports:
+         - "127.0.0.1:8080:8080"
+       volumes:
+         - /www/wwwroot/sub2apipro:/data
+       environment:
+         - TZ=Asia/Shanghai
+         - ADMIN_EMAIL=admin@yourdomain.com
+         - ADMIN_PASSWORD=change_me_123456
    ```
-   编辑 `.env`，务必修改以下核心项：
-   ```dotenv
-   IMAGE_REPO=ghcr.io/<你的GitHub用户名>/sub2apipro
-   IMAGE_TAG=latest              # 使用 latest 方便宝塔一键拉取最新版；也可锁定 2.1.0
-   BIND_HOST=127.0.0.1           # 配合宝塔 Nginx 反代时仅监听本机回环
-   SERVER_PORT=8080
-   POSTGRES_PASSWORD=<强随机密码>
-   REDIS_PASSWORD=<强随机密码>
-   JWT_SECRET=<执行 openssl rand -hex 32 生成>
-   TOTP_ENCRYPTION_KEY=<执行 openssl rand -hex 32 生成>
-   ADMIN_EMAIL=admin@yourdomain.com
-   ADMIN_PASSWORD=<强管理员密码>
-   # 可选：开启后台检测私有仓库新版本提示
-   UPDATE_GITHUB_REPO=<你的GitHub用户名>/sub2apipro
-   UPDATE_GITHUB_TOKEN=<具备私有仓库只读权限的 PAT>
-   ```
-3. **在宝塔 UI 导入编排并启动**
-   - 进入宝塔 **Docker → 编排 → 添加编排**，选择 `/opt/sub2apipro/docker-compose.bt.yml`（自动读取同目录 `.env`），点击确定启动。
-   - 数据自动持久化在 `/opt/sub2apipro/data`、`postgres_data`、`redis_data`，容器与网络名均为独立的 `sub2apipro*`。
-4. **后续在宝塔 UI 直接一键更新镜像**
-   - 当 GitHub 私有仓库发布新版本（如 `v2.2.0`）并自动推送新镜像后：
-   - 打开宝塔 **Docker → 编排**（或 **容器**）→ 点击 **「拉取镜像 / 更新镜像并重建」**，宝塔会自动拉取最新 `ghcr.io/<用户名>/sub2apipro:latest` 并平滑重建容器，**全部配置、用户与账务数据完整保留**。
-5. **配置宝塔站点 HTTPS 反向代理**
-   - 宝塔 **网站 → 添加站点**（绑定你的域名并申请 Let's Encrypt 证书）。
-   - 参考 `deploy/baota/http.conf` 与 `deploy/baota/site.conf` 配置反代至 `http://127.0.0.1:8080`，务必保留 `proxy_buffering off;` 与 `proxy_read_timeout 600s;`，确保 SSE 流式对话与 WebSocket 正常。
+   - 全部数据（应用数据、自动生成的密钥、PostgreSQL、Redis）均保存在 `/www/wwwroot/sub2apipro` 单个目录中。
+   - 如需外置独立数据库/Redis，只需在 `environment` 中补充 `DATABASE_HOST` / `REDIS_HOST`，容器会自动跳过内置库并直连外部集群。
+3. **后续在宝塔 UI 一键更新与极简迁移**
+   - **更新**：推送新版本标签待 GitHub Actions 完成后，在宝塔 **Docker → 容器编排** 点 **「更新 / 拉取最新镜像并重建」**，容器会自动优雅落盘停库并拉起新版本，数据零丢失。
+   - **迁移**：打包 `/www/wwwroot/sub2apipro` 这一个文件夹拷到新服务器，粘贴同样 11 行 YAML 启动即可原样恢复。
+4. **配置宝塔站点 HTTPS 反向代理**
+   - 宝塔 **网站 → 添加站点**（绑定你的域名并申请 Let's Encrypt 证书），添加反向代理至 `http://127.0.0.1:8080`，在反代配置中补充 `proxy_buffering off;` 与 `proxy_read_timeout 600s;`（确保 AI 流式输出不卡顿）。
 
 ---
 
