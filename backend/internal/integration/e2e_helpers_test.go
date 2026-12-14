@@ -3,46 +3,76 @@
 package integration
 
 import (
-	"os"
-	"strings"
+	"bytes"
+	"crypto/rand"
+	"encoding/json"
+	"fmt"
+	"net/http"
 	"testing"
+	"time"
 )
 
-// =============================================================================
-// E2E Mock 模式支持
-// =============================================================================
-// 当 E2E_MOCK=true 时，使用本地 Mock 响应替代真实 API 调用。
-// 这允许在没有真实 API Key 的环境（如 CI）中验证基本的请求/响应流程。
-
-// isMockMode 检查是否启用 Mock 模式
-func isMockMode() bool {
-	return strings.EqualFold(os.Getenv("E2E_MOCK"), "true")
+// User flow tests write disposable users. Run only against a test deployment.
+func userRequest(t *testing.T, method, path, token string, payload any, data any) {
+	t.Helper()
+	var body []byte
+	var err error
+	if payload != nil {
+		body, err = json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	req, err := http.NewRequest(method, baseURL+"/api/v1"+path, bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var result struct {
+		Code   *int            `json:"code"`
+		Data   json.RawMessage `json:"data"`
+		Reason string          `json:"reason"`
+	}
+	if err = json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		t.Fatalf("%s %s HTTP %d: %v", method, path, resp.StatusCode, err)
+	}
+	if resp.StatusCode != http.StatusOK || result.Code == nil || *result.Code != 0 {
+		t.Fatalf("%s %s HTTP %d (%s)", method, path, resp.StatusCode, result.Reason)
+	}
+	if data != nil {
+		if err = json.Unmarshal(result.Data, data); err != nil {
+			t.Fatalf("%s response data: %v", path, err)
+		}
+	}
 }
 
-// skipIfNoRealAPI 如果未配置真实 API Key 且不在 Mock 模式，则跳过测试
-func skipIfNoRealAPI(t *testing.T) {
+func registerUser(t *testing.T) (string, string, string) {
 	t.Helper()
-	if isMockMode() {
-		return // Mock 模式下不跳过
-	}
-	claudeKey := strings.TrimSpace(os.Getenv(claudeAPIKeyEnv))
-	geminiKey := strings.TrimSpace(os.Getenv(geminiAPIKeyEnv))
-	if claudeKey == "" && geminiKey == "" {
-		t.Skip("未设置 API Key 且未启用 Mock 模式，跳过测试")
-	}
+	name := fmt.Sprintf("e2e_%d", time.Now().UnixNano())
+	email := name + "@example.test"
+	password := rand.Text()[:16] + "aA1!"
+	userRequest(t, http.MethodPost, "/auth/register", "", map[string]string{"email": email, "username": name, "password": password}, nil)
+	return email, name, password
 }
 
-// =============================================================================
-// API Key 脱敏（Task 6.10）
-// =============================================================================
-
-// safeLogKey 安全地记录 API Key（仅显示前 8 位）
-func safeLogKey(t *testing.T, prefix string, key string) {
+func loginUser(t *testing.T, identifier, password string) string {
 	t.Helper()
-	key = strings.TrimSpace(key)
-	if len(key) <= 8 {
-		t.Logf("%s: ***（长度: %d）", prefix, len(key))
-		return
+	var result struct {
+		AccessToken string `json:"access_token"`
 	}
-	t.Logf("%s: %s...（长度: %d）", prefix, key[:8], len(key))
+	userRequest(t, http.MethodPost, "/auth/login", "", map[string]string{"identifier": identifier, "password": password}, &result)
+	if result.AccessToken == "" {
+		t.Fatal("missing access token")
+	}
+	return result.AccessToken
 }

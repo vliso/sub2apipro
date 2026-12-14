@@ -336,7 +336,7 @@ describe('user KeysView column settings', () => {
         expect(params.has('config')).toBe(false)
       } else {
         const { config } = JSON.parse(atob(params.get('config') || '')) as { config: string }
-        const [, provider] = config.split('[model_providers.sub2api]\n')
+        const [, provider] = config.split('[model_providers.vsve]\n')
         expect(provider).toContain(`\nsupports_websockets = ${webSocket}\n`)
         expect(provider).toContain(`base_url = "${window.location.origin}"`)
         expect(provider).toContain('experimental_bearer_token = "sk-test-key"')

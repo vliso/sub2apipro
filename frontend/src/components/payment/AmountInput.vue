@@ -1,68 +1,82 @@
 <template>
   <div class="space-y-4">
-    <!-- Quick Amount Buttons -->
+    <!-- Quick amounts -->
     <div>
-      <label class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300">
-        {{ t('payment.quickAmounts') }}
-      </label>
-      <div class="grid grid-cols-3 gap-x-4 gap-y-4 pt-2">
+      <div class="mb-2.5 flex items-center justify-between gap-2">
+        <label class="text-xs font-semibold uppercase tracking-wider text-gray-900 dark:text-white">
+          {{ t('payment.quickAmounts') }}
+        </label>
+        <span class="font-mono text-[11px] text-gray-400 dark:text-dark-400">
+          {{ currencyCode }}
+        </span>
+      </div>
+
+      <div class="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
         <button
           v-for="amt in filteredAmounts"
           :key="amt"
           type="button"
           :class="[
-            'relative rounded-lg border-2 px-3 py-3 text-center font-medium transition-colors',
+            'group relative flex min-h-[68px] flex-col items-start justify-between rounded-xl border px-3.5 py-2.5 text-left transition-all',
             modelValue === amt
-              ? 'border-primary-500 bg-primary-50 text-primary-700 dark:border-primary-400 dark:bg-primary-900/40 dark:text-primary-300'
+              ? 'border-gray-950 bg-gray-50 shadow-[inset_0_0_0_1px_#09090b] dark:border-white dark:bg-dark-800 dark:shadow-[inset_0_0_0_1px_#ffffff]'
               : quoteFor(amt).percent > 0
-                ? 'border-red-200 bg-white text-gray-700 hover:border-red-300 dark:border-red-500/40 dark:bg-dark-800 dark:text-gray-200 dark:hover:border-red-400/60'
-                : 'border-gray-200 bg-white text-gray-700 hover:border-gray-300 dark:border-dark-600 dark:bg-dark-800 dark:text-gray-200 dark:hover:border-dark-500',
+                ? 'border-emerald-300/80 bg-white hover:border-gray-400 dark:border-emerald-500/35 dark:bg-dark-900 dark:hover:border-dark-500'
+                : 'border-gray-200 bg-white hover:border-gray-400 dark:border-dark-700 dark:bg-dark-900 dark:hover:border-dark-500',
           ]"
           :data-testid="`quick-amount-${amt}`"
           @click="selectAmount(amt)"
         >
-          <!-- 促销价签（单行）：仅命中档位的金额显示；红底白字、内圈点线、右侧圆孔、整体旋转 -->
+          <!-- Bonus / Discount Pill -->
           <span
             v-if="quoteFor(amt).percent > 0"
-            class="pointer-events-none absolute -right-2 -top-3 z-10 rotate-12"
+            class="pointer-events-none absolute -top-2 right-2.5 z-10 inline-flex items-center rounded-full bg-emerald-600 px-2 py-0.5 font-mono text-[10px] font-semibold leading-none text-white shadow-xs dark:bg-emerald-500 dark:text-gray-950"
             data-testid="quick-amount-bonus-badge"
           >
-            <span
-              class="relative flex items-center gap-1 whitespace-nowrap rounded bg-red-600 py-0.5 pl-1.5 pr-1 text-[11px] font-extrabold leading-tight tracking-tight text-white shadow-md ring-2 ring-white before:pointer-events-none before:absolute before:inset-[2px] before:rounded-sm before:border before:border-dotted before:border-white/70 dark:bg-red-500 dark:ring-dark-800"
-            >
-              <span>{{ badgeText(amt) }}</span>
-              <span class="h-1 w-1 shrink-0 rounded-full bg-white"></span>
-            </span>
+            {{ badgeText(amt) }}
           </span>
-          <span class="block">{{ amt }}</span>
-          <!-- 配置了优惠阶梯时，所有按钮都显示第二行，保持高度一致：赠金显示到账 USD，折扣显示折后实付 -->
+
+          <span class="vsve-mono-num font-mono text-lg font-semibold tracking-tight text-gray-950 dark:text-white">
+            {{ currencySymbol }}{{ amt }}
+          </span>
+
           <span
             v-if="showSecondLine"
             :class="[
-              'mt-0.5 block text-[11px] font-normal leading-tight',
-              quoteFor(amt).percent > 0 ? 'text-red-600 dark:text-red-300' : 'text-gray-400 dark:text-gray-500',
+              'vsve-mono-num mt-1 block truncate font-mono text-[11px] leading-tight',
+              quoteFor(amt).percent > 0
+                ? 'font-medium text-emerald-700 dark:text-emerald-300'
+                : 'text-gray-400 dark:text-dark-400',
             ]"
             data-testid="quick-amount-credited"
-          >{{ secondLine(amt) }}</span>
+          >
+            {{ secondLine(amt) }}
+          </span>
+          <span
+            v-else
+            class="mt-1 block text-[11px] leading-tight text-gray-400 dark:text-dark-500"
+          >
+            {{ modelValue === amt ? '✓' : '·' }} {{ currencyCode }}
+          </span>
         </button>
       </div>
     </div>
 
     <!-- Custom Amount Input -->
     <div>
-      <label class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300">
+      <label class="mb-1.5 block text-xs font-medium text-gray-500 dark:text-dark-400">
         {{ t('payment.customAmount') }}
       </label>
       <div class="relative">
-        <span class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 dark:text-dark-500">
-          $
+        <span class="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 font-mono text-sm font-medium text-gray-400 dark:text-dark-400">
+          {{ currencySymbol }}
         </span>
         <input
           type="text"
           inputmode="decimal"
           :value="customText"
           :placeholder="placeholderText"
-          class="input w-full py-3 pl-8 pr-4"
+          class="input h-10 w-full rounded-xl pl-8 pr-4 font-mono text-sm"
           @input="handleInput"
         />
       </div>
@@ -75,7 +89,7 @@ import { ref, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { RechargeBonusTier } from '@/types/payment'
 import { formatRechargeBonusNumber, quoteRechargeBonus, type RechargeBonusMode } from '@/utils/rechargeBonus'
-import { formatPaymentAmount } from './currency'
+import { currencySymbol as symbolFor, formatPaymentAmount, normalizePaymentCurrency, paymentCurrencyFractionDigits } from './currency'
 
 const props = withDefaults(defineProps<{
   amounts?: number[]
@@ -91,7 +105,7 @@ const props = withDefaults(defineProps<{
   /** 支付币种（折扣模式第二行实付金额的币种与精度） */
   currency?: string
 }>(), {
-  amounts: () => [10, 20, 50, 100, 200, 500, 1000, 2000, 5000],
+  amounts: () => [10, 20, 50, 100, 200, 500, 1000, 2000],
   min: 0,
   max: 0,
   bonusTiers: () => [],
@@ -108,31 +122,28 @@ const { t } = useI18n()
 
 const customText = ref('')
 
+const currencyCode = computed(() => normalizePaymentCurrency(props.currency || 'USD'))
+const currencySymbol = computed(() => symbolFor(currencyCode.value))
+const currencyDigits = computed(() => paymentCurrencyFractionDigits(currencyCode.value))
+const amountPattern = computed(() => currencyDigits.value === 0
+  ? /^\d*$/
+  : new RegExp(`^\\d*(\\.\\d{0,${currencyDigits.value}})?$`))
+
 // 0 = no limit
 const filteredAmounts = computed(() =>
-  props.amounts.filter((a) => (props.min <= 0 || a >= props.min) && (props.max <= 0 || a <= props.max))
+  props.amounts.filter((a) => amountPattern.value.test(String(a)) && (props.min <= 0 || a >= props.min) && (props.max <= 0 || a <= props.max))
 )
 
 const showSecondLine = computed(() => props.bonusTiers.length > 0)
-
-function currencyDigits(): number {
-  if (!props.currency) return 2
-  try {
-    return new Intl.NumberFormat(undefined, { style: 'currency', currency: props.currency }).resolvedOptions().maximumFractionDigits ?? 2
-  } catch {
-    return 2
-  }
-}
 
 function quoteFor(amt: number) {
   return quoteRechargeBonus(props.bonusTiers, amt, {
     multiplier: props.multiplier,
     mode: props.bonusMode,
-    currencyDigits: currencyDigits(),
+    currencyDigits: currencyDigits.value,
   })
 }
 
-// 价签文案：赠金「+20%」，折扣「20% OFF」
 function badgeText(amt: number): string {
   const percent = formatRechargeBonusNumber(quoteFor(amt).percent)
   return props.bonusMode === 'discount' ? `${percent}% OFF` : `+${percent}%`
@@ -141,7 +152,7 @@ function badgeText(amt: number): string {
 function secondLine(amt: number): string {
   const quote = quoteFor(amt)
   if (props.bonusMode === 'discount') {
-    return t('payment.rechargeBonus.payShort', { amount: formatPaymentAmount(quote.payBase, props.currency) })
+    return t('payment.rechargeBonus.payShort', { amount: formatPaymentAmount(quote.payBase, currencyCode.value) })
   }
   return t('payment.rechargeBonus.creditedShort', { amount: '$' + quote.credited.toFixed(2) })
 }
@@ -153,7 +164,16 @@ const placeholderText = computed(() => {
   return t('payment.enterAmount')
 })
 
-const AMOUNT_PATTERN = /^\d*(\.\d{0,2})?$/
+watch(currencyDigits, () => {
+  if (amountPattern.value.test(customText.value)) return
+  const current = props.modelValue == null ? '' : String(props.modelValue)
+  if (amountPattern.value.test(current)) {
+    customText.value = current
+    return
+  }
+  customText.value = ''
+  emit('update:modelValue', null)
+})
 
 function selectAmount(amt: number) {
   customText.value = String(amt)
@@ -163,7 +183,7 @@ function selectAmount(amt: number) {
 function handleInput(e: Event) {
   const input = e.target as HTMLInputElement
   const val = input.value
-  if (!AMOUNT_PATTERN.test(val)) {
+  if (!amountPattern.value.test(val) || (val !== '.' && !Number.isFinite(Number(val)))) {
     input.value = customText.value
     return
   }
@@ -180,9 +200,15 @@ function handleInput(e: Event) {
   }
 }
 
-watch(() => props.modelValue, (v) => {
-  if (v !== null && String(v) !== customText.value) {
-    customText.value = String(v)
-  }
-}, { immediate: true })
+watch(
+  () => props.modelValue,
+  (val) => {
+    if (val === null) {
+      customText.value = ''
+    } else if (parseFloat(customText.value) !== val) {
+      customText.value = String(val)
+    }
+  },
+  { immediate: true }
+)
 </script>

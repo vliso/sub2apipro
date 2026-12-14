@@ -777,3 +777,21 @@ func (s *UserRepoSuite) TestDeductBalance_NotFound() {
 	// DeductBalance 在用户不存在时返回 ErrUserNotFound
 	s.Require().ErrorIs(err, service.ErrUserNotFound)
 }
+
+func (s *UserRepoSuite) TestUsernameLookupNormalizesWritesAndSkipsDeleted() {
+	u := s.mustCreateUser(&service.User{Username: "  Case_Test "})
+	s.Require().Equal("Case_Test", u.Username)
+	got, err := s.repo.GetByUsername(s.ctx, " case_TEST ")
+	s.Require().NoError(err)
+	s.Require().Equal(u.ID, got.ID)
+	u.Username = " Next_Test "
+	s.Require().NoError(s.repo.Update(s.ctx, u, service.UserUpdateFields{Username: true}))
+	s.Require().Equal("Next_Test", u.Username)
+	exists, err := s.repo.ExistsByUsername(s.ctx, "next_test")
+	s.Require().NoError(err)
+	s.Require().True(exists)
+	s.Require().NoError(s.repo.Delete(s.ctx, u.ID))
+	_, err = s.repo.GetByUsername(s.ctx, "next_test")
+	s.Require().ErrorIs(err, service.ErrUserNotFound)
+	s.mustCreateUser(&service.User{Username: "next_TEST"})
+}

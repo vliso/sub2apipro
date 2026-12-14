@@ -489,11 +489,7 @@ const matchModeOptions = computed(() => [
 const platformOptions = CONCRETE_PLATFORM_OPTIONS
 
 // Load rules when dialog opens
-watch(() => props.show, (newVal) => {
-  if (newVal) {
-    loadRules()
-  }
-})
+
 
 const loadRules = async () => {
   loading.value = true
@@ -643,4 +639,10 @@ const confirmDelete = async () => {
     console.error('Error deleting rule:', error)
   }
 }
+// Async dialogs can first mount already open. Register after setup helpers.
+watch(() => props.show, (newVal) => {
+  if (newVal) {
+    loadRules()
+  }
+}, { immediate: true })
 </script>

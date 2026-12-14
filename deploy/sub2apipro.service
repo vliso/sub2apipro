@@ -1,0 +1,35 @@
+[Unit]
+Description=VSVE (sub2apipro) - Unified AI Model API Gateway
+After=network.target postgresql.service redis.service
+Wants=postgresql.service redis.service
+
+[Service]
+Type=simple
+User=sub2apipro
+Group=sub2apipro
+WorkingDirectory=/opt/sub2apipro
+ExecStart=/opt/sub2apipro/sub2apipro
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=sub2apipro
+
+# Security hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/sub2apipro
+
+# Runtime environment
+Environment=SERVER_MODE=release
+Environment=SERVER_HOST=127.0.0.1
+Environment=SERVER_PORT=8080
+Environment=DATA_DIR=/opt/sub2apipro/data
+# Optional: enable GitHub private release checks
+# Environment=UPDATE_GITHUB_REPO=vliso/sub2apipro
+# Environment=UPDATE_GITHUB_TOKEN=ghp_xxxxxxxxxxxxxxxxxxxx
+
+[Install]
+WantedBy=multi-user.target

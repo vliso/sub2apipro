@@ -1,8 +1,11 @@
 <template>
-  <div class="min-h-screen bg-gray-50 px-4 py-10 dark:bg-dark-900">
-    <div class="mx-auto max-w-2xl">
-      <div v-if="isProcessing" class="card p-6 text-center">
-        <div class="mx-auto h-8 w-8 animate-spin rounded-full border-2 border-primary-500 border-t-transparent"></div>
+  <div class="min-h-screen bg-[var(--vsve-kumo-canvas)] px-4 py-10">
+    <div class="mx-auto max-w-2xl space-y-6">
+      <div class="flex justify-center">
+        <VsveBrandMark to="/" size="md" />
+      </div>
+      <div v-if="isProcessing" class="card p-8 text-center">
+        <div class="mx-auto h-7 w-7 animate-spin rounded-full border-2 border-gray-900 border-t-transparent dark:border-white dark:border-t-transparent"></div>
         <h1 class="mt-4 text-lg font-semibold text-gray-900 dark:text-white">
           {{ t('auth.oauth.callbackTitle') }}
         </h1>
@@ -151,6 +154,7 @@ import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { useClipboard } from '@/composables/useClipboard'
 import { useAppStore, useAuthStore } from '@/stores'
+import VsveBrandMark from '@/components/common/VsveBrandMark.vue'
 import { apiClient } from '@/api/client'
 import { buildApiUrl } from '@/api/url'
 import {

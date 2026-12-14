@@ -220,8 +220,8 @@ describe('user UsageView', () => {
   it('invalidates the summary when the key changes and recovers on refresh', async () => {
     const wrapper = mountUsageView()
     await flushPromises()
-    const cards = () => wrapper.findComponent({ name: 'UsageStatsCards' })
-    expect(cards().props('stats').total_actual_cost).toBe(0.08)
+    const cards = () => wrapper.findComponent({ name: 'VsveMetricStrip' })
+    expect(cards().props('items').find((item: { key: string }) => item.key === 'cost').value).toBe('$0.0800')
 
     let rejectStats!: (error: Error) => void
     getStats.mockReturnValueOnce(new Promise((_, reject) => { rejectStats = reject }))
@@ -239,7 +239,7 @@ describe('user UsageView', () => {
     getStats.mockResolvedValueOnce({ total_actual_cost: 0 })
     await wrapper.findAll('button').find((button) => button.text() === 'Refresh')!.trigger('click')
     await flushPromises()
-    expect(cards().props('stats').total_actual_cost).toBe(0)
+    expect(cards().props('items').find((item: { key: string }) => item.key === 'cost').value).toBe('$0.0000')
     wrapper.unmount()
   })
 

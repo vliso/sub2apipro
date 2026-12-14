@@ -166,6 +166,7 @@ type stubPricingRemoteClient struct {
 	body      string
 	hash      string
 	downloads int
+	hashCalls int
 }
 
 func (c *stubPricingRemoteClient) FetchPricingJSON(context.Context, string) ([]byte, error) {
@@ -174,6 +175,7 @@ func (c *stubPricingRemoteClient) FetchPricingJSON(context.Context, string) ([]b
 }
 
 func (c *stubPricingRemoteClient) FetchHashText(context.Context, string) (string, error) {
+	c.hashCalls++
 	return c.hash, nil
 }
 
@@ -200,6 +202,7 @@ func TestPricingSyncRetriesMismatchedCatalogUntilDataCatchesUp(t *testing.T) {
 	// An unchanged remote hash must not suppress the later catalog download.
 	remote.body = newBody
 	require.NoError(t, svc.syncWithRemote())
+	require.Equal(t, 2, remote.hashCalls)
 	require.Equal(t, 2, remote.downloads)
 	require.InDelta(t, 3e-6, svc.GetModelPricing("remote-model").InputCostPerToken, 1e-12)
 	require.Equal(t, newHash, svc.localHash)
@@ -258,5 +261,121 @@ func TestPricingSchedulerStartsForCustomFilesWithoutRemoteURL(t *testing.T) {
 	case <-done:
 	case <-time.After(time.Second):
 		t.Fatal("scheduler must exit after Stop")
+	}
+}
+
+func TestPricingSyncPreservesLastGoodCatalog(t *testing.T) {
+	remote := &stubPricingRemoteClient{body: hotReloadCatalogJSON}
+	svc := newStartupPricingService(t, remote)
+	require.NoError(t, svc.ForceUpdate())
+	oldHash := svc.localHash
+	for _, body := range []string{`{`, `{}`, `{"sample_spec":{}}`} {
+		remote.body = body
+		require.Error(t, svc.ForceUpdate())
+		require.Equal(t, oldHash, svc.localHash)
+		contents, err := os.ReadFile(svc.getPricingFilePath())
+		require.NoError(t, err)
+		require.Equal(t, hotReloadCatalogJSON, string(contents))
+	}
+	remote.body = "{" + hotReloadModelJSON("remote-model", 3e-6, 6e-6) + "}"
+	// A directory at the destination forces rename to fail even as root.
+	oldFile := svc.getPricingFilePath() + ".old"
+	require.NoError(t, os.Rename(svc.getPricingFilePath(), oldFile))
+	require.NoError(t, os.Mkdir(svc.getPricingFilePath(), 0700))
+	require.ErrorContains(t, svc.ForceUpdate(), "save pricing catalog")
+	require.Equal(t, oldHash, svc.localHash)
+	require.InDelta(t, 1e-6, svc.GetModelPricing("remote-model").InputCostPerToken, 1e-12)
+	hash, err := os.ReadFile(svc.getHashFilePath())
+	require.NoError(t, err)
+	require.Equal(t, oldHash+"\n", string(hash))
+	leftovers, err := filepath.Glob(filepath.Join(svc.cfg.Pricing.DataDir, ".pricing-*"))
+	require.NoError(t, err)
+	require.Empty(t, leftovers)
+	require.NoError(t, os.Remove(svc.getPricingFilePath()))
+	require.NoError(t, os.Rename(oldFile, svc.getPricingFilePath()))
+	remote.hash = fmt.Sprintf("%X", sha256.Sum256([]byte(remote.body)))
+	require.NoError(t, svc.syncWithRemote())
+	require.InDelta(t, 3e-6, svc.GetModelPricing("remote-model").InputCostPerToken, 1e-12)
+	n := remote.downloads
+	require.NoError(t, svc.syncWithRemote())
+	require.Equal(t, n, remote.downloads)
+}
+
+func TestPricingSyncRejectsInvalidCustomLayerAndKeepsLastGoodCatalog(t *testing.T) {
+	remote := &stubPricingRemoteClient{body: hotReloadCatalogJSON}
+	svc := newStartupPricingService(t, remote)
+	require.NoError(t, svc.ForceUpdate())
+	oldHash := svc.localHash
+	oldBody, err := os.ReadFile(svc.getPricingFilePath())
+	require.NoError(t, err)
+
+	svc.cfg.Pricing.OverrideFile = filepath.Join(svc.cfg.Pricing.DataDir, "override.json")
+	require.NoError(t, os.WriteFile(svc.cfg.Pricing.OverrideFile, []byte(`{"remote-model":"invalid-patch"}`), 0600))
+	remote.body = `{` + hotReloadModelJSON("remote-model", 9e-6, 18e-6) + `}`
+
+	require.ErrorContains(t, svc.ForceUpdate(), "validate custom pricing files")
+	require.Equal(t, oldHash, svc.localHash)
+	currentBody, err := os.ReadFile(svc.getPricingFilePath())
+	require.NoError(t, err)
+	require.Equal(t, oldBody, currentBody)
+	require.InDelta(t, 1e-6, svc.GetModelPricing("remote-model").InputCostPerToken, 1e-12)
+
+	require.NoError(t, os.WriteFile(svc.cfg.Pricing.OverrideFile, []byte(`{"remote-model":{"input_cost_per_token":0.000003}}`), 0600))
+	require.NoError(t, svc.ForceUpdate())
+	require.InDelta(t, 3e-6, svc.GetModelPricing("remote-model").InputCostPerToken, 1e-12)
+}
+
+func TestPricingStartupKeepsValidCacheWithMalformedOptionalLayer(t *testing.T) {
+	remote := &stubPricingRemoteClient{}
+	svc := newStartupPricingService(t, remote)
+	svc.cfg.Pricing.HashURL = ""
+	svc.cfg.Pricing.UpdateIntervalHours = 24
+	svc.cfg.Pricing.OverrideFile = filepath.Join(svc.cfg.Pricing.DataDir, "override.json")
+	require.NoError(t, os.WriteFile(svc.cfg.Pricing.OverrideFile, []byte("{"), 0600))
+	require.NoError(t, svc.Initialize())
+	defer svc.Stop()
+	require.Zero(t, remote.downloads)
+	require.NotNil(t, svc.GetModelPricing("remote-model"))
+}
+
+func TestPricingInvalidFallbackPreservesCachedCatalog(t *testing.T) {
+	svc := newStartupPricingService(t, &stubPricingRemoteClient{})
+	svc.cfg.Pricing.FallbackFile = filepath.Join(svc.cfg.Pricing.DataDir, "fallback.json")
+	for _, malformed := range []string{"{", "null", "{}", "[]"} {
+		require.NoError(t, os.WriteFile(svc.cfg.Pricing.FallbackFile, []byte(malformed), 0600))
+		require.Error(t, svc.useFallbackPricing())
+		cached, err := os.ReadFile(svc.getPricingFilePath())
+		require.NoError(t, err)
+		require.Equal(t, hotReloadCatalogJSON, string(cached))
+	}
+	require.NoError(t, os.WriteFile(svc.cfg.Pricing.FallbackFile, []byte(hotReloadCatalogJSON), 0600))
+	require.NoError(t, svc.useFallbackPricing())
+	require.NotNil(t, svc.GetModelPricing("remote-model"))
+}
+
+func TestPricingBundledGeminiPreviewTTSBilling(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Pricing.DataDir = t.TempDir()
+	cfg.Pricing.FallbackFile = filepath.Join("..", "..", "resources", "model-pricing", "model_prices_and_context_window.json")
+	svc := NewPricingService(cfg, nil)
+	require.NoError(t, svc.useFallbackPricing())
+	billing := NewBillingService(cfg, svc)
+	for _, tc := range []struct {
+		model         string
+		input, output float64
+	}{
+		{"gemini-2.5-pro-preview-tts", 0.001, 0.04},
+		{"gemini-2.5-flash-preview-tts", 0.0005, 0.02},
+	} {
+		t.Run(tc.model, func(t *testing.T) {
+			p := svc.GetIdentifiedModelPricing(tc.model)
+			require.NotNil(t, p)
+			require.Zero(t, p.LongContextInputTokenThreshold)
+			cost, err := billing.CalculateCost(tc.model, UsageTokens{InputTokens: 1000, OutputTokens: 2000}, 1)
+			require.NoError(t, err)
+			require.InDelta(t, tc.input, cost.InputCost, 1e-12)
+			require.InDelta(t, tc.output, cost.OutputCost, 1e-12)
+			require.InDelta(t, tc.input+tc.output, cost.TotalCost, 1e-12)
+		})
 	}
 }

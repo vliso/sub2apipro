@@ -13,11 +13,11 @@
 
 services:
   # ===========================================================================
-  # Sub2API Application
+  # VSVE (sub2apipro) Application
   # ===========================================================================
-  sub2api:
-    image: weishaw/sub2api:latest
-    container_name: sub2api
+  sub2apipro:
+    image: ${IMAGE_REPO:-ghcr.io/vliso/sub2apipro}:${IMAGE_TAG:-2.1.0}
+    container_name: sub2apipro
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
@@ -29,7 +29,7 @@ services:
       - "${BIND_HOST:-0.0.0.0}:${SERVER_PORT:-8080}:8080"
     volumes:
       # Data persistence (config.yaml will be auto-generated here)
-      - sub2api_data:/app/data
+      - sub2apipro_data:/app/data
       # Optional: Mount custom config.yaml (uncomment and create the file first)
       # Copy config.example.yaml to config.yaml, modify it, then uncomment:
       # - ./config.yaml:/app/data/config.yaml
@@ -55,6 +55,7 @@ services:
       - SIMPLE_MODE_AUTO_CREATE_DEFAULT_GROUPS=${SIMPLE_MODE_AUTO_CREATE_DEFAULT_GROUPS:-}
       - SIMPLE_MODE_GROUP_ISOLATION=${SIMPLE_MODE_GROUP_ISOLATION:-}
       - SIMPLE_MODE_KEY_RATE_LIMIT_ENABLED=${SIMPLE_MODE_KEY_RATE_LIMIT_ENABLED:-false}
+      - UPDATE_GITHUB_REPO=${UPDATE_GITHUB_REPO:-}
       - UPDATE_GITHUB_TOKEN=${UPDATE_GITHUB_TOKEN:-}
       - ALIPAY_MOBILE_PRECREATE_DEEP_LINK=${ALIPAY_MOBILE_PRECREATE_DEEP_LINK:-}
 
@@ -63,9 +64,9 @@ services:
       # =======================================================================
       - DATABASE_HOST=postgres
       - DATABASE_PORT=5432
-      - DATABASE_USER=${POSTGRES_USER:-sub2api}
+      - DATABASE_USER=${POSTGRES_USER:-sub2apipro}
       - DATABASE_PASSWORD=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
-      - DATABASE_DBNAME=${POSTGRES_DB:-sub2api}
+      - DATABASE_DBNAME=${POSTGRES_DB:-sub2apipro}
       - DATABASE_SSLMODE=disable
       - DATABASE_MAX_OPEN_CONNS=${DATABASE_MAX_OPEN_CONNS:-50}
       - DATABASE_MAX_IDLE_CONNS=${DATABASE_MAX_IDLE_CONNS:-10}
@@ -214,7 +215,7 @@ services:
       redis:
         condition: service_healthy
     networks:
-      - sub2api-network
+      - sub2apipro-network
     healthcheck:
       test:
         [
@@ -239,7 +240,7 @@ services:
   # ===========================================================================
   postgres:
     image: postgres:18-alpine
-    container_name: sub2api-postgres
+    container_name: sub2apipro-postgres
     restart: unless-stopped
     ulimits:
       nofile:
@@ -255,23 +256,23 @@ services:
       -c effective_cache_size=${POSTGRES_EFFECTIVE_CACHE_SIZE:-4GB}
       -c maintenance_work_mem=${POSTGRES_MAINTENANCE_WORK_MEM:-64MB}
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - sub2apipro_postgres_data:/var/lib/postgresql/data
     environment:
       # postgres:18-alpine 默认 PGDATA=/var/lib/postgresql/18/docker（位于镜像声明的匿名卷 /var/lib/postgresql 内）。
-      # 若不显式设置 PGDATA，则即使挂载了 postgres_data 到 /var/lib/postgresql/data，数据也不会落盘到该命名卷，
+      # 若不显式设置 PGDATA，则即使挂载了 sub2apipro_postgres_data 到 /var/lib/postgresql/data，数据也不会落盘到该命名卷，
       # docker compose down/up 后会触发 initdb 重新初始化，导致用户/密码等数据丢失。
       - PGDATA=/var/lib/postgresql/data
-      - POSTGRES_USER=${POSTGRES_USER:-sub2api}
+      - POSTGRES_USER=${POSTGRES_USER:-sub2apipro}
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
-      - POSTGRES_DB=${POSTGRES_DB:-sub2api}
+      - POSTGRES_DB=${POSTGRES_DB:-sub2apipro}
       - TZ=${TZ:-Asia/Shanghai}
     networks:
-      - sub2api-network
+      - sub2apipro-network
     healthcheck:
       test:
         [
           "CMD-SHELL",
-          "pg_isready -U ${POSTGRES_USER:-sub2api} -d ${POSTGRES_DB:-sub2api} && psql -U ${POSTGRES_USER:-sub2api} -d ${POSTGRES_DB:-sub2api} -Atqc 'SELECT 1' >/dev/null",
+          "pg_isready -U ${POSTGRES_USER:-sub2apipro} -d ${POSTGRES_DB:-sub2apipro} && psql -U ${POSTGRES_USER:-sub2apipro} -d ${POSTGRES_DB:-sub2apipro} -Atqc 'SELECT 1' >/dev/null",
         ]
       interval: 10s
       timeout: 5s
@@ -285,14 +286,14 @@ services:
   # ===========================================================================
   redis:
     image: redis:8-alpine
-    container_name: sub2api-redis
+    container_name: sub2apipro-redis
     restart: unless-stopped
     ulimits:
       nofile:
         soft: 100000
         hard: 100000
     volumes:
-      - redis_data:/data
+      - sub2apipro_redis_data:/data
     command:
       - redis-server
       - --save
@@ -309,7 +310,7 @@ services:
       # REDISCLI_AUTH is used by redis-cli for authentication (safer than -a flag)
       - REDISCLI_AUTH=${REDIS_PASSWORD:-}
     networks:
-      - sub2api-network
+      - sub2apipro-network
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
@@ -319,19 +320,19 @@ services:
     # 注意：不暴露端口到宿主机，应用通过内部网络连接
     # 如需调试，可临时添加：ports: ["127.0.0.1:6379:6379"]
 # =============================================================================
-# Volumes
+# Volumes (Isolated for VSVE sub2apipro)
 # =============================================================================
 volumes:
-  sub2api_data:
+  sub2apipro_data:
     driver: local
-  postgres_data:
+  sub2apipro_postgres_data:
     driver: local
-  redis_data:
+  sub2apipro_redis_data:
     driver: local
 
 # =============================================================================
 # Networks
 # =============================================================================
 networks:
-  sub2api-network:
+  sub2apipro-network:
     driver: bridge

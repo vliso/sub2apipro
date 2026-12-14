@@ -375,6 +375,24 @@ describe('PaymentView subscription plan grid', () => {
 })
 
 describe('PaymentView recharge rate preview', () => {
+  it('shows the same whole-yen fee and total as the order service', async () => {
+    routeState.path = '/purchase'
+    routeState.query = {}
+    getCheckoutInfo.mockReset().mockResolvedValue(checkoutInfoFixture({
+      recharge_fee_rate: 1.1,
+      methods: { stripe: { ...checkoutInfoFixture().data.methods.wxpay, currency: 'JPY' } },
+    }))
+    const wrapper = shallowMount(PaymentView, {
+      global: { stubs: { AppLayout: { template: '<div><slot /></div>' }, Teleport: true, Transition: false } },
+    })
+    await flushPromises()
+    wrapper.getComponent(AmountInput).vm.$emit('update:modelValue', 100)
+    await flushPromises()
+    expect(wrapper.text()).toContain(formatPaymentAmount(2, 'JPY'))
+    expect(wrapper.text()).toContain(formatPaymentAmount(102, 'JPY'))
+    wrapper.unmount()
+  })
+
   it('uses the selected payment method currency in both locale templates', async () => {
     translate.mockClear()
     routeState.path = '/purchase'

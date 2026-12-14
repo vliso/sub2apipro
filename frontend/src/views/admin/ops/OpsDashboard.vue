@@ -16,7 +16,6 @@
         :platform="platform"
         :group-id="groupId"
         :time-range="timeRange"
-        :query-mode="queryMode"
         :loading="loading"
         :last-updated="lastUpdated"
         :thresholds="metricThresholds"
@@ -28,7 +27,6 @@
         @update:time-range="onTimeRangeChange"
         @update:platform="onPlatformChange"
         @update:group="onGroupChange"
-        @update:query-mode="onQueryModeChange"
         @update:custom-time-range="onCustomTimeRangeChange"
         @refresh="fetchData"
         @open-request-details="handleOpenRequestDetails"
@@ -507,12 +505,6 @@ function onGroupChange(v: string | number | boolean | null) {
     const n = Number.parseInt(v, 10)
     groupId.value = Number.isFinite(n) && n > 0 ? n : null
   }
-}
-
-function onQueryModeChange(v: string | number | boolean | null) {
-  if (typeof v !== 'string') return
-  if (!allowedQueryModes.has(v as QueryMode)) return
-  queryMode.value = v as QueryMode
 }
 
 function openError(id: number) {

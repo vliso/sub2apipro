@@ -4,6 +4,7 @@
  */
 
 import { i18n, getLocale } from '@/i18n'
+import { formatSiteMoney } from '@/composables/useSiteCurrency'
 
 /**
  * 格式化相对时间
@@ -58,7 +59,12 @@ export function formatNumber(num: number | null | undefined): string {
  * @param currency 货币代码，默认 USD
  * @returns 格式化后的字符串，如 "$1.25"
  */
-export function formatCurrency(amount: number | null | undefined, currency: string = 'USD'): string {
+export function formatCurrency(amount: number | null | undefined, currency?: string): string {
+  if (!currency) {
+    const val = Number(amount ?? 0)
+    const decimals = val > 0 && val < 0.01 ? 6 : 2
+    return formatSiteMoney(val, decimals)
+  }
   if (amount === null || amount === undefined) return '$0.00'
 
   const locale = getLocale()

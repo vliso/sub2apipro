@@ -10,6 +10,7 @@
     "resolveJsonModule": true,
     "isolatedModules": true,
     "noEmit": true,
+    "tsBuildInfoFile": "./node_modules/.cache/tsconfig/app.tsbuildinfo",
     "jsx": "preserve",
     "strict": true,
     "noUnusedLocals": true,

@@ -30,7 +30,6 @@ var (
 const (
 	updateCacheKey = "update_check_cache"
 	updateCacheTTL = 1200 // 20 minutes
-	githubRepo     = "Wei-Shaw/sub2api"
 
 	// Security: allowed download domains for updates
 	allowedDownloadHost = "github.com"
@@ -44,6 +43,20 @@ const (
 	// Fetch a few extra releases so filtering (current/newer/prerelease) still leaves enough candidates
 	rollbackFetchPageSize = 15
 )
+
+var defaultUpdateRepo = ""
+
+// SetDefaultUpdateRepo sets the build-time GitHub repository (owner/sub2apipro) for release checks.
+func SetDefaultUpdateRepo(repo string) {
+	defaultUpdateRepo = strings.TrimSpace(repo)
+}
+
+func resolveUpdateRepo() string {
+	if envRepo := strings.TrimSpace(os.Getenv("UPDATE_GITHUB_REPO")); envRepo != "" {
+		return envRepo
+	}
+	return defaultUpdateRepo
+}
 
 // UpdateCache defines cache operations for update service
 type UpdateCache interface {
@@ -363,7 +376,7 @@ func (s *UpdateService) RollbackToVersion(ctx context.Context, version string) e
 // fetchRollbackCandidates fetches recent releases and keeps the newest
 // maxRollbackVersions entries strictly older than the current version.
 func (s *UpdateService) fetchRollbackCandidates(ctx context.Context) ([]*GitHubRelease, error) {
-	releases, err := s.githubClient.FetchRecentReleases(ctx, githubRepo, rollbackFetchPageSize)
+	releases, err := s.githubClient.FetchRecentReleases(ctx, resolveUpdateRepo(), rollbackFetchPageSize)
 	if err != nil {
 		return nil, err
 	}
@@ -400,7 +413,7 @@ func (s *UpdateService) fetchRollbackCandidates(ctx context.Context) ([]*GitHubR
 }
 
 func (s *UpdateService) fetchLatestRelease(ctx context.Context) (*UpdateInfo, error) {
-	release, err := s.githubClient.FetchLatestRelease(ctx, githubRepo)
+	release, err := s.githubClient.FetchLatestRelease(ctx, resolveUpdateRepo())
 	if err != nil {
 		return nil, err
 	}
@@ -551,7 +564,7 @@ func (s *UpdateService) extractBinary(archivePath, destPath string) error {
 			}
 
 			// Only extract the specific binary we need
-			if baseName == "sub2api" || baseName == "sub2api.exe" {
+			if baseName == "sub2apipro" || baseName == "sub2apipro.exe" || baseName == "sub2api" || baseName == "sub2api.exe" {
 				// Additional security: limit file size (max 500MB)
 				const maxBinarySize = 500 * 1024 * 1024
 				if hdr.Size > maxBinarySize {

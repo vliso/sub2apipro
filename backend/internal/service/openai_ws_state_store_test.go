@@ -275,3 +275,21 @@ func TestWithOpenAIWSStateStoreRedisTimeout_WithParentContext(t *testing.T) {
 	_, ok := ctx.Deadline()
 	require.True(t, ok, "应附加短超时")
 }
+
+func TestCleanupExpiredBindingsScanLimit(t *testing.T) {
+	now := time.Now()
+	bindings := map[string]openAIWSConnBinding{
+		"a": {expiresAt: now.Add(-time.Second)},
+		"b": {expiresAt: now.Add(-time.Second)},
+	}
+	cleanupExpiredBindings(bindings, now, 0, openAIWSConnBinding.expiry)
+	require.Len(t, bindings, 2)
+	cleanupExpiredBindings(bindings, now, 1, openAIWSConnBinding.expiry)
+	require.Len(t, bindings, 1)
+	bindings["current"] = openAIWSConnBinding{expiresAt: now}
+	bindings["future"] = openAIWSConnBinding{expiresAt: now.Add(time.Second)}
+	cleanupExpiredBindings(bindings, now, 3, openAIWSConnBinding.expiry)
+	require.Len(t, bindings, 2)
+	require.Contains(t, bindings, "current")
+	require.Contains(t, bindings, "future")
+}

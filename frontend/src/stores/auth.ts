@@ -11,7 +11,8 @@ import type {
   LoginRequest,
   RegisterRequest,
   AuthResponse,
-  ActionCaptchaRequestProof
+  ActionCaptchaRequestProof,
+  GeetestOneLoginRequest
 } from '@/types'
 
 const AUTH_TOKEN_KEY = 'auth_token'
@@ -292,6 +293,20 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
+  async function loginWithGeetestOneLogin(payload: GeetestOneLoginRequest): Promise<LoginResponse> {
+    try {
+      const response = await authAPI.geetestOneLogin(payload)
+      if (isTotp2FARequired(response)) {
+        return response
+      }
+      setAuthFromResponse(response)
+      return response
+    } catch (error) {
+      clearAuth({ preservePendingAuthSession: pendingAuthSession.value !== null })
+      throw error
+    }
+  }
+
   /**
    * Set auth state from an AuthResponse
    * Internal helper function
@@ -504,6 +519,7 @@ export const useAuthStore = defineStore('auth', () => {
     // Actions
     login,
     loginWithPasskey,
+    loginWithGeetestOneLogin,
     login2FA,
     register,
     setToken,

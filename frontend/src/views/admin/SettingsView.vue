@@ -1411,19 +1411,127 @@
                 <Toggle v-model="form.registration_enabled" />
               </div>
 
-              <!-- Email Verification -->
+              <!-- Allow Username Mixed Sign-In -->
               <div
                 class="flex items-center justify-between border-t border-gray-100 pt-4 dark:border-dark-700"
               >
                 <div>
                   <label class="font-medium text-gray-900 dark:text-white">{{
-                    t("admin.settings.registration.emailVerification")
+                    t("admin.settings.registration.loginAllowUsername")
                   }}</label>
                   <p class="text-sm text-gray-500 dark:text-gray-400">
-                    {{ t("admin.settings.registration.emailVerificationHint") }}
+                    {{
+                      t("admin.settings.registration.loginAllowUsernameHint")
+                    }}
                   </p>
                 </div>
-                <Toggle v-model="form.email_verify_enabled" />
+                <Toggle v-model="form.login_allow_username" />
+              </div>
+
+              <!-- Password Length Policy -->
+              <div class="border-t border-gray-100 pt-4 dark:border-dark-700">
+                <label class="font-medium text-gray-900 dark:text-white">{{
+                  t("admin.settings.registration.passwordPolicyTitle")
+                }}</label>
+                <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+                  {{ t("admin.settings.registration.passwordPolicyHint") }}
+                </p>
+                <div class="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div>
+                    <label
+                      class="mb-1.5 block text-xs font-medium text-gray-700 dark:text-gray-300"
+                    >
+                      {{ t("admin.settings.registration.passwordMinLength") }}
+                    </label>
+                    <input
+                      v-model.number="form.password_min_length"
+                      type="number"
+                      min="6"
+                      max="64"
+                      class="input w-full sm:w-40"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      class="mb-1.5 block text-xs font-medium text-gray-700 dark:text-gray-300"
+                    >
+                      {{ t("admin.settings.registration.passwordMaxLength") }}
+                    </label>
+                    <input
+                      v-model.number="form.password_max_length"
+                      type="number"
+                      min="8"
+                      max="128"
+                      class="input w-full sm:w-40"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <!-- Email Verification -->
+              <div
+                class="border-t border-gray-100 pt-4 dark:border-dark-700"
+              >
+                <div class="flex items-center justify-between">
+                  <div>
+                    <label class="font-medium text-gray-900 dark:text-white">{{
+                      t("admin.settings.registration.emailVerification")
+                    }}</label>
+                    <p class="text-sm text-gray-500 dark:text-gray-400">
+                      {{ t("admin.settings.registration.emailVerificationHint") }}
+                    </p>
+                  </div>
+                  <Toggle v-model="form.email_verify_enabled" />
+                </div>
+
+                <!-- SMTP Missing Warning -->
+                <div
+                  v-if="form.email_verify_enabled && !form.smtp_host.trim()"
+                  class="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-800 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-300"
+                >
+                  {{ t("admin.settings.registration.smtpMissingWarning") }}
+                </div>
+
+                <!-- Email Verify Code TTL & Cooldown -->
+                <div
+                  v-if="form.email_verify_enabled"
+                  class="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2"
+                >
+                  <div>
+                    <label
+                      class="mb-1.5 block text-xs font-medium text-gray-700 dark:text-gray-300"
+                    >
+                      {{ t("admin.settings.registration.verifyCodeTtlMinutes") }}
+                    </label>
+                    <input
+                      v-model.number="form.verify_code_ttl_minutes"
+                      type="number"
+                      min="1"
+                      max="60"
+                      class="input w-full sm:w-40"
+                    />
+                    <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                      {{ t("admin.settings.registration.verifyCodeTtlMinutesHint") }}
+                    </p>
+                  </div>
+                  <div>
+                    <label
+                      class="mb-1.5 block text-xs font-medium text-gray-700 dark:text-gray-300"
+                    >
+                      {{ t("admin.settings.registration.verifyCodeCooldownSeconds") }}
+                    </label>
+                    <input
+                      v-model.number="form.verify_code_cooldown_seconds"
+                      type="number"
+                      min="10"
+                      max="300"
+                      class="input w-full sm:w-40"
+                    />
+                    <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                      {{ t("admin.settings.registration.verifyCodeCooldownSecondsHint") }}
+                    </p>
+                  </div>
+                </div>
               </div>
 
               <!-- Email Suffix Whitelist -->
@@ -2038,7 +2146,7 @@
                     {{ t("admin.settings.captcha.provider") }}
                   </label>
                   <div
-                    class="grid grid-cols-3 gap-2 rounded-lg bg-gray-100 p-1 dark:bg-dark-700"
+                    class="grid grid-cols-2 gap-2 rounded-lg bg-gray-100 p-1 sm:grid-cols-4 dark:bg-dark-700"
                   >
                     <button
                       type="button"
@@ -2078,6 +2186,19 @@
                       @click="selectCaptchaProvider('aliyun')"
                     >
                       {{ t("admin.settings.captcha.providerAliyun") }}
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="captcha-provider-geetest"
+                      class="inline-flex items-center justify-center gap-2 rounded-md px-3 py-2 text-sm font-medium transition"
+                      :class="
+                        captchaProviderSelection === 'geetest'
+                          ? 'bg-white text-primary-700 shadow-sm dark:bg-dark-800 dark:text-primary-300'
+                          : 'text-gray-600 hover:text-gray-900 dark:text-dark-300 dark:hover:text-white'
+                      "
+                      @click="selectCaptchaProvider('geetest')"
+                    >
+                      {{ t("admin.settings.captcha.providerGeetest") }}
                     </button>
                   </div>
                 </div>
@@ -2283,7 +2404,10 @@
                 </div>
 
                 <!-- Aliyun Captcha 2.0 fields -->
-                <div v-else class="grid grid-cols-1 gap-6">
+                <div
+                  v-else-if="captchaProviderSelection === 'aliyun'"
+                  class="grid grid-cols-1 gap-6"
+                >
                   <div class="grid grid-cols-1 gap-6 sm:grid-cols-2">
                     <div>
                       <label
@@ -2394,6 +2518,233 @@
                           : t("admin.settings.aliyunCaptcha.accessKeySecretHint")
                       }}
                     </p>
+                  </div>
+                </div>
+
+                <!-- GeeTest GT4 fields -->
+                <div
+                  v-else-if="captchaProviderSelection === 'geetest'"
+                  class="grid grid-cols-1 gap-6"
+                >
+                  <div>
+                    <div class="mb-2 flex items-center justify-between gap-2">
+                      <label
+                        class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+                      >
+                        {{ t("admin.settings.geetestCaptcha.captchaId") }}
+                      </label>
+                      <a
+                        href="https://docs.geetest.com/gt4/overview/flowchart"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        class="text-xs font-medium text-primary-600 hover:underline dark:text-primary-400"
+                      >
+                        {{ t("admin.settings.geetestCaptcha.openDocs") }} ↗
+                      </a>
+                    </div>
+                    <input
+                      v-model="form.geetest_captcha_id"
+                      type="text"
+                      class="input font-mono text-sm"
+                      placeholder="647f5ed2ed8acb4be36784e01556bb71"
+                    />
+                    <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                      {{ t("admin.settings.geetestCaptcha.captchaIdHint") }}
+                    </p>
+                  </div>
+                  <div>
+                    <label
+                      class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
+                    >
+                      {{ t("admin.settings.geetestCaptcha.captchaKey") }}
+                    </label>
+                    <input
+                      v-model="form.geetest_captcha_key"
+                      type="password"
+                      autocomplete="new-password"
+                      class="input font-mono text-sm"
+                      placeholder="••••••••"
+                    />
+                    <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                      {{
+                        form.geetest_captcha_key_configured
+                          ? t("admin.settings.geetestCaptcha.captchaKeyConfiguredHint")
+                          : t("admin.settings.geetestCaptcha.captchaKeyHint")
+                      }}
+                    </p>
+                  </div>
+                  <div>
+                    <label
+                      class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
+                    >
+                      {{ t("admin.settings.geetestCaptcha.product") }}
+                    </label>
+                    <select v-model="form.geetest_captcha_product" class="input text-sm">
+                      <option value="float">
+                        {{ t("admin.settings.geetestCaptcha.productFloat") }}
+                      </option>
+                      <option value="popup">
+                        {{ t("admin.settings.geetestCaptcha.productPopup") }}
+                      </option>
+                      <option value="bind">
+                        {{ t("admin.settings.geetestCaptcha.productBind") }}
+                      </option>
+                    </select>
+                    <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                      {{ t("admin.settings.geetestCaptcha.productHint") }}
+                    </p>
+                  </div>
+                </div>
+
+                <!-- Per-Action Captcha Scene Switches -->
+                <div class="mt-6 border-t border-gray-100 pt-5 dark:border-dark-700">
+                  <h3 class="text-sm font-semibold text-gray-900 dark:text-white">
+                    {{ t("admin.settings.captcha.scenesTitle") }}
+                  </h3>
+                  <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                    {{ t("admin.settings.captcha.scenesHint") }}
+                  </p>
+                  <div class="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div class="flex items-center justify-between rounded-lg border border-gray-200 px-3.5 py-2.5 dark:border-dark-700">
+                      <span class="text-sm text-gray-800 dark:text-gray-200">
+                        {{ t("admin.settings.captcha.onLogin") }}
+                      </span>
+                      <Toggle v-model="form.captcha_on_login" />
+                    </div>
+                    <div class="flex items-center justify-between rounded-lg border border-gray-200 px-3.5 py-2.5 dark:border-dark-700">
+                      <span class="text-sm text-gray-800 dark:text-gray-200">
+                        {{ t("admin.settings.captcha.onSendCode") }}
+                      </span>
+                      <Toggle v-model="form.captcha_on_send_code" />
+                    </div>
+                    <div class="flex items-center justify-between rounded-lg border border-gray-200 px-3.5 py-2.5 dark:border-dark-700">
+                      <span class="text-sm text-gray-800 dark:text-gray-200">
+                        {{ t("admin.settings.captcha.onRegister") }}
+                      </span>
+                      <Toggle v-model="form.captcha_on_register" />
+                    </div>
+                    <div class="flex items-center justify-between rounded-lg border border-gray-200 px-3.5 py-2.5 dark:border-dark-700">
+                      <span class="text-sm text-gray-800 dark:text-gray-200">
+                        {{ t("admin.settings.captcha.onResetPassword") }}
+                      </span>
+                      <Toggle v-model="form.captcha_on_reset_password" />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- GeeTest OneLogin H5 本机号码一键认证 -->
+          <div class="card">
+            <div
+              class="flex flex-wrap items-start justify-between gap-2 border-b border-gray-100 px-6 py-4 dark:border-dark-700"
+            >
+              <div>
+                <h2 class="text-lg font-semibold text-gray-900 dark:text-white">
+                  {{ t("admin.settings.geetestOneLogin.title") }}
+                </h2>
+                <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+                  {{ t("admin.settings.geetestOneLogin.description") }}
+                </p>
+              </div>
+              <a
+                href="https://docs.geetest.com/onelogin/overview/prodes"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="text-xs font-medium text-primary-600 hover:underline dark:text-primary-400"
+              >
+                {{ t("admin.settings.geetestOneLogin.openDocs") }} ↗
+              </a>
+            </div>
+            <div class="space-y-5 p-6">
+              <div class="flex items-center justify-between">
+                <div>
+                  <label class="font-medium text-gray-900 dark:text-white">{{
+                    t("admin.settings.geetestOneLogin.enable")
+                  }}</label>
+                  <p class="text-sm text-gray-500 dark:text-gray-400">
+                    {{ t("admin.settings.geetestOneLogin.enableHint") }}
+                  </p>
+                </div>
+                <Toggle v-model="form.geetest_onelogin_enabled" />
+              </div>
+
+              <div
+                v-if="form.geetest_onelogin_enabled"
+                class="border-t border-gray-100 pt-4 dark:border-dark-700"
+              >
+                <div class="grid grid-cols-1 gap-6">
+                  <div>
+                    <label
+                      class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
+                    >
+                      {{ t("admin.settings.geetestOneLogin.appId") }}
+                    </label>
+                    <input
+                      v-model="form.geetest_onelogin_app_id"
+                      type="text"
+                      class="input font-mono text-sm"
+                      placeholder="b41a959b5cac4dd1277183e074630945"
+                    />
+                    <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                      {{ t("admin.settings.geetestOneLogin.appIdHint") }}
+                    </p>
+                  </div>
+                  <div>
+                    <label
+                      class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
+                    >
+                      {{ t("admin.settings.geetestOneLogin.appKey") }}
+                    </label>
+                    <input
+                      v-model="form.geetest_onelogin_app_key"
+                      type="password"
+                      autocomplete="new-password"
+                      class="input font-mono text-sm"
+                      placeholder="••••••••"
+                    />
+                    <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                      {{
+                        form.geetest_onelogin_app_key_configured
+                          ? t("admin.settings.geetestOneLogin.appKeyConfiguredHint")
+                          : t("admin.settings.geetestOneLogin.appKeyHint")
+                      }}
+                    </p>
+                  </div>
+                  <div class="grid grid-cols-1 gap-6 sm:grid-cols-2">
+                    <div>
+                      <label
+                        class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
+                      >
+                        {{ t("admin.settings.geetestOneLogin.appName") }}
+                      </label>
+                      <input
+                        v-model="form.geetest_onelogin_app_name"
+                        type="text"
+                        class="input text-sm"
+                        placeholder="VSVE"
+                      />
+                      <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                        {{ t("admin.settings.geetestOneLogin.appNameHint") }}
+                      </p>
+                    </div>
+                    <div>
+                      <label
+                        class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
+                      >
+                        {{ t("admin.settings.geetestOneLogin.sdkUrl") }}
+                      </label>
+                      <input
+                        v-model="form.geetest_onelogin_sdk_url"
+                        type="text"
+                        class="input font-mono text-sm"
+                        placeholder="https://static.geetest.com/onelogin/oneloginh5.js"
+                      />
+                      <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                        {{ t("admin.settings.geetestOneLogin.sdkUrlHint") }}
+                      </p>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -6648,6 +6999,196 @@
                 </p>
               </div>
 
+              <!-- Default Theme Mode (3-state: light / dark / system) -->
+              <div class="border-t border-gray-100 pt-4 dark:border-dark-700">
+                <label class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300">
+                  {{ t("admin.settings.site.defaultThemeMode") }}
+                </label>
+                <div class="grid max-w-md grid-cols-3 gap-2 rounded-lg bg-gray-100 p-1 dark:bg-dark-700">
+                  <button
+                    type="button"
+                    class="rounded-md px-3 py-1.5 text-xs font-medium transition"
+                    :class="
+                      form.default_theme_mode === 'light'
+                        ? 'bg-white text-gray-900 shadow-sm dark:bg-dark-800 dark:text-white'
+                        : 'text-gray-600 hover:text-gray-900 dark:text-dark-300 dark:hover:text-white'
+                    "
+                    @click="form.default_theme_mode = 'light'"
+                  >
+                    {{ t("admin.settings.site.themeLight") }}
+                  </button>
+                  <button
+                    type="button"
+                    class="rounded-md px-3 py-1.5 text-xs font-medium transition"
+                    :class="
+                      form.default_theme_mode === 'dark'
+                        ? 'bg-white text-gray-900 shadow-sm dark:bg-dark-800 dark:text-white'
+                        : 'text-gray-600 hover:text-gray-900 dark:text-dark-300 dark:hover:text-white'
+                    "
+                    @click="form.default_theme_mode = 'dark'"
+                  >
+                    {{ t("admin.settings.site.themeDark") }}
+                  </button>
+                  <button
+                    type="button"
+                    class="rounded-md px-3 py-1.5 text-xs font-medium transition"
+                    :class="
+                      form.default_theme_mode === 'system'
+                        ? 'bg-white text-gray-900 shadow-sm dark:bg-dark-800 dark:text-white'
+                        : 'text-gray-600 hover:text-gray-900 dark:text-dark-300 dark:hover:text-white'
+                    "
+                    @click="form.default_theme_mode = 'system'"
+                  >
+                    {{ t("admin.settings.site.themeSystem") }}
+                  </button>
+                </div>
+                <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                  {{ t("admin.settings.site.defaultThemeModeHint") }}
+                </p>
+              </div>
+
+              <!-- Global Site Display Currency & USD->CNY Exchange Rate (Pure Presentation Layer) -->
+              <div class="border-t border-gray-100 pt-4 dark:border-dark-700">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+                    {{ t("admin.settings.site.siteCurrencyTitle") }}
+                  </label>
+                  <span class="rounded-md bg-gray-100 px-2 py-0.5 font-mono text-[11px] font-medium text-gray-600 dark:bg-dark-700 dark:text-dark-300">
+                    {{ t("admin.settings.site.siteCurrencyPreview") }}: $10.00 USD &rarr; {{ previewConvertedTenUsd }}
+                  </span>
+                </div>
+
+                <!-- Primary Quick Switch + Full 11-Currency Selector -->
+                <div class="mt-2.5 flex flex-wrap items-center gap-2">
+                  <div class="inline-grid grid-cols-2 gap-1.5 rounded-lg bg-gray-100 p-1 dark:bg-dark-700">
+                    <button
+                      type="button"
+                      class="rounded-md px-3 py-1.5 text-xs font-medium transition"
+                      :class="
+                        form.site_currency === 'USD'
+                          ? 'bg-white text-gray-900 shadow-sm dark:bg-dark-800 dark:text-white'
+                          : 'text-gray-600 hover:text-gray-900 dark:text-dark-300 dark:hover:text-white'
+                      "
+                      @click="form.site_currency = 'USD'"
+                    >
+                      $ USD 美元
+                    </button>
+                    <button
+                      type="button"
+                      class="rounded-md px-3 py-1.5 text-xs font-medium transition"
+                      :class="
+                        form.site_currency === 'CNY'
+                          ? 'bg-white text-gray-900 shadow-sm dark:bg-dark-800 dark:text-white'
+                          : 'text-gray-600 hover:text-gray-900 dark:text-dark-300 dark:hover:text-white'
+                      "
+                      @click="form.site_currency = 'CNY'"
+                    >
+                      ¥ CNY 人民币
+                    </button>
+                  </div>
+
+                  <select
+                    v-model="form.site_currency"
+                    class="h-8 rounded-lg border border-gray-200 bg-white px-2.5 text-xs font-medium text-gray-700 outline-none focus:border-gray-900 dark:border-dark-600 dark:bg-dark-800 dark:text-dark-200 dark:focus:border-white"
+                  >
+                    <option
+                      v-for="cur in siteCurrencyOptions"
+                      :key="cur.code"
+                      :value="cur.code"
+                    >
+                      {{ cur.nameZh }} ({{ cur.symbol }} {{ cur.code }})
+                    </option>
+                  </select>
+                </div>
+
+                <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                  {{ t("admin.settings.site.siteCurrencyHint") }}
+                </p>
+
+                <!-- Exchange Rate Input (1 USD = ? CNY) -->
+                <div class="mt-3 flex flex-wrap items-end gap-3">
+                  <div class="w-56">
+                    <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-400">
+                      {{ t("admin.settings.site.siteCurrencyRateLabel") }}
+                    </label>
+                    <input
+                      v-model.number="form.site_currency_rate"
+                      type="number"
+                      step="0.01"
+                      min="0.01"
+                      max="1000"
+                      class="input h-9 font-mono text-sm"
+                    />
+                  </div>
+                  <div class="flex items-center gap-1.5 pb-0.5">
+                    <button
+                      type="button"
+                      class="rounded-md border border-gray-200 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 transition hover:bg-gray-50 dark:border-dark-600 dark:bg-dark-800 dark:text-dark-200 dark:hover:bg-dark-700"
+                      @click="form.site_currency_rate = 7.2"
+                    >
+                      {{ t("admin.settings.site.siteCurrencyRatePresetMarket") }}
+                    </button>
+                    <button
+                      type="button"
+                      class="rounded-md border border-gray-200 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 transition hover:bg-gray-50 dark:border-dark-600 dark:bg-dark-800 dark:text-dark-200 dark:hover:bg-dark-700"
+                      @click="form.site_currency_rate = 1"
+                    >
+                      {{ t("admin.settings.site.siteCurrencyRatePresetParity") }}
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Accounting Integrity Notice -->
+                <div class="mt-3 rounded-lg border border-gray-200/80 bg-gray-50/80 px-3 py-2 text-xs text-gray-600 dark:border-dark-700 dark:bg-dark-800/60 dark:text-dark-300">
+                  {{ t("admin.settings.site.siteCurrencySafetyNotice") }}
+                </div>
+              </div>
+
+              <!-- Light / Dark Theme Logos & Browser Favicon -->
+              <div class="grid grid-cols-1 gap-6 md:grid-cols-2">
+                <div>
+                  <label class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300">
+                    {{ t("admin.settings.site.siteLogoLight") }}
+                  </label>
+                  <ImageUpload
+                    v-model="form.site_logo_light"
+                    mode="image"
+                    :upload-label="t('admin.settings.site.uploadImage')"
+                    :remove-label="t('admin.settings.site.remove')"
+                    :hint="t('admin.settings.site.siteLogoLightHint')"
+                    :max-size="300 * 1024"
+                  />
+                </div>
+                <div>
+                  <label class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300">
+                    {{ t("admin.settings.site.siteLogoDark") }}
+                  </label>
+                  <ImageUpload
+                    v-model="form.site_logo_dark"
+                    mode="image"
+                    :upload-label="t('admin.settings.site.uploadImage')"
+                    :remove-label="t('admin.settings.site.remove')"
+                    :hint="t('admin.settings.site.siteLogoDarkHint')"
+                    :max-size="300 * 1024"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300">
+                  {{ t("admin.settings.site.siteFavicon") }}
+                </label>
+                <input
+                  v-model="form.site_favicon"
+                  type="text"
+                  class="input font-mono text-sm"
+                  placeholder="/favicon.ico"
+                />
+                <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                  {{ t("admin.settings.site.siteFaviconHint") }}
+                </p>
+              </div>
+
               <!-- Site Logo Upload -->
               <div>
                 <label
@@ -7891,27 +8432,6 @@
               </h2>
               <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
                 {{ t("admin.settings.payment.description") }}
-                <a
-                  :href="paymentGuideHref"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="ml-2 inline-flex items-center text-primary-600 hover:text-primary-700 dark:text-primary-400 dark:hover:text-primary-300"
-                >
-                  <svg
-                    class="mr-0.5 h-3.5 w-3.5"
-                    fill="none"
-                    stroke="currentColor"
-                    viewBox="0 0 24 24"
-                  >
-                    <path
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      stroke-width="2"
-                      d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"
-                    />
-                  </svg>
-                  {{ t("admin.settings.payment.configGuide") }}
-                </a>
               </p>
             </div>
             <div class="space-y-4 p-6">
@@ -7938,7 +8458,7 @@
                       v-model="form.payment_product_name_prefix"
                       type="text"
                       class="input"
-                      placeholder="Sub2API"
+                      placeholder="VSVE"
                     />
                   </div>
                   <div>
@@ -7960,7 +8480,7 @@
                       class="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-600 dark:border-dark-600 dark:bg-dark-800 dark:text-gray-300"
                     >
                       {{
-                        (form.payment_product_name_prefix || "Sub2API") +
+                        (form.payment_product_name_prefix || "VSVE") +
                         " 100 " +
                         (form.payment_product_name_suffix || "CNY")
                       }}
@@ -8356,27 +8876,6 @@
                   </div>
                   <p class="mt-2 text-xs text-gray-400 dark:text-gray-500">
                     {{ t("admin.settings.payment.enabledPaymentTypesHint") }}
-                    <a
-                      :href="paymentMethodsHref"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      class="ml-1 text-primary-500 hover:text-primary-600 dark:text-primary-400 dark:hover:text-primary-300"
-                    >
-                      {{ t("admin.settings.payment.findProvider") }}
-                      <svg
-                        class="mb-0.5 ml-0.5 inline h-3 w-3"
-                        fill="none"
-                        stroke="currentColor"
-                        viewBox="0 0 24 24"
-                      >
-                        <path
-                          stroke-linecap="round"
-                          stroke-linejoin="round"
-                          stroke-width="2"
-                          d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"
-                        />
-                      </svg>
-                    </a>
                   </p>
                 </div>
                 <!-- Row 5: Help image + text -->
@@ -8986,6 +9485,16 @@ import {
   resolveSiteBillingMode,
   type SiteBillingMode,
 } from "@/utils/siteBillingMode";
+import {
+  SITE_CURRENCY_OPTIONS,
+  clearUserDisplayCurrencyOverride,
+  getCurrencyOption,
+  getRateForCurrency,
+  normalizeSiteCurrencyCode,
+  normalizeSiteCurrencyRate,
+  syncServerSiteCurrency,
+  type SiteCurrencyCode,
+} from "@/composables/useSiteCurrency";
 import ConfirmDialog from "@/components/common/ConfirmDialog.vue";
 import PaymentProviderList from "@/components/payment/PaymentProviderList.vue";
 import PaymentProviderDialog from "@/components/payment/PaymentProviderDialog.vue";
@@ -9044,18 +9553,6 @@ const isZhLocale = computed(() => locale.value.startsWith("zh"));
 function localText(zh: string, en: string): string {
   return isZhLocale.value ? zh : en;
 }
-
-const paymentGuideHref = computed(() =>
-  locale.value.startsWith("zh")
-    ? "https://github.com/Wei-Shaw/sub2api/blob/main/docs/PAYMENT_CN.md"
-    : "https://github.com/Wei-Shaw/sub2api/blob/main/docs/PAYMENT.md",
-);
-
-const paymentMethodsHref = computed(() =>
-  locale.value.startsWith("zh")
-    ? "https://github.com/Wei-Shaw/sub2api/blob/main/docs/PAYMENT_CN.md#支持的支付方式"
-    : "https://github.com/Wei-Shaw/sub2api/blob/main/docs/PAYMENT.md#supported-payment-methods",
-);
 
 type SettingsTab =
   | "general"
@@ -9694,6 +10191,8 @@ type SettingsForm = Omit<
   tencent_captcha_cloud_secret_id: string;
   tencent_captcha_cloud_secret_key: string;
   aliyun_captcha_access_key_secret: string;
+  geetest_captcha_key: string;
+  geetest_onelogin_app_key: string;
   linuxdo_connect_client_secret: string;
   dingtalk_connect_client_secret: string;
   wechat_connect_app_secret: string;
@@ -9730,9 +10229,37 @@ type SettingsForm = Omit<
   // 系统全局平台限额 map；form 内始终归一化为全部平台对象（模板非空绑定依赖此不变量）
   default_platform_quotas: DefaultPlatformQuotasMap;
   account_scheduling_thresholds: ReturnType<typeof normalizeAccountSchedulingThresholdsMap>;
+  // VSVE 品牌、主题、认证策略与分场景人机验证（表单内始终绑定具体值）
+  site_logo_light: string;
+  site_logo_dark: string;
+  site_favicon: string;
+  default_theme_mode: "light" | "dark" | "system";
+  site_currency: SiteCurrencyCode;
+  site_currency_rate: number;
+  login_allow_username: boolean;
+  password_min_length: number;
+  password_max_length: number;
+  verify_code_ttl_minutes: number;
+  verify_code_cooldown_seconds: number;
+  captcha_on_login: boolean;
+  captcha_on_send_code: boolean;
+  captcha_on_register: boolean;
+  captcha_on_reset_password: boolean;
 };
 
 const schedulingThresholdPlatforms = SCHEDULING_THRESHOLD_PLATFORMS;
+const siteCurrencyOptions = SITE_CURRENCY_OPTIONS;
+
+const previewConvertedTenUsd = computed(() => {
+  const code = normalizeSiteCurrencyCode(form.site_currency);
+  const opt = getCurrencyOption(code);
+  const rate = getRateForCurrency(code, normalizeSiteCurrencyRate(form.site_currency_rate));
+  const converted = 10 * rate;
+  const formatted = opt.zeroDecimalDisplay
+    ? Math.round(converted).toLocaleString("en-US")
+    : converted.toFixed(2);
+  return `${opt.symbol}${formatted} ${opt.code}`;
+});
 
 // 平台限额表格的行：平台清单顺序中、已在归一化 map 里的平台（清单晚于设置加载时
 // 不渲染尚未归一化的平台，保持模板非空绑定）。
@@ -9773,9 +10300,24 @@ const form = reactive<SettingsForm>({
   default_subscriptions: [],
   force_email_on_third_party_signup: false,
   default_user_rpm_limit: 0,
-  site_name: "Sub2API",
+  site_name: "VSVE",
   site_logo: "",
-  site_subtitle: "Subscription to API Conversion Platform",
+  site_logo_light: "/brand/vsve-logo-light.png",
+  site_logo_dark: "/brand/vsve-logo-dark.png",
+  site_favicon: "/favicon.ico",
+  default_theme_mode: "light",
+  site_currency: "USD",
+  site_currency_rate: 7.2,
+  login_allow_username: true,
+  password_min_length: 8,
+  password_max_length: 20,
+  verify_code_ttl_minutes: 15,
+  verify_code_cooldown_seconds: 60,
+  captcha_on_login: true,
+  captcha_on_send_code: true,
+  captcha_on_register: true,
+  captcha_on_reset_password: true,
+  site_subtitle: "Unified AI Model API Gateway",
   api_base_url: "",
   contact_info: "",
   doc_url: "",
@@ -9859,6 +10401,17 @@ const form = reactive<SettingsForm>({
   aliyun_captcha_scene_id: "",
   aliyun_captcha_prefix: "",
   aliyun_captcha_region: "cn",
+  geetest_captcha_enabled: false,
+  geetest_captcha_id: "",
+  geetest_captcha_key: "",
+  geetest_captcha_key_configured: false,
+  geetest_captcha_product: "float",
+  geetest_onelogin_enabled: false,
+  geetest_onelogin_app_id: "",
+  geetest_onelogin_app_key: "",
+  geetest_onelogin_app_key_configured: false,
+  geetest_onelogin_app_name: "VSVE",
+  geetest_onelogin_sdk_url: "https://static.geetest.com/onelogin/oneloginh5.js",
   api_key_acl_trust_forwarded_ip: true,
   forwarded_client_ip_headers: [],
   // LinuxDo Connect OAuth 登录
@@ -10038,9 +10591,9 @@ const form = reactive<SettingsForm>({
   allow_user_view_error_requests: false,
 });
 
-// 人机验证 UI 状态：单卡片「总开关 + 服务商单选」，落库仍是三个独立
-// enabled 键（与上游一致），由下面的映射保证同一时间至多一家启用。
-type CaptchaProviderSelection = "turnstile" | "tencent" | "aliyun";
+// 人机验证 UI 状态：单卡片「总开关 + 服务商单选」，落库仍是四个独立
+// enabled 键，由下面的映射保证同一时间至多一家启用。
+type CaptchaProviderSelection = "turnstile" | "tencent" | "aliyun" | "geetest";
 
 const captchaProviderSelection = ref<CaptchaProviderSelection>("turnstile");
 
@@ -10048,6 +10601,7 @@ function applyCaptchaSelection(provider: CaptchaProviderSelection | null): void 
   form.turnstile_enabled = provider === "turnstile";
   form.tencent_captcha_enabled = provider === "tencent";
   form.aliyun_captcha_enabled = provider === "aliyun";
+  form.geetest_captcha_enabled = provider === "geetest";
 }
 
 // Keep the settings API representation as user IDs; the selector displays emails.
@@ -10067,7 +10621,8 @@ const captchaMasterEnabled = computed({
   get: () =>
     form.turnstile_enabled ||
     form.tencent_captcha_enabled ||
-    form.aliyun_captcha_enabled,
+    form.aliyun_captcha_enabled ||
+    form.geetest_captcha_enabled,
   set: (enabled: boolean) =>
     applyCaptchaSelection(enabled ? captchaProviderSelection.value : null),
 });
@@ -10098,6 +10653,8 @@ function syncCaptchaProviderSelection(): void {
     captchaProviderSelection.value = "tencent";
   } else if (form.aliyun_captcha_enabled) {
     captchaProviderSelection.value = "aliyun";
+  } else if (form.geetest_captcha_enabled) {
+    captchaProviderSelection.value = "geetest";
   } else if (form.turnstile_enabled) {
     captchaProviderSelection.value = "turnstile";
   }
@@ -11106,6 +11663,8 @@ async function loadSettings() {
     form.tencent_captcha_cloud_secret_id = "";
     form.tencent_captcha_cloud_secret_key = "";
     form.aliyun_captcha_access_key_secret = "";
+    form.geetest_captcha_key = "";
+    form.geetest_onelogin_app_key = "";
     form.linuxdo_connect_client_secret = "";
     form.dingtalk_connect_client_secret = "";
     form.github_oauth_client_secret = "";
@@ -11482,6 +12041,29 @@ async function saveSettings() {
       default_user_rpm_limit: form.default_user_rpm_limit,
       site_name: form.site_name,
       site_logo: form.site_logo,
+      site_logo_light: form.site_logo_light,
+      site_logo_dark: form.site_logo_dark,
+      site_favicon: form.site_favicon,
+      default_theme_mode: form.default_theme_mode,
+      site_currency: normalizeSiteCurrencyCode(form.site_currency),
+      site_currency_rate: normalizeSiteCurrencyRate(form.site_currency_rate),
+      login_allow_username: form.login_allow_username,
+      password_min_length: Number.isFinite(form.password_min_length)
+        ? Math.min(64, Math.max(6, Math.floor(form.password_min_length)))
+        : 8,
+      password_max_length: Number.isFinite(form.password_max_length)
+        ? Math.min(128, Math.max(8, Math.floor(form.password_max_length)))
+        : 20,
+      verify_code_ttl_minutes: Number.isFinite(form.verify_code_ttl_minutes)
+        ? Math.min(60, Math.max(1, Math.floor(form.verify_code_ttl_minutes)))
+        : 15,
+      verify_code_cooldown_seconds: Number.isFinite(form.verify_code_cooldown_seconds)
+        ? Math.min(300, Math.max(10, Math.floor(form.verify_code_cooldown_seconds)))
+        : 60,
+      captcha_on_login: form.captcha_on_login,
+      captcha_on_send_code: form.captcha_on_send_code,
+      captcha_on_register: form.captcha_on_register,
+      captcha_on_reset_password: form.captcha_on_reset_password,
       site_subtitle: form.site_subtitle,
       api_base_url: form.api_base_url,
       contact_info: form.contact_info,
@@ -11521,6 +12103,15 @@ async function saveSettings() {
       aliyun_captcha_scene_id: form.aliyun_captcha_scene_id,
       aliyun_captcha_prefix: form.aliyun_captcha_prefix,
       aliyun_captcha_region: form.aliyun_captcha_region,
+      geetest_captcha_enabled: form.geetest_captcha_enabled,
+      geetest_captcha_id: form.geetest_captcha_id,
+      geetest_captcha_key: form.geetest_captcha_key || undefined,
+      geetest_captcha_product: form.geetest_captcha_product,
+      geetest_onelogin_enabled: form.geetest_onelogin_enabled,
+      geetest_onelogin_app_id: form.geetest_onelogin_app_id,
+      geetest_onelogin_app_key: form.geetest_onelogin_app_key || undefined,
+      geetest_onelogin_app_name: form.geetest_onelogin_app_name,
+      geetest_onelogin_sdk_url: form.geetest_onelogin_sdk_url,
       api_key_acl_trust_forwarded_ip: form.api_key_acl_trust_forwarded_ip,
       forwarded_client_ip_headers: form.forwarded_client_ip_headers,
       linuxdo_connect_enabled: form.linuxdo_connect_enabled,
@@ -11844,6 +12435,8 @@ async function saveSettings() {
     smtpPasswordManuallyEdited.value = false;
     form.turnstile_secret_key = "";
     form.aliyun_captcha_access_key_secret = "";
+    form.geetest_captcha_key = "";
+    form.geetest_onelogin_app_key = "";
     form.linuxdo_connect_client_secret = "";
     form.dingtalk_connect_client_secret = "";
     form.github_oauth_client_secret = "";
@@ -11889,7 +12482,9 @@ async function saveSettings() {
     }
     // Save web search emulation config separately (errors handled internally)
     const wsOk = await saveWebSearchConfig();
-    // Refresh cached settings so sidebar/header update immediately
+    // Refresh cached settings so sidebar/header/currency update immediately
+    clearUserDisplayCurrencyOverride();
+    syncServerSiteCurrency(form.site_currency, form.site_currency_rate);
     await appStore.fetchPublicSettings(true);
     await adminSettingsStore.fetch(true);
     if (wsOk) {
@@ -13280,13 +13875,12 @@ watch(
   @apply h-[42px];
 }
 
-/* ============ 系统设置 Tab 导航 ============ */
+/* ============ 系统设置 Tab 导航（Kumo 极简单色吸顶条） ============ */
 .settings-tabs-shell {
-  @apply sticky z-20 -mx-1 rounded-2xl border border-white/80 bg-white/90 p-1.5 backdrop-blur-xl;
-  top: 4.75rem;
-  box-shadow:
-    0 12px 28px rgb(15 23 42 / 0.07),
-    0 1px 0 rgb(255 255 255 / 0.9) inset;
+  @apply sticky z-20 rounded-xl p-1 backdrop-blur-md;
+  top: 0.5rem;
+  background-color: color-mix(in srgb, var(--vsve-kumo-elevated) 92%, transparent);
+  box-shadow: inset 0 0 0 1px var(--vsve-kumo-hairline);
 }
 
 .settings-tabs-scroll {
@@ -13304,7 +13898,23 @@ watch(
 }
 
 .settings-tab {
-  @apply relative isolate flex h-10 min-w-[6.75rem] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-transparent px-3 text-sm font-medium text-gray-600 outline-none transition-colors duration-200 ease-out dark:text-gray-300;
+  @apply relative isolate flex h-9 min-w-[6.25rem] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-transparent px-3 text-[13px] font-medium text-gray-500 outline-none dark:text-dark-400;
+  transition:
+    background-color 180ms var(--vsve-ease-spring),
+    color 160ms ease,
+    box-shadow 200ms var(--vsve-ease-spring),
+    transform 180ms var(--vsve-ease-apple-spring);
+}
+
+/* Apple depth-fade reveal whenever an Admin Settings tab pane becomes visible */
+.settings-tabs-shell ~ div:not(.settings-save-dock) {
+  animation: vsveAppleViewReveal 210ms var(--vsve-ease-spring) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-tabs-shell ~ div:not(.settings-save-dock) {
+    animation: none;
+  }
 }
 
 @media (min-width: 768px) {
@@ -13313,104 +13923,76 @@ watch(
   }
 
   .settings-tab {
-    @apply min-w-0 flex-1 basis-0 overflow-hidden px-2 text-[13px];
+    @apply min-w-0 flex-1 basis-0 overflow-hidden px-2 text-[12.5px];
   }
 
   .settings-tab-icon {
-    @apply h-6 w-6;
+    @apply h-5 w-5;
   }
 }
 
-.settings-tab::before {
-  @apply absolute inset-0 -z-10 rounded-xl opacity-0 transition-opacity duration-200;
-  content: "";
-  background: linear-gradient(135deg, rgb(248 250 252 / 0.95), rgb(241 245 249 / 0.8));
-}
-
-.settings-tab:hover::before,
-.settings-tab:focus-visible::before {
-  opacity: 1;
+.settings-tab:hover,
+.settings-tab:focus-visible {
+  @apply text-gray-900 dark:text-white;
+  background-color: var(--vsve-kumo-recessed);
 }
 
 .settings-tab:focus-visible {
-  @apply ring-2 ring-primary-500/40 ring-offset-2 ring-offset-white dark:ring-offset-dark-900;
+  @apply ring-2 ring-gray-900/20 dark:ring-white/20;
 }
 
 .settings-tab-active {
-  @apply border-primary-200/80 bg-white text-primary-700 shadow-sm dark:border-primary-400/30 dark:bg-dark-700/95 dark:text-primary-200;
-  box-shadow:
-    0 8px 18px rgb(15 23 42 / 0.08),
-    0 1px 0 rgb(255 255 255 / 0.92) inset;
+  @apply font-semibold text-gray-950 dark:text-white;
+  background-color: var(--vsve-kumo-base);
+  box-shadow: 0 0 0 1px var(--vsve-kumo-hairline);
 }
 
-.settings-tab-active::before {
-  opacity: 0;
+.settings-tab-active:hover {
+  background-color: var(--vsve-kumo-base);
 }
 
 .settings-tab-active::after {
   position: absolute;
-  right: 0.75rem;
-  bottom: 0.25rem;
-  left: 0.75rem;
+  right: 0.65rem;
+  bottom: 0.15rem;
+  left: 0.65rem;
   height: 2px;
   border-radius: 9999px;
   content: "";
-  background: linear-gradient(90deg, #14b8a6, #0ea5e9);
+  background: currentColor;
 }
 
 .settings-tab-icon {
-  @apply flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-gray-500 transition-colors duration-200 dark:text-gray-400;
-}
-
-.settings-tab:hover .settings-tab-icon,
-.settings-tab:focus-visible .settings-tab-icon {
-  @apply text-gray-700 dark:text-gray-200;
+  @apply flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-current opacity-75 transition-opacity duration-150;
 }
 
 .settings-tab-active .settings-tab-icon {
-  @apply bg-primary-50 text-primary-600 dark:bg-primary-400/10 dark:text-primary-300;
+  @apply opacity-100;
 }
 
 .settings-tab-label {
   @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap leading-none;
 }
 
-/* ============ 系统设置 保存浮标 ============ */
+/* ============ 系统设置 保存浮标（Kumo 高对比极简胶囊） ============ */
 .settings-save-dock {
-  @apply sticky bottom-3 z-20 ml-auto flex w-fit items-center rounded-full border border-white/80 bg-white/90 p-1.5 backdrop-blur-xl;
+  @apply sticky bottom-3 z-20 ml-auto flex w-fit items-center rounded-xl p-1.5 backdrop-blur-md;
+  background-color: color-mix(in srgb, var(--vsve-kumo-base) 92%, transparent);
   box-shadow:
-    0 10px 26px rgb(15 23 42 / 0.12),
-    0 1px 0 rgb(255 255 255 / 0.9) inset;
+    0 8px 24px rgb(0 0 0 / 0.12),
+    0 0 0 1px var(--vsve-kumo-hairline);
 }
 </style>
 
 <style>
-/* Dark-mode overrides for the settings tabs shell. Kept in an UNSCOPED block
-   because Vue's scoped-CSS compiler was dropping the `:global(.dark) ...`
-   rules in the production build, leaving inactive tabs unreadable on dark. */
 .dark .settings-tabs-shell {
-  border-color: rgb(51 65 85 / 0.65);
-  background: rgb(15 23 42 / 0.86);
-  box-shadow:
-    0 16px 36px rgb(0 0 0 / 0.28),
-    0 1px 0 rgb(255 255 255 / 0.06) inset;
-}
-
-.dark .settings-tab::before {
-  background: linear-gradient(135deg, rgb(30 41 59 / 0.9), rgb(51 65 85 / 0.62));
-}
-
-.dark .settings-tab-active {
-  box-shadow:
-    0 12px 26px rgb(0 0 0 / 0.22),
-    0 1px 0 rgb(255 255 255 / 0.08) inset;
+  background-color: color-mix(in srgb, var(--vsve-kumo-elevated) 92%, transparent);
 }
 
 .dark .settings-save-dock {
-  border-color: rgb(51 65 85 / 0.65);
-  background: rgb(15 23 42 / 0.86);
+  background-color: color-mix(in srgb, var(--vsve-kumo-base) 92%, transparent);
   box-shadow:
-    0 14px 32px rgb(0 0 0 / 0.34),
-    0 1px 0 rgb(255 255 255 / 0.06) inset;
+    0 12px 30px rgb(0 0 0 / 0.45),
+    0 0 0 1px var(--vsve-kumo-hairline);
 }
 </style>

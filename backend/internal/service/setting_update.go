@@ -232,6 +232,27 @@ func (s *SettingService) buildSystemSettingsUpdates(ctx context.Context, setting
 	updates[SettingKeyAliyunCaptchaSceneID] = settings.AliyunCaptchaSceneID
 	updates[SettingKeyAliyunCaptchaPrefix] = settings.AliyunCaptchaPrefix
 	updates[SettingKeyAliyunCaptchaRegion] = normalizeAliyunCaptchaRegion(settings.AliyunCaptchaRegion)
+	updates[SettingKeyGeetestCaptchaEnabled] = strconv.FormatBool(settings.GeetestCaptchaEnabled)
+	updates[SettingKeyGeetestCaptchaID] = strings.TrimSpace(settings.GeetestCaptchaID)
+	if strings.TrimSpace(settings.GeetestCaptchaKey) != "" {
+		updates[SettingKeyGeetestCaptchaKey] = strings.TrimSpace(settings.GeetestCaptchaKey)
+	}
+	updates[SettingKeyGeetestCaptchaProduct] = NormalizeGeetestCaptchaProduct(settings.GeetestCaptchaProduct)
+	updates[SettingKeyGeetestOneLoginEnabled] = strconv.FormatBool(settings.GeetestOneLoginEnabled)
+	updates[SettingKeyGeetestOneLoginAppID] = strings.TrimSpace(settings.GeetestOneLoginAppID)
+	if strings.TrimSpace(settings.GeetestOneLoginAppKey) != "" {
+		updates[SettingKeyGeetestOneLoginAppKey] = strings.TrimSpace(settings.GeetestOneLoginAppKey)
+	}
+	if appName := strings.TrimSpace(settings.GeetestOneLoginAppName); appName != "" {
+		updates[SettingKeyGeetestOneLoginAppName] = appName
+	} else {
+		updates[SettingKeyGeetestOneLoginAppName] = DefaultGeetestOneLoginAppName
+	}
+	if sdkURL := strings.TrimSpace(settings.GeetestOneLoginSDKURL); sdkURL != "" {
+		updates[SettingKeyGeetestOneLoginSDKURL] = sdkURL
+	} else {
+		updates[SettingKeyGeetestOneLoginSDKURL] = DefaultGeetestOneLoginSDKURL
+	}
 	updates[SettingKeyAPIKeyACLTrustForwardedIP] = strconv.FormatBool(settings.APIKeyACLTrustForwardedIP)
 	forwardedClientIPHeadersJSON, err := json.Marshal(settings.ForwardedClientIPHeaders)
 	if err != nil {
@@ -335,9 +356,25 @@ func (s *SettingService) buildSystemSettingsUpdates(ctx context.Context, setting
 		updates[SettingKeyWeChatConnectMobileAppSecret] = settings.WeChatConnectMobileAppSecret
 	}
 
-	// OEM设置
+	// OEM 与 VSVE 品牌认证策略设置
 	updates[SettingKeySiteName] = settings.SiteName
 	updates[SettingKeySiteLogo] = settings.SiteLogo
+	updates[SettingKeySiteLogoLight] = strings.TrimSpace(settings.SiteLogoLight)
+	updates[SettingKeySiteLogoDark] = strings.TrimSpace(settings.SiteLogoDark)
+	updates[SettingKeySiteFavicon] = strings.TrimSpace(settings.SiteFavicon)
+	updates[SettingKeyDefaultThemeMode] = NormalizeThemeMode(settings.DefaultThemeMode)
+	updates[SettingKeySiteCurrency] = NormalizeSiteCurrency(settings.SiteCurrency)
+	updates[SettingKeySiteCurrencyRate] = strconv.FormatFloat(NormalizeSiteCurrencyRate(settings.SiteCurrencyRate), 'f', -1, 64)
+	updates[SettingKeyLoginAllowUsername] = strconv.FormatBool(settings.LoginAllowUsername)
+	normMinPw, normMaxPw := NormalizePasswordLengthBounds(settings.PasswordMinLength, settings.PasswordMaxLength)
+	updates[SettingKeyPasswordMinLength] = strconv.Itoa(normMinPw)
+	updates[SettingKeyPasswordMaxLength] = strconv.Itoa(normMaxPw)
+	updates[SettingKeyVerifyCodeTTLMinutes] = strconv.Itoa(NormalizeVerifyCodeTTLMinutes(settings.VerifyCodeTTLMinutes))
+	updates[SettingKeyVerifyCodeCooldownSeconds] = strconv.Itoa(NormalizeVerifyCodeCooldownSeconds(settings.VerifyCodeCooldownSeconds))
+	updates[SettingKeyCaptchaOnLogin] = strconv.FormatBool(settings.CaptchaOnLogin)
+	updates[SettingKeyCaptchaOnSendCode] = strconv.FormatBool(settings.CaptchaOnSendCode)
+	updates[SettingKeyCaptchaOnRegister] = strconv.FormatBool(settings.CaptchaOnRegister)
+	updates[SettingKeyCaptchaOnResetPassword] = strconv.FormatBool(settings.CaptchaOnResetPassword)
 	updates[SettingKeySiteSubtitle] = settings.SiteSubtitle
 	updates[SettingKeyAPIBaseURL] = settings.APIBaseURL
 	updates[SettingKeyContactInfo] = settings.ContactInfo

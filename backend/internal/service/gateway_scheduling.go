@@ -846,8 +846,12 @@ func (s *GatewayService) tryAcquireByLegacyOrder(ctx context.Context, candidates
 }
 
 func (s *GatewayService) schedulingConfig() config.GatewaySchedulingConfig {
-	if s.cfg != nil {
-		return s.cfg.Gateway.Scheduling
+	return resolveGatewaySchedulingConfig(s.cfg)
+}
+
+func resolveGatewaySchedulingConfig(cfg *config.Config) config.GatewaySchedulingConfig {
+	if cfg != nil {
+		return cfg.Gateway.Scheduling
 	}
 	return config.GatewaySchedulingConfig{
 		StickySessionMaxWaiting:  3,
@@ -1338,10 +1342,14 @@ func (s *GatewayService) isAccountInGroup(account *Account, groupID *int64) bool
 }
 
 func (s *GatewayService) tryAcquireAccountSlot(ctx context.Context, accountID int64, maxConcurrency int) (*AcquireResult, error) {
-	if s.concurrencyService == nil {
+	return acquireGatewayAccountSlot(ctx, s.concurrencyService, accountID, maxConcurrency)
+}
+
+func acquireGatewayAccountSlot(ctx context.Context, concurrency *ConcurrencyService, accountID int64, maxConcurrency int) (*AcquireResult, error) {
+	if concurrency == nil {
 		return &AcquireResult{Acquired: true, ReleaseFunc: func() {}}, nil
 	}
-	return s.concurrencyService.AcquireAccountSlot(ctx, accountID, maxConcurrency)
+	return concurrency.AcquireAccountSlot(ctx, accountID, maxConcurrency)
 }
 
 type usageLogWindowStatsBatchProvider interface {

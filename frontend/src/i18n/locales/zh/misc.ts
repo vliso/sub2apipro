@@ -152,16 +152,16 @@ export default {
     // Admin tour steps
     admin: {
       welcome: {
-        title: '👋 欢迎使用 Sub2API',
+        title: '👋 欢迎使用 VSVE',
         description:
-          '<div style="line-height: 1.8;"><p style="margin-bottom: 16px;">Sub2API 是一个强大的 AI 服务中转平台，让您轻松管理和分发 AI 服务。</p><p style="margin-bottom: 12px;"><b>🎯 核心功能：</b></p><ul style="margin-left: 20px; margin-bottom: 16px;"><li>📦 <b>分组管理</b> - 创建不同的服务套餐（VIP、免费试用等）</li><li>🔗 <b>账号池</b> - 连接多个上游 AI 服务商账号</li><li>🔑 <b>密钥分发</b> - 为用户生成独立的 API Key</li><li>💰 <b>计费管理</b> - 灵活的费率和配额控制</li></ul><p style="color: #10b981; font-weight: 600;">接下来，我们将用 3 分钟带您完成首次配置 →</p></div>',
+          '<div style="line-height: 1.8;"><p style="margin-bottom: 16px;">VSVE 是一个强大的 AI 服务中转平台，让您轻松管理和分发 AI 服务。</p><p style="margin-bottom: 12px;"><b>🎯 核心功能：</b></p><ul style="margin-left: 20px; margin-bottom: 16px;"><li>📦 <b>分组管理</b> - 创建不同的服务套餐（VIP、免费试用等）</li><li>🔗 <b>账号池</b> - 连接多个上游 AI 服务商账号</li><li>🔑 <b>密钥分发</b> - 为用户生成独立的 API Key</li><li>💰 <b>计费管理</b> - 灵活的费率和配额控制</li></ul><p style="color: #10b981; font-weight: 600;">接下来，我们将用 3 分钟带您完成首次配置 →</p></div>',
         nextBtn: '开始配置 🚀',
         prevBtn: '跳过'
       },
       groupManage: {
         title: '📦 第一步：分组管理',
         description:
-          '<div style="line-height: 1.7;"><p style="margin-bottom: 12px;"><b>什么是分组？</b></p><p style="margin-bottom: 12px;">分组是 Sub2API 的核心概念，它就像一个"服务套餐"：</p><ul style="margin-left: 20px; margin-bottom: 12px; font-size: 13px;"><li>🎯 每个分组可以包含多个上游账号</li><li>💰 每个分组有独立的计费倍率</li><li>👥 可以设置为公开或专属分组</li></ul><p style="margin-top: 12px; padding: 8px 12px; background: #f0fdf4; border-left: 3px solid #10b981; border-radius: 4px; font-size: 13px;"><b>💡 示例：</b>您可以创建"VIP专线"（高倍率）和"免费试用"（低倍率）两个分组</p><p style="margin-top: 16px; color: #10b981; font-weight: 600;">👉 点击左侧的"分组管理"开始</p></div>'
+          '<div style="line-height: 1.7;"><p style="margin-bottom: 12px;"><b>什么是分组？</b></p><p style="margin-bottom: 12px;">分组是 VSVE 的核心概念，它就像一个"服务套餐"：</p><ul style="margin-left: 20px; margin-bottom: 12px; font-size: 13px;"><li>🎯 每个分组可以包含多个上游账号</li><li>💰 每个分组有独立的计费倍率</li><li>👥 可以设置为公开或专属分组</li></ul><p style="margin-top: 12px; padding: 8px 12px; background: #f0fdf4; border-left: 3px solid #10b981; border-radius: 4px; font-size: 13px;"><b>💡 示例：</b>您可以创建"VIP专线"（高倍率）和"免费试用"（低倍率）两个分组</p><p style="margin-top: 16px; color: #10b981; font-weight: 600;">👉 点击左侧的"分组管理"开始</p></div>'
       },
       createGroup: {
         title: '➕ 创建新分组',
@@ -273,9 +273,9 @@ export default {
     // User tour steps
     user: {
       welcome: {
-        title: '👋 欢迎使用 Sub2API',
+        title: '👋 欢迎使用 VSVE',
         description:
-          '<div style="line-height: 1.8;"><p style="margin-bottom: 16px;">您好！欢迎来到 Sub2API AI 服务平台。</p><p style="margin-bottom: 12px;"><b>🎯 快速开始：</b></p><ul style="margin-left: 20px; margin-bottom: 16px;"><li>🔑 创建 API 密钥</li><li>📋 复制密钥到您的应用</li><li>🚀 开始使用 AI 服务</li></ul><p style="color: #10b981; font-weight: 600;">只需 1 分钟，让我们开始吧 →</p></div>',
+          '<div style="line-height: 1.8;"><p style="margin-bottom: 16px;">您好！欢迎来到 VSVE AI 服务平台。</p><p style="margin-bottom: 12px;"><b>🎯 快速开始：</b></p><ul style="margin-left: 20px; margin-bottom: 16px;"><li>🔑 创建 API 密钥</li><li>📋 复制密钥到您的应用</li><li>🚀 开始使用 AI 服务</li></ul><p style="color: #10b981; font-weight: 600;">只需 1 分钟，让我们开始吧 →</p></div>',
         nextBtn: '开始 🚀',
         prevBtn: '跳过'
       },
@@ -323,6 +323,7 @@ export default {
       discountLabelWithPercent: '优惠 ({percent}% OFF)',
     },
     quickAmounts: '快捷金额',
+    orderSummary: '订单摘要',
     customAmount: '自定义金额',
     enterAmount: '输入金额',
     paymentMethod: '支付方式',
@@ -653,5 +654,50 @@ export default {
       },
     },
   },
-
+  playground: {
+    title: 'Playground',
+    subtitle: '在线测试提示词、调优推理参数并对比不同模型表现',
+    export: '导出配置',
+    exported: '已复制配置',
+    newChat: '新对话',
+    selectModel: '选择模型',
+    catalogDisabled: '模型广场已关闭，暂时无法选择模型。请联系管理员开启。',
+    keyUnavailable: '指定密钥不可用，请重新选择',
+    apiKeyLabel: '选择调用密钥',
+    defaultGroup: '默认分组',
+    createKeyFirst: '先创建 API 密钥',
+    systemPrompt: '系统提示词',
+    systemPromptPlaceholder: '例如：你是一位严谨的资深系统架构师，请用简洁结构化的中文回答...',
+    parameters: '参数',
+    emptyHeading: '今天想和 {model} 聊点什么？',
+    emptySubheading: '请求将通过所选 API 密钥直连 VSVE 网关，支持流式输出与实时用量计费',
+    inputPlaceholder: '输入消息内容，按 Enter 发送，Shift + Enter 换行...',
+    composerHint: '支持 SSE 流式输出 · 真实计费与日志可在「使用日志」查看',
+    send: '发送',
+    stop: '停止生成',
+    copied: '已复制',
+    styleLabel: '回答风格',
+    styles: {
+      strict: '严谨',
+      balanced: '均衡',
+      creative: '创意',
+      strictDesc: '低温度采样（0.2），适合代码、结构化提取与事实问答。',
+      balancedDesc: '通用均衡参数（0.7），兼顾准确度与自然表达。',
+      creativeDesc: '高温度采样（1.1），适合头脑风暴与文案创作。',
+    },
+    advancedSettings: '高级设置',
+    maxTokens: '最大 Token 数',
+    streamResponse: '流式响应',
+    searchModelPlaceholder: '搜索模型名称或供应商...',
+    modalHint: '点击选择模型，按 ESC 关闭',
+    requestFailed: '请求失败',
+    downloadImage: '下载图片',
+    previewImage: '查看大图',
+    starters: {
+      p1: '9.11 和 9.9 哪个大？请简要说明原因',
+      p2: '用 TypeScript 写一个带超时的 Promise 重试函数',
+      p3: '把一段产品发布公告提炼成 3 条核心卖点',
+      p4: '帮我设计一份高并发 API 网关限流方案要点',
+    },
+  },
 }

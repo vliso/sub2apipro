@@ -603,6 +603,9 @@ func normalizeUserAvatarInput(raw string) (UpsertUserAvatarInput, error) {
 	if raw == "" {
 		return UpsertUserAvatarInput{}, ErrAvatarInvalid
 	}
+	if IsBuiltinAvatarPath(raw) {
+		return BuildBuiltinAvatarInput(raw), nil
+	}
 	if strings.HasPrefix(raw, "data:") {
 		return normalizeInlineUserAvatarInput(raw)
 	}
@@ -1019,6 +1022,9 @@ func maskOpaqueIdentity(value string) string {
 // ChangePassword 修改密码
 // Security: Increments TokenVersion to invalidate all existing JWT tokens
 func (s *UserService) ChangePassword(ctx context.Context, userID int64, req ChangePasswordRequest) error {
+	if err := validateConfiguredPassword(ctx, &SettingService{settingRepo: s.settingRepo}, req.NewPassword); err != nil {
+		return err
+	}
 	user, err := s.userRepo.GetByID(ctx, userID)
 	if err != nil {
 		return fmt.Errorf("get user: %w", err)
@@ -1275,7 +1281,7 @@ func saveNotifyVerifyCode(ctx context.Context, cache EmailCache, email, code str
 
 // sendNotifyVerifyEmail builds and sends the verification email.
 func (s *UserService) sendNotifyVerifyEmail(ctx context.Context, emailService *EmailService, userID int64, email, code, locale string) error {
-	siteName := "Sub2API"
+	siteName := DefaultSiteName
 	if s.settingRepo != nil {
 		if name, err := s.settingRepo.GetValue(ctx, SettingKeySiteName); err == nil && name != "" {
 			siteName = name

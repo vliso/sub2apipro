@@ -8,13 +8,14 @@ vi.mock('@/composables/useNavigationLoading', () => ({
   useNavigationLoadingState: () => ({ startNavigation: vi.fn(), endNavigation: vi.fn() })
 }))
 vi.mock('@/composables/useRoutePrefetch', () => ({ useRoutePrefetch: () => ({ triggerPrefetch: vi.fn() }) }))
+vi.mock('@/views/portal/PortalHomeView.vue', () => ({ default: { template: '<div>Home</div>' } }))
 vi.mock('@/views/auth/LoginView.vue', () => ({ default: { template: '<div>Login</div>' } }))
 vi.mock('@/router/title', () => ({ resolveRouteDocumentTitle: () => 'MCP OAuth' }))
 
 afterEach(() => { vi.restoreAllMocks() })
 
 describe('MCP OAuth route', () => {
-  it('requires login and preserves the entire authorization query in the login redirect', async () => {
+  it('requires login and preserves the entire authorization query in the modal login redirect', async () => {
     vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
     const { default: router } = await import('@/router')
     const record = router.getRoutes().find(route => route.name === 'MCPOAuthAuthorize')
@@ -27,7 +28,8 @@ describe('MCP OAuth route', () => {
       code_challenge: 'a'.repeat(43), code_challenge_method: 'S256'
     }).toString()
     await router.push(path)
-    expect(router.currentRoute.value.path).toBe('/login')
+    expect(router.currentRoute.value.path).toBe('/')
+    expect(router.currentRoute.value.query.auth).toBe('login')
     expect(router.currentRoute.value.query.redirect).toBe(path)
   })
 })

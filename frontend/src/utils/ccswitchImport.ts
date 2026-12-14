@@ -118,12 +118,12 @@ export function buildCcSwitchImportDeeplink(input: CcSwitchImportDeeplinkInput):
     const transport = input.clientType === 'codex-http' || input.clientType === 'codex-websocket'
       ? `supports_websockets = ${input.clientType === 'codex-websocket'}\n`
       : ''
-    const codexConfig = `model_provider = "sub2api"
+    const codexConfig = `model_provider = "vsve"
 model = ${JSON.stringify(config.model)}
 web_search = "live"
 
-[model_providers.sub2api]
-name = "Sub2API"
+[model_providers.vsve]
+name = "VSVE"
 base_url = ${JSON.stringify(config.endpoint)}
 wire_api = "responses"
 ${transport}${buildCodexApiKeyAuthConfig(input.apiKey)}

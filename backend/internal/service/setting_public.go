@@ -179,9 +179,30 @@ func (s *SettingService) GetPublicSettings(ctx context.Context) (*PublicSettings
 		SettingKeyAliyunCaptchaSceneID,
 		SettingKeyAliyunCaptchaPrefix,
 		SettingKeyAliyunCaptchaRegion,
+		SettingKeyGeetestCaptchaEnabled,
+		SettingKeyGeetestCaptchaID,
+		SettingKeyGeetestCaptchaProduct,
+		SettingKeyGeetestOneLoginEnabled,
+		SettingKeyGeetestOneLoginAppID,
+		SettingKeyGeetestOneLoginAppName,
+		SettingKeyGeetestOneLoginSDKURL,
 		SettingKeyAPIKeyACLTrustForwardedIP,
 		SettingKeySiteName,
 		SettingKeySiteLogo,
+		SettingKeySiteLogoLight,
+		SettingKeySiteLogoDark,
+		SettingKeySiteFavicon,
+		SettingKeyDefaultThemeMode,
+		SettingKeySiteCurrency,
+		SettingKeySiteCurrencyRate,
+		SettingKeyLoginAllowUsername,
+		SettingKeyPasswordMinLength,
+		SettingKeyPasswordMaxLength,
+		SettingKeyVerifyCodeCooldownSeconds,
+		SettingKeyCaptchaOnLogin,
+		SettingKeyCaptchaOnSendCode,
+		SettingKeyCaptchaOnRegister,
+		SettingKeyCaptchaOnResetPassword,
 		SettingKeySiteSubtitle,
 		SettingKeyAPIBaseURL,
 		SettingKeyContactInfo,
@@ -298,6 +319,13 @@ func (s *SettingService) GetPublicSettings(ctx context.Context) (*PublicSettings
 	if v, err := strconv.ParseFloat(settings[SettingKeyBalanceLowNotifyThreshold], 64); err == nil && v >= 0 {
 		balanceLowNotifyThreshold = v
 	}
+	passwordMinLen, passwordMaxLen := NormalizePasswordLengthBounds(
+		parseIntOrDefault(settings, SettingKeyPasswordMinLength, DefaultPasswordMinLength),
+		parseIntOrDefault(settings, SettingKeyPasswordMaxLength, DefaultPasswordMaxLength),
+	)
+	verifyCooldownSeconds := NormalizeVerifyCodeCooldownSeconds(
+		parseIntOrDefault(settings, SettingKeyVerifyCodeCooldownSeconds, DefaultVerifyCodeCooldownSeconds),
+	)
 
 	return &PublicSettings{
 		RegistrationEnabled:                 settings[SettingKeyRegistrationEnabled] == "true",
@@ -324,8 +352,29 @@ func (s *SettingService) GetPublicSettings(ctx context.Context) (*PublicSettings
 		AliyunCaptchaSceneID:                settings[SettingKeyAliyunCaptchaSceneID],
 		AliyunCaptchaPrefix:                 settings[SettingKeyAliyunCaptchaPrefix],
 		AliyunCaptchaRegion:                 normalizeAliyunCaptchaRegion(settings[SettingKeyAliyunCaptchaRegion]),
-		SiteName:                            s.getStringOrDefault(settings, SettingKeySiteName, "Sub2API"),
+		GeetestCaptchaEnabled:               settings[SettingKeyGeetestCaptchaEnabled] == "true",
+		GeetestCaptchaID:                    strings.TrimSpace(settings[SettingKeyGeetestCaptchaID]),
+		GeetestCaptchaProduct:               NormalizeGeetestCaptchaProduct(settings[SettingKeyGeetestCaptchaProduct]),
+		GeetestOneLoginEnabled:              settings[SettingKeyGeetestOneLoginEnabled] == "true",
+		GeetestOneLoginAppID:                strings.TrimSpace(settings[SettingKeyGeetestOneLoginAppID]),
+		GeetestOneLoginAppName:              s.getStringOrDefault(settings, SettingKeyGeetestOneLoginAppName, DefaultGeetestOneLoginAppName),
+		GeetestOneLoginSDKURL:               s.getStringOrDefault(settings, SettingKeyGeetestOneLoginSDKURL, DefaultGeetestOneLoginSDKURL),
+		SiteName:                            s.getStringOrDefault(settings, SettingKeySiteName, DefaultSiteName),
 		SiteLogo:                            settings[SettingKeySiteLogo],
+		SiteLogoLight:                       s.getStringOrDefault(settings, SettingKeySiteLogoLight, DefaultSiteLogoLight),
+		SiteLogoDark:                        s.getStringOrDefault(settings, SettingKeySiteLogoDark, DefaultSiteLogoDark),
+		SiteFavicon:                         s.getStringOrDefault(settings, SettingKeySiteFavicon, DefaultSiteFavicon),
+		DefaultThemeMode:                    NormalizeThemeMode(settings[SettingKeyDefaultThemeMode]),
+		SiteCurrency:                        NormalizeSiteCurrency(settings[SettingKeySiteCurrency]),
+		SiteCurrencyRate:                    NormalizeSiteCurrencyRate(parseFloatOrDefault(settings, SettingKeySiteCurrencyRate, DefaultSiteCurrencyRate)),
+		LoginAllowUsername:                  parseBoolOrDefault(settings, SettingKeyLoginAllowUsername, true),
+		PasswordMinLength:                   passwordMinLen,
+		PasswordMaxLength:                   passwordMaxLen,
+		VerifyCodeCooldownSeconds:           verifyCooldownSeconds,
+		CaptchaOnLogin:                      parseBoolOrDefault(settings, SettingKeyCaptchaOnLogin, true),
+		CaptchaOnSendCode:                   parseBoolOrDefault(settings, SettingKeyCaptchaOnSendCode, true),
+		CaptchaOnRegister:                   parseBoolOrDefault(settings, SettingKeyCaptchaOnRegister, true),
+		CaptchaOnResetPassword:              parseBoolOrDefault(settings, SettingKeyCaptchaOnResetPassword, true),
 		SiteSubtitle:                        s.getStringOrDefault(settings, SettingKeySiteSubtitle, "Subscription to API Conversion Platform"),
 		APIBaseURL:                          settings[SettingKeyAPIBaseURL],
 		ContactInfo:                         settings[SettingKeyContactInfo],
@@ -561,6 +610,18 @@ func (s *SettingService) IsUserErrorViewAllowed(ctx context.Context) bool {
 // A unit test diffs this struct's JSON keys against dto.PublicSettings to catch
 // drift automatically (see setting_service_injection_test.go).
 type PublicSettingsInjectionPayload struct {
+	CaptchaOnResetPassword              bool                     `json:"captcha_on_reset_password"`
+	PasswordMaxLength                   int                      `json:"password_max_length"`
+	CaptchaOnRegister                   bool                     `json:"captcha_on_register"`
+	VerifyCodeCooldownSeconds           int                      `json:"verify_code_cooldown_seconds"`
+	CaptchaOnSendCode                   bool                     `json:"captcha_on_send_code"`
+	DefaultThemeMode                    string                   `json:"default_theme_mode"`
+	PasswordMinLength                   int                      `json:"password_min_length"`
+	CaptchaOnLogin                      bool                     `json:"captcha_on_login"`
+	SiteFavicon                         string                   `json:"site_favicon"`
+	SiteLogoDark                        string                   `json:"site_logo_dark"`
+	SiteLogoLight                       string                   `json:"site_logo_light"`
+	LoginAllowUsername                  bool                     `json:"login_allow_username"`
 	RegistrationEnabled                 bool                     `json:"registration_enabled"`
 	EmailVerifyEnabled                  bool                     `json:"email_verify_enabled"`
 	RegistrationEmailSuffixWhitelist    []string                 `json:"registration_email_suffix_whitelist"`
@@ -584,8 +645,17 @@ type PublicSettingsInjectionPayload struct {
 	AliyunCaptchaSceneID                string                   `json:"aliyun_captcha_scene_id"`
 	AliyunCaptchaPrefix                 string                   `json:"aliyun_captcha_prefix"`
 	AliyunCaptchaRegion                 string                   `json:"aliyun_captcha_region"`
+	GeetestCaptchaEnabled               bool                     `json:"geetest_captcha_enabled"`
+	GeetestCaptchaID                    string                   `json:"geetest_captcha_id"`
+	GeetestCaptchaProduct               string                   `json:"geetest_captcha_product"`
+	GeetestOneLoginEnabled              bool                     `json:"geetest_onelogin_enabled"`
+	GeetestOneLoginAppID                string                   `json:"geetest_onelogin_app_id"`
+	GeetestOneLoginAppName              string                   `json:"geetest_onelogin_app_name"`
+	GeetestOneLoginSDKURL               string                   `json:"geetest_onelogin_sdk_url"`
 	SiteName                            string                   `json:"site_name"`
 	SiteLogo                            string                   `json:"site_logo"`
+	SiteCurrency                        string                   `json:"site_currency"`
+	SiteCurrencyRate                    float64                  `json:"site_currency_rate"`
 	SiteSubtitle                        string                   `json:"site_subtitle"`
 	APIBaseURL                          string                   `json:"api_base_url"`
 	ContactInfo                         string                   `json:"contact_info"`
@@ -656,6 +726,18 @@ func (s *SettingService) GetPublicSettingsForInjection(ctx context.Context) (any
 	}
 
 	return &PublicSettingsInjectionPayload{
+		CaptchaOnResetPassword:              settings.CaptchaOnResetPassword,
+		PasswordMaxLength:                   settings.PasswordMaxLength,
+		CaptchaOnRegister:                   settings.CaptchaOnRegister,
+		VerifyCodeCooldownSeconds:           settings.VerifyCodeCooldownSeconds,
+		CaptchaOnSendCode:                   settings.CaptchaOnSendCode,
+		DefaultThemeMode:                    settings.DefaultThemeMode,
+		PasswordMinLength:                   settings.PasswordMinLength,
+		CaptchaOnLogin:                      settings.CaptchaOnLogin,
+		SiteFavicon:                         settings.SiteFavicon,
+		SiteLogoDark:                        settings.SiteLogoDark,
+		SiteLogoLight:                       settings.SiteLogoLight,
+		LoginAllowUsername:                  settings.LoginAllowUsername,
 		RegistrationEnabled:                 settings.RegistrationEnabled,
 		EmailVerifyEnabled:                  settings.EmailVerifyEnabled,
 		RegistrationEmailSuffixWhitelist:    settings.RegistrationEmailSuffixWhitelist,
@@ -679,8 +761,17 @@ func (s *SettingService) GetPublicSettingsForInjection(ctx context.Context) (any
 		AliyunCaptchaSceneID:                settings.AliyunCaptchaSceneID,
 		AliyunCaptchaPrefix:                 settings.AliyunCaptchaPrefix,
 		AliyunCaptchaRegion:                 settings.AliyunCaptchaRegion,
+		GeetestCaptchaEnabled:               settings.GeetestCaptchaEnabled,
+		GeetestCaptchaID:                    settings.GeetestCaptchaID,
+		GeetestCaptchaProduct:               settings.GeetestCaptchaProduct,
+		GeetestOneLoginEnabled:              settings.GeetestOneLoginEnabled,
+		GeetestOneLoginAppID:                settings.GeetestOneLoginAppID,
+		GeetestOneLoginAppName:              settings.GeetestOneLoginAppName,
+		GeetestOneLoginSDKURL:               settings.GeetestOneLoginSDKURL,
 		SiteName:                            settings.SiteName,
 		SiteLogo:                            settings.SiteLogo,
+		SiteCurrency:                        settings.SiteCurrency,
+		SiteCurrencyRate:                    settings.SiteCurrencyRate,
 		SiteSubtitle:                        settings.SiteSubtitle,
 		APIBaseURL:                          settings.APIBaseURL,
 		ContactInfo:                         settings.ContactInfo,

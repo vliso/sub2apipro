@@ -1,19 +1,20 @@
 # =============================================================================
-# Sub2API Docker Compose - Standalone Configuration
+# VSVE (sub2apipro) v2.1.0 Docker Compose - Standalone Configuration
 # =============================================================================
-# This configuration runs only the Sub2API application.
+# This configuration runs only the VSVE (sub2apipro) application container.
 # PostgreSQL and Redis must be provided externally.
 #
 # Usage:
-#   1. Copy .env.example to .env and configure database/redis connection
-#   2. docker-compose -f docker-compose.standalone.yml up -d
+#   1. Copy .env.example to .env and configure IMAGE_REPO / database / redis
+#   2. docker compose -f docker-compose.standalone.yml up -d
 #   3. Access: http://localhost:8080
 # =============================================================================
 
 services:
-  sub2api:
-    image: weishaw/sub2api:latest
-    container_name: sub2api
+  sub2apipro:
+    image: ${IMAGE_REPO:-ghcr.io/vliso/sub2apipro}:${IMAGE_TAG:-2.1.0}
+    pull_policy: always
+    container_name: sub2apipro
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
@@ -24,7 +25,7 @@ services:
     ports:
       - "${BIND_HOST:-0.0.0.0}:${SERVER_PORT:-8080}:8080"
     volumes:
-      - sub2api_data:/app/data
+      - sub2apipro_data:/app/data
     extra_hosts:
       - "host.docker.internal:host-gateway"
     environment:
@@ -45,6 +46,7 @@ services:
       - SIMPLE_MODE_AUTO_CREATE_DEFAULT_GROUPS=${SIMPLE_MODE_AUTO_CREATE_DEFAULT_GROUPS:-}
       - SIMPLE_MODE_GROUP_ISOLATION=${SIMPLE_MODE_GROUP_ISOLATION:-}
       - SIMPLE_MODE_KEY_RATE_LIMIT_ENABLED=${SIMPLE_MODE_KEY_RATE_LIMIT_ENABLED:-false}
+      - UPDATE_GITHUB_REPO=${UPDATE_GITHUB_REPO:-}
       - UPDATE_GITHUB_TOKEN=${UPDATE_GITHUB_TOKEN:-}
 
       # =======================================================================
@@ -52,9 +54,9 @@ services:
       # =======================================================================
       - DATABASE_HOST=${DATABASE_HOST:?DATABASE_HOST is required}
       - DATABASE_PORT=${DATABASE_PORT:-5432}
-      - DATABASE_USER=${DATABASE_USER:-sub2api}
+      - DATABASE_USER=${DATABASE_USER:-sub2apipro}
       - DATABASE_PASSWORD=${DATABASE_PASSWORD:?DATABASE_PASSWORD is required}
-      - DATABASE_DBNAME=${DATABASE_DBNAME:-sub2api}
+      - DATABASE_DBNAME=${DATABASE_DBNAME:-sub2apipro}
       - DATABASE_SSLMODE=${DATABASE_SSLMODE:-disable}
       - DATABASE_MAX_OPEN_CONNS=${DATABASE_MAX_OPEN_CONNS:-50}
       - DATABASE_MAX_IDLE_CONNS=${DATABASE_MAX_IDLE_CONNS:-10}
@@ -166,5 +168,5 @@ services:
       start_period: 30s
 
 volumes:
-  sub2api_data:
+  sub2apipro_data:
     driver: local

@@ -26,7 +26,10 @@ function isSafeImageUrl(value: string): boolean {
   }
 }
 
-function injectBranding(html: string, config: { site_name?: string; site_logo?: string }): string {
+function injectBranding(
+  html: string,
+  config: { site_name?: string; site_favicon?: string; site_logo?: string }
+): string {
   let brandedHtml = html
   const siteName = config.site_name?.trim()
   if (siteName) {
@@ -36,11 +39,11 @@ function injectBranding(html: string, config: { site_name?: string; site_logo?: 
     )
   }
 
-  const siteLogo = config.site_logo?.trim()
-  if (siteLogo && isSafeImageUrl(siteLogo)) {
+  const faviconCandidate = config.site_favicon?.trim() || config.site_logo?.trim()
+  if (faviconCandidate && isSafeImageUrl(faviconCandidate)) {
     brandedHtml = brandedHtml.replace(
       /<link\s+rel=["']icon["'][^>]*>/i,
-      `<link rel="icon" href="${escapeHtml(siteLogo)}" />`,
+      `<link rel="icon" href="${escapeHtml(faviconCandidate)}" />`,
     )
   }
   return brandedHtml

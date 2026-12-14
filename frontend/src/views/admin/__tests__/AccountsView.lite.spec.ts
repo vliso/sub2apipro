@@ -89,6 +89,12 @@ const AccountGroupsCellStub = defineComponent({
   template: '<span data-test="account-groups">{{ groups.map(group => group.name).join(",") }}</span>'
 })
 
+const CreateAccountModalStub = defineComponent({
+  name: 'CreateAccountModal',
+  props: { show: Boolean, proxies: Array, groups: Array },
+  template: '<div data-test="create-account" />'
+})
+
 const EditAccountModalStub = defineComponent({
   props: { show: Boolean, account: { type: Object, default: null }, proxies: Array },
   template: '<div data-test="edit-account">{{ show ? account?.name : "" }}</div>'
@@ -127,7 +133,7 @@ function mountView(stubActionMenu = true, realUsageCell = false) {
         TempUnschedStatusModal: true,
         ErrorPassthroughRulesModal: true,
         TLSFingerprintProfilesModal: true,
-        CreateAccountModal: true,
+        CreateAccountModal: CreateAccountModalStub,
         EditAccountModal: EditAccountModalStub,
         BulkEditAccountModal: true,
         PlatformTypeBadge: true,
@@ -198,7 +204,13 @@ describe('admin AccountsView lite account list', () => {
     await flushPromises()
 
     expect(getAllProxies).toHaveBeenCalledTimes(1)
-    expect(wrapper.findComponent({ name: 'CreateAccountModal' }).props('proxies')).toEqual(proxies)
+    expect(wrapper.findComponent(CreateAccountModalStub).exists()).toBe(false)
+    expect(wrapper.findComponent(EditAccountModalStub).exists()).toBe(false)
+    await wrapper.get('[data-test="open-create"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.findComponent(CreateAccountModalStub).props('proxies')).toEqual(proxies)
+    await wrapper.findAll('button').find(button => button.text().includes('common.edit'))!.trigger('click')
+    await flushPromises()
     expect(wrapper.findComponent(EditAccountModalStub).props('proxies')).toEqual(proxies)
     wrapper.unmount()
   })
@@ -211,7 +223,7 @@ describe('admin AccountsView lite account list', () => {
     const wrapper = mountView()
     await flushPromises()
     const createModal = () => wrapper.findComponent({ name: 'CreateAccountModal' })
-    expect(createModal().props('proxies')).toEqual(initial)
+    expect(createModal().exists()).toBe(false)
 
     await wrapper.get('[data-test="open-create"]').trigger('click')
     await flushPromises()
@@ -488,7 +500,7 @@ describe('admin AccountsView lite account list', () => {
     await flushPromises()
 
     expect(showError).toHaveBeenCalledWith('detail failed')
-    expect(wrapper.get('[data-test="edit-account"]').text()).toBe('')
+    expect(wrapper.find('[data-test="edit-account"]').exists()).toBe(false)
     consoleError.mockRestore()
     wrapper.unmount()
   })

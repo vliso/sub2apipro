@@ -73,6 +73,15 @@ type SystemSettings struct {
 	AliyunCaptchaSceneID                   string   `json:"aliyun_captcha_scene_id"`
 	AliyunCaptchaPrefix                    string   `json:"aliyun_captcha_prefix"`
 	AliyunCaptchaRegion                    string   `json:"aliyun_captcha_region"`
+	GeetestCaptchaEnabled                  bool     `json:"geetest_captcha_enabled"`
+	GeetestCaptchaID                       string   `json:"geetest_captcha_id"`
+	GeetestCaptchaKeyConfigured            bool     `json:"geetest_captcha_key_configured"`
+	GeetestCaptchaProduct                  string   `json:"geetest_captcha_product"`
+	GeetestOneLoginEnabled                 bool     `json:"geetest_onelogin_enabled"`
+	GeetestOneLoginAppID                   string   `json:"geetest_onelogin_app_id"`
+	GeetestOneLoginAppKeyConfigured        bool     `json:"geetest_onelogin_app_key_configured"`
+	GeetestOneLoginAppName                 string   `json:"geetest_onelogin_app_name"`
+	GeetestOneLoginSDKURL                  string   `json:"geetest_onelogin_sdk_url"`
 	APIKeyACLTrustForwardedIP              bool     `json:"api_key_acl_trust_forwarded_ip"`
 	ForwardedClientIPHeaders               []string `json:"forwarded_client_ip_headers"`
 
@@ -151,6 +160,21 @@ type SystemSettings struct {
 
 	SiteName                    string           `json:"site_name"`
 	SiteLogo                    string           `json:"site_logo"`
+	SiteLogoLight               string           `json:"site_logo_light"`
+	SiteLogoDark                string           `json:"site_logo_dark"`
+	SiteFavicon                 string           `json:"site_favicon"`
+	DefaultThemeMode            string           `json:"default_theme_mode"`
+	SiteCurrency                string           `json:"site_currency"`
+	SiteCurrencyRate            float64          `json:"site_currency_rate"`
+	LoginAllowUsername          bool             `json:"login_allow_username"`
+	PasswordMinLength           int              `json:"password_min_length"`
+	PasswordMaxLength           int              `json:"password_max_length"`
+	VerifyCodeTTLMinutes        int              `json:"verify_code_ttl_minutes"`
+	VerifyCodeCooldownSeconds   int              `json:"verify_code_cooldown_seconds"`
+	CaptchaOnLogin              bool             `json:"captcha_on_login"`
+	CaptchaOnSendCode           bool             `json:"captcha_on_send_code"`
+	CaptchaOnRegister           bool             `json:"captcha_on_register"`
+	CaptchaOnResetPassword      bool             `json:"captcha_on_reset_password"`
 	SiteSubtitle                string           `json:"site_subtitle"`
 	APIBaseURL                  string           `json:"api_base_url"`
 	ContactInfo                 string           `json:"contact_info"`
@@ -389,8 +413,29 @@ type PublicSettings struct {
 	AliyunCaptchaSceneID                string                   `json:"aliyun_captcha_scene_id"`
 	AliyunCaptchaPrefix                 string                   `json:"aliyun_captcha_prefix"`
 	AliyunCaptchaRegion                 string                   `json:"aliyun_captcha_region"`
+	GeetestCaptchaEnabled               bool                     `json:"geetest_captcha_enabled"`
+	GeetestCaptchaID                    string                   `json:"geetest_captcha_id"`
+	GeetestCaptchaProduct               string                   `json:"geetest_captcha_product"`
+	GeetestOneLoginEnabled              bool                     `json:"geetest_onelogin_enabled"`
+	GeetestOneLoginAppID                string                   `json:"geetest_onelogin_app_id"`
+	GeetestOneLoginAppName              string                   `json:"geetest_onelogin_app_name"`
+	GeetestOneLoginSDKURL               string                   `json:"geetest_onelogin_sdk_url"`
 	SiteName                            string                   `json:"site_name"`
 	SiteLogo                            string                   `json:"site_logo"`
+	SiteLogoLight                       string                   `json:"site_logo_light"`
+	SiteLogoDark                        string                   `json:"site_logo_dark"`
+	SiteFavicon                         string                   `json:"site_favicon"`
+	DefaultThemeMode                    string                   `json:"default_theme_mode"`
+	SiteCurrency                        string                   `json:"site_currency"`
+	SiteCurrencyRate                    float64                  `json:"site_currency_rate"`
+	LoginAllowUsername                  bool                     `json:"login_allow_username"`
+	PasswordMinLength                   int                      `json:"password_min_length"`
+	PasswordMaxLength                   int                      `json:"password_max_length"`
+	VerifyCodeCooldownSeconds           int                      `json:"verify_code_cooldown_seconds"`
+	CaptchaOnLogin                      bool                     `json:"captcha_on_login"`
+	CaptchaOnSendCode                   bool                     `json:"captcha_on_send_code"`
+	CaptchaOnRegister                   bool                     `json:"captcha_on_register"`
+	CaptchaOnResetPassword              bool                     `json:"captcha_on_reset_password"`
 	SiteSubtitle                        string                   `json:"site_subtitle"`
 	APIBaseURL                          string                   `json:"api_base_url"`
 	ContactInfo                         string                   `json:"contact_info"`

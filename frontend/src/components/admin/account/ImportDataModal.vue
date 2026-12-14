@@ -135,20 +135,7 @@ const fileListTitle = computed(() => files.value.map((item) => item.name).join('
 
 const errorItems = computed(() => result.value?.errors || [])
 
-watch(
-  () => props.show,
-  (open) => {
-    if (open) {
-      files.value = []
-      dragDepth.value = 0
-      hasCreatedData.value = false
-      result.value = null
-      if (fileInput.value) {
-        fileInput.value.value = ''
-      }
-    }
-  }
-)
+
 
 const openFilePicker = () => {
   fileInput.value?.click()
@@ -323,4 +310,20 @@ const handleImport = async () => {
     importing.value = false
   }
 }
+// Async dialogs can first mount already open. Register after setup helpers.
+watch(
+  () => props.show,
+  (open) => {
+    if (open) {
+      files.value = []
+      dragDepth.value = 0
+      hasCreatedData.value = false
+      result.value = null
+      if (fileInput.value) {
+        fileInput.value.value = ''
+      }
+    }
+  },
+  { immediate: true }
+)
 </script>

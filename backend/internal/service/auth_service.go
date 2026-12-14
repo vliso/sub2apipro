@@ -81,6 +81,7 @@ type AuthService struct {
 	turnstileService      *TurnstileService
 	tencentCaptchaService *TencentCaptchaService
 	aliyunCaptchaService  *AliyunCaptchaService
+	geetestCaptchaService *GeetestCaptchaService
 	emailQueueService     *EmailQueueService
 	promoService          *PromoService
 	affiliateService      *AffiliateService
@@ -91,9 +92,22 @@ type AuthService struct {
 
 type CaptchaProof struct {
 	// TurnstileToken 承载 Cloudflare Turnstile token；阿里云验证码复用该字段承载 captchaVerifyParam
-	TurnstileToken string
-	TencentTicket  string
-	TencentRandstr string
+	TurnstileToken       string
+	TencentTicket        string
+	TencentRandstr       string
+	GeetestLotNumber     string
+	GeetestCaptchaOutput string
+	GeetestPassToken     string
+	GeetestGenTime       string
+}
+
+func (p CaptchaProof) GeetestProof() GeetestCaptchaProof {
+	return GeetestCaptchaProof{
+		LotNumber:     p.GeetestLotNumber,
+		CaptchaOutput: p.GeetestCaptchaOutput,
+		PassToken:     p.GeetestPassToken,
+		GenTime:       p.GeetestGenTime,
+	}
 }
 
 // MCPGrantRevoker revokes MCP authorizations, which outlive browser sessions.
@@ -160,6 +174,10 @@ func (s *AuthService) SetAliyunCaptchaService(aliyunCaptchaService *AliyunCaptch
 	s.aliyunCaptchaService = aliyunCaptchaService
 }
 
+func (s *AuthService) SetGeetestCaptchaService(geetestCaptchaService *GeetestCaptchaService) {
+	s.geetestCaptchaService = geetestCaptchaService
+}
+
 func (s *AuthService) SetMCPGrantRevoker(revoker MCPGrantRevoker) {
 	s.mcpGrantRevoker = revoker
 }
@@ -171,14 +189,34 @@ func (s *AuthService) Register(ctx context.Context, email, password string) (str
 
 // RegisterWithVerification 用户注册（支持邮件验证、优惠码、邀请码和邀请返利码），返回token和用户。
 func (s *AuthService) RegisterWithVerification(ctx context.Context, email, password, verifyCode, promoCode, invitationCode, affiliateCode string) (string, *User, error) {
+	return s.RegisterWithUsernameAndVerification(ctx, "", email, password, verifyCode, promoCode, invitationCode, affiliateCode)
+}
+
+// RegisterWithUsernameAndVerification 用户注册（支持必填/可选用户名、密码长度策略、邮件验证、优惠码、邀请码和邀请返利码）。
+func (s *AuthService) RegisterWithUsernameAndVerification(ctx context.Context, username, email, password, verifyCode, promoCode, invitationCode, affiliateCode string) (string, *User, error) {
 	// 检查是否开放注册（默认关闭：settingService 未配置时不允许注册）
 	if s.settingService == nil || !s.settingService.IsRegistrationEnabled(ctx) {
 		return "", nil, ErrRegDisabled
 	}
 
+	cleanedUsername := strings.TrimSpace(username)
+	if cleanedUsername != "" {
+		validUsername, err := ValidateRegistrationUsername(cleanedUsername)
+		if err != nil {
+			return "", nil, err
+		}
+		cleanedUsername = validUsername
+	}
+	if err := s.ValidateConfiguredPasswordLength(ctx, password); err != nil {
+		return "", nil, err
+	}
+
 	// 防止用户注册 LinuxDo OAuth 合成邮箱，避免第三方登录与本地账号发生碰撞。
 	if isReservedEmail(email) {
 		return "", nil, ErrEmailReserved
+	}
+	if err := s.ensureUsernameAvailable(ctx, cleanedUsername); err != nil {
+		return "", nil, err
 	}
 	// 检查是否需要邀请码
 	var invitationRedeemCode *RedeemCode
@@ -247,6 +285,7 @@ func (s *AuthService) RegisterWithVerification(ctx context.Context, email, passw
 	// 创建用户
 	user := &User{
 		Email:        email,
+		Username:     cleanedUsername,
 		PasswordHash: hashedPassword,
 		Role:         RoleUser,
 		Balance:      grantPlan.Balance,
@@ -256,10 +295,12 @@ func (s *AuthService) RegisterWithVerification(ctx context.Context, email, passw
 	}
 
 	if err := s.createUserAndClaimInvitation(ctx, user, invitationRedeemCode); err != nil {
-		// 优先检查邮箱冲突错误（竞态条件下可能发生）
+		// 优先检查邮箱/用户名冲突错误（竞态条件下可能发生）
 		switch {
 		case errors.Is(err, ErrEmailExists):
 			return "", nil, ErrEmailExists
+		case isUsernameUniquePersistenceError(err):
+			return "", nil, ErrUsernameExists
 		case errors.Is(err, ErrEmailDomainRegistrationLimit):
 			return "", nil, ErrEmailDomainRegistrationLimit
 		case errors.Is(err, ErrInvitationCodeInvalid):
@@ -343,7 +384,7 @@ func (s *AuthService) SendVerifyCode(ctx context.Context, email string, locale .
 	}
 
 	// 获取网站名称
-	siteName := "Sub2API"
+	siteName := DefaultSiteName
 	if s.settingService != nil {
 		siteName = s.settingService.GetSiteName(ctx)
 	}
@@ -384,10 +425,12 @@ func (s *AuthService) SendVerifyCodeAsync(ctx context.Context, email string, loc
 		return nil, errors.New("email queue service not configured")
 	}
 
-	// 获取网站名称
-	siteName := "Sub2API"
+	// 获取网站名称与验证码冷却秒数
+	siteName := DefaultSiteName
+	cooldownSeconds := DefaultVerifyCodeCooldownSeconds
 	if s.settingService != nil {
 		siteName = s.settingService.GetSiteName(ctx)
+		_, cooldownSeconds = s.settingService.GetVerifyCodePolicy(ctx)
 	}
 
 	// 异步发送
@@ -399,15 +442,22 @@ func (s *AuthService) SendVerifyCodeAsync(ctx context.Context, email string, loc
 
 	logger.LegacyPrintf("service.auth", "[Auth] Verify code enqueued successfully for: %s", email)
 	return &SendVerifyCodeResult{
-		Countdown: 60, // 60秒倒计时
+		Countdown: cooldownSeconds,
 	}, nil
 }
 
 // VerifyCaptchaForRegister 在注册场景下验证当前启用的验证码。
-// 当邮箱验证开启且已提交验证码时，说明验证码发送阶段已完成验证码校验，
-// 此处跳过二次校验，避免一次性 token 在注册提交时重复使用导致误报失败。
+//  1. 若后台关闭了注册场景真人验证（captcha_on_register = false），直接放行；
+//  2. 当邮箱验证开启且发码阶段已启用真人验证（captcha_on_send_code = true），且本次未携带新票据时，
+//     跳过二次校验以避免一次性 token 重复消费报错；若本次显式携带了新票据，则正常校验。
 func (s *AuthService) VerifyCaptchaForRegister(ctx context.Context, proof CaptchaProof, remoteIP, verifyCode string) error {
-	if s.IsEmailVerifyEnabled(ctx) && strings.TrimSpace(verifyCode) != "" {
+	forceTurnstile := s != nil && s.cfg != nil && s.cfg.Server.Mode == "release" && s.cfg.Turnstile.Required
+	if !forceTurnstile && s != nil && s.settingService != nil && !s.settingService.IsCaptchaRequiredForAction(ctx, CaptchaActionRegister) {
+		return nil
+	}
+	hasFreshProof := strings.TrimSpace(proof.TurnstileToken) != "" || strings.TrimSpace(proof.TencentTicket) != "" || proof.GeetestProof().HasAny()
+	sendCodeCheckedCaptcha := s == nil || s.settingService == nil || s.settingService.IsCaptchaRequiredForAction(ctx, CaptchaActionSendCode)
+	if s.IsEmailVerifyEnabled(ctx) && strings.TrimSpace(verifyCode) != "" && sendCodeCheckedCaptcha && !hasFreshProof {
 		logger.LegacyPrintf("service.auth", "%s", "[Auth] Email verify flow detected, skip duplicate captcha check on register")
 		return nil
 	}
@@ -431,7 +481,8 @@ func (s *AuthService) VerifyCaptcha(ctx context.Context, proof CaptchaProof, rem
 	turnstileEnabled := providerConfig.TurnstileEnabled
 	tencentEnabled := providerConfig.Tencent.Enabled
 	aliyunEnabled := providerConfig.Aliyun.Enabled
-	if captchaProvidersConflict(turnstileEnabled, tencentEnabled, aliyunEnabled) {
+	geetestEnabled := providerConfig.Geetest.Enabled
+	if captchaProvidersConflict(turnstileEnabled, tencentEnabled, aliyunEnabled, geetestEnabled) {
 		return ErrCaptchaProviderConflict
 	}
 	if tencentEnabled {
@@ -445,6 +496,12 @@ func (s *AuthService) VerifyCaptcha(ctx context.Context, proof CaptchaProof, rem
 			return ErrAliyunCaptchaNotConfigured
 		}
 		return s.aliyunCaptchaService.VerifyParamWithConfig(ctx, providerConfig.Aliyun, proof.TurnstileToken)
+	}
+	if geetestEnabled {
+		if s.geetestCaptchaService == nil {
+			return ErrGeetestCaptchaNotConfigured
+		}
+		return s.geetestCaptchaService.VerifyWithConfig(ctx, providerConfig.Geetest, proof.GeetestProof())
 	}
 	if turnstileEnabled {
 		if s.turnstileService == nil || strings.TrimSpace(providerConfig.TurnstileSecretKey) == "" {
@@ -470,7 +527,7 @@ func captchaProvidersConflict(enabled ...bool) bool {
 }
 
 // VerifyActionCaptchaIfEnabled 仅保护动作触发的扩展入口（OAuth 登录启动、passkey 登录），
-// 腾讯天御与阿里云验证码启用时拦截；不扩大 Cloudflare Turnstile 的既有覆盖范围。
+// 腾讯天御与阿里云验证码启用时拦截；不扩大 Cloudflare Turnstile / 极验的既有覆盖范围。
 func (s *AuthService) VerifyActionCaptchaIfEnabled(ctx context.Context, proof CaptchaProof, remoteIP string) error {
 	if s == nil || s.settingService == nil {
 		return ErrServiceUnavailable
@@ -483,11 +540,12 @@ func (s *AuthService) VerifyActionCaptchaIfEnabled(ctx context.Context, proof Ca
 	}
 	tencentEnabled := providerConfig.Tencent.Enabled
 	aliyunEnabled := providerConfig.Aliyun.Enabled
+	geetestEnabled := providerConfig.Geetest.Enabled
+	if captchaProvidersConflict(providerConfig.TurnstileEnabled, tencentEnabled, aliyunEnabled, geetestEnabled) {
+		return ErrCaptchaProviderConflict
+	}
 	if !tencentEnabled && !aliyunEnabled {
 		return nil
-	}
-	if captchaProvidersConflict(providerConfig.TurnstileEnabled, tencentEnabled, aliyunEnabled) {
-		return ErrCaptchaProviderConflict
 	}
 	if aliyunEnabled {
 		if s.aliyunCaptchaService == nil {
@@ -541,13 +599,16 @@ func (s *AuthService) IsEmailVerifyEnabled(ctx context.Context) bool {
 	return s.settingService.IsEmailVerifyEnabled(ctx)
 }
 
-// Login 用户登录，返回JWT token
-func (s *AuthService) Login(ctx context.Context, email, password string) (string, *User, error) {
-	// 查找用户
-	user, err := s.userRepo.GetByEmail(ctx, email)
+// Login 用户登录（支持邮箱或用户名混合识别），返回JWT token
+func (s *AuthService) Login(ctx context.Context, identifier, password string) (string, *User, error) {
+	// 查找用户（含 '@' 走邮箱归一化查询，否则走活跃用户名大小写无关查询）
+	user, err := s.lookupUserByLoginIdentifier(ctx, identifier)
 	if err != nil {
-		if errors.Is(err, ErrUserNotFound) {
+		if errors.Is(err, ErrUserNotFound) || errors.Is(err, ErrInvalidCredentials) {
 			return "", nil, ErrInvalidCredentials
+		}
+		if errors.Is(err, ErrUsernameLoginDisabled) {
+			return "", nil, err
 		}
 		// 记录数据库错误但不暴露给用户
 		logger.LegacyPrintf("service.auth", "[Auth] Database error during login: %v", err)
@@ -630,7 +691,7 @@ func (s *AuthService) LoginOrRegisterOAuth(ctx context.Context, email, username 
 				SignupSource: signupSource,
 			}
 
-			if err := s.userRepo.Create(ctx, newUser); err != nil {
+			if err := s.createOAuthUser(ctx, newUser); err != nil {
 				if errors.Is(err, ErrEmailExists) {
 					// 并发场景：GetByEmail 与 Create 之间用户被创建。
 					user, err = s.userRepo.GetByEmail(ctx, email)
@@ -703,6 +764,10 @@ func (s *AuthService) LoginOrRegisterOAuthWithTokenPairAndPromoCode(ctx context.
 }
 
 func (s *AuthService) loginOrRegisterOAuthWithTokenPair(ctx context.Context, email, username, invitationCode, affiliateCode, promoCode, signupSource string) (*TokenPair, *User, error) {
+	return s.loginOrRegisterOAuthWithVerifiedPhone(ctx, email, username, invitationCode, affiliateCode, promoCode, signupSource, "")
+}
+
+func (s *AuthService) loginOrRegisterOAuthWithVerifiedPhone(ctx context.Context, email, username, invitationCode, affiliateCode, promoCode, signupSource, verifiedPhone string) (*TokenPair, *User, error) {
 	// 检查 refreshTokenCache 是否可用
 	if s.refreshTokenCache == nil {
 		return nil, nil, errors.New("refresh token cache not configured")
@@ -721,7 +786,19 @@ func (s *AuthService) loginOrRegisterOAuthWithTokenPair(ctx context.Context, ema
 		username = string([]rune(username)[:100])
 	}
 
-	user, err := s.userRepo.GetByEmail(ctx, email)
+	var user *User
+	var err error
+	var phoneRepo PhoneLookupRepository
+	if verifiedPhone != "" {
+		var ok bool
+		phoneRepo, ok = s.userRepo.(PhoneLookupRepository)
+		if !ok || phoneRepo == nil {
+			return nil, nil, ErrServiceUnavailable
+		}
+		user, err = phoneRepo.GetByPhone(ctx, verifiedPhone)
+	} else {
+		user, err = s.userRepo.GetByEmail(ctx, email)
+	}
 	created := false
 	if err != nil {
 		if errors.Is(err, ErrUserNotFound) {
@@ -779,7 +856,7 @@ func (s *AuthService) loginOrRegisterOAuthWithTokenPair(ctx context.Context, ema
 				SignupSource: signupSource,
 			}
 
-			if s.entClient != nil && invitationRedeemCode != nil {
+			if s.entClient != nil && (invitationRedeemCode != nil || verifiedPhone != "") {
 				tx, err := s.entClient.Tx(ctx)
 				if err != nil {
 					logger.LegacyPrintf("service.auth", "[Auth] Failed to begin transaction for oauth registration: %v", err)
@@ -788,8 +865,8 @@ func (s *AuthService) loginOrRegisterOAuthWithTokenPair(ctx context.Context, ema
 				defer func() { _ = tx.Rollback() }()
 				txCtx := dbent.NewTxContext(ctx, tx)
 
-				if err := s.userRepo.Create(txCtx, newUser); err != nil {
-					if errors.Is(err, ErrEmailExists) {
+				if err := s.createOAuthUser(txCtx, newUser); err != nil {
+					if verifiedPhone == "" && errors.Is(err, ErrEmailExists) {
 						user, err = s.userRepo.GetByEmail(ctx, email)
 						if err != nil {
 							logger.LegacyPrintf("service.auth", "[Auth] Database error getting user after conflict: %v", err)
@@ -800,8 +877,15 @@ func (s *AuthService) loginOrRegisterOAuthWithTokenPair(ctx context.Context, ema
 						return nil, nil, ErrServiceUnavailable
 					}
 				} else {
-					if err := s.redeemRepo.Use(txCtx, invitationRedeemCode.ID, newUser.ID); err != nil {
-						return nil, nil, ErrInvitationCodeInvalid
+					if verifiedPhone != "" {
+						if err := phoneRepo.SetPhone(txCtx, newUser.ID, verifiedPhone); err != nil {
+							return nil, nil, ErrServiceUnavailable
+						}
+					}
+					if invitationRedeemCode != nil {
+						if err := s.redeemRepo.Use(txCtx, invitationRedeemCode.ID, newUser.ID); err != nil {
+							return nil, nil, ErrInvitationCodeInvalid
+						}
 					}
 					if err := tx.Commit(); err != nil {
 						logger.LegacyPrintf("service.auth", "[Auth] Failed to commit oauth registration transaction: %v", err)
@@ -816,8 +900,8 @@ func (s *AuthService) loginOrRegisterOAuthWithTokenPair(ctx context.Context, ema
 					s.bindOAuthAffiliate(ctx, user.ID, affiliateCode)
 				}
 			} else {
-				if err := s.userRepo.Create(ctx, newUser); err != nil {
-					if errors.Is(err, ErrEmailExists) {
+				if err := s.createOAuthUser(ctx, newUser); err != nil {
+					if verifiedPhone == "" && errors.Is(err, ErrEmailExists) {
 						user, err = s.userRepo.GetByEmail(ctx, email)
 						if err != nil {
 							logger.LegacyPrintf("service.auth", "[Auth] Database error getting user after conflict: %v", err)
@@ -828,6 +912,15 @@ func (s *AuthService) loginOrRegisterOAuthWithTokenPair(ctx context.Context, ema
 						return nil, nil, ErrServiceUnavailable
 					}
 				} else {
+					if verifiedPhone != "" {
+						if err := phoneRepo.SetPhone(ctx, newUser.ID, verifiedPhone); err != nil {
+							// Non-transactional repositories must compensate before any grants or tokens.
+							if cleanupErr := s.userRepo.Delete(ctx, newUser.ID); cleanupErr != nil {
+								logger.LegacyPrintf("service.auth", "[Auth] Failed to roll back phone signup user %d: %v", newUser.ID, cleanupErr)
+							}
+							return nil, nil, ErrServiceUnavailable
+						}
+					}
 					user = newUser
 					created = true
 					s.postAuthUserBootstrap(ctx, user, signupSource, false)
@@ -1006,10 +1099,31 @@ func (s *AuthService) postAuthUserBootstrap(ctx context.Context, user *User, sig
 		signupSource = "email"
 	}
 	s.updateUserSignupSource(ctx, user.ID, signupSource)
+	s.assignRandomBuiltinAvatar(ctx, user)
 
 	if touchLogin {
 		s.touchUserLogin(ctx, user.ID)
 	}
+}
+
+// assignRandomBuiltinAvatar 为刚注册且暂无头像的新用户随机分配一个系统内置头像（fail-open，不影响主注册流程）。
+func (s *AuthService) assignRandomBuiltinAvatar(ctx context.Context, user *User) {
+	if s == nil || s.entClient == nil || s.userRepo == nil || user == nil || user.ID <= 0 {
+		return
+	}
+	if strings.TrimSpace(user.AvatarURL) != "" {
+		return
+	}
+	path := PickRandomBuiltinAvatarPath()
+	if path == "" {
+		return
+	}
+	avatar, err := s.userRepo.UpsertUserAvatar(ctx, user.ID, BuildBuiltinAvatarInput(path))
+	if err != nil {
+		logger.LegacyPrintf("service.auth", "[Auth] Failed to assign default builtin avatar for user %d: %v", user.ID, err)
+		return
+	}
+	applyUserAvatar(user, avatar)
 }
 
 func (s *AuthService) updateUserSignupSource(ctx context.Context, userID int64, signupSource string) {
@@ -1192,6 +1306,8 @@ func (s *AuthService) ensureEmailAuthIdentity(ctx context.Context, user *User, s
 func inferLegacySignupSource(email string) string {
 	normalized := strings.ToLower(strings.TrimSpace(email))
 	switch {
+	case strings.HasSuffix(normalized, PhoneSyntheticEmailDomain):
+		return "geetest_onelogin"
 	case strings.HasSuffix(normalized, DingTalkConnectSyntheticEmailDomain):
 		return "dingtalk"
 	case strings.HasSuffix(normalized, LinuxDoConnectSyntheticEmailDomain):
@@ -1430,7 +1546,8 @@ func isReservedEmail(email string) bool {
 	return strings.HasSuffix(normalized, LinuxDoConnectSyntheticEmailDomain) ||
 		strings.HasSuffix(normalized, OIDCConnectSyntheticEmailDomain) ||
 		strings.HasSuffix(normalized, WeChatConnectSyntheticEmailDomain) ||
-		strings.HasSuffix(normalized, DingTalkConnectSyntheticEmailDomain)
+		strings.HasSuffix(normalized, DingTalkConnectSyntheticEmailDomain) ||
+		strings.HasSuffix(normalized, PhoneSyntheticEmailDomain)
 }
 
 // GenerateToken 生成JWT access token
@@ -1489,6 +1606,9 @@ func (s *AuthService) GetAccessTokenExpiresIn() int {
 
 // HashPassword 使用bcrypt加密密码
 func (s *AuthService) HashPassword(password string) (string, error) {
+	if err := validatePasswordBytes(password); err != nil {
+		return "", err
+	}
 	hashedBytes, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
 		return "", err
@@ -1579,7 +1699,7 @@ func (s *AuthService) preparePasswordReset(ctx context.Context, email, frontendB
 	}
 
 	// Get site name
-	siteName := "Sub2API"
+	siteName := DefaultSiteName
 	if s.settingService != nil {
 		siteName = s.settingService.GetSiteName(ctx)
 	}
@@ -1644,6 +1764,10 @@ func (s *AuthService) ResetPassword(ctx context.Context, email, token, newPasswo
 	// Check if password reset is enabled
 	if !s.IsPasswordResetEnabled(ctx) {
 		return infraerrors.Forbidden("PASSWORD_RESET_DISABLED", "password reset is not enabled")
+	}
+
+	if err := s.ValidateConfiguredPasswordLength(ctx, newPassword); err != nil {
+		return err
 	}
 
 	if s.emailService == nil {

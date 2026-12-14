@@ -116,22 +116,13 @@ func ApplyOpenAIImageBillingResolution(result *OpenAIForwardResult) {
 	if result == nil || result.ImageCount <= 0 {
 		return
 	}
-	inputSize := strings.TrimSpace(result.ImageInputSize)
-	if inputSize == "" && strings.TrimSpace(result.ImageSize) != ImageBillingSize2K {
-		inputSize = strings.TrimSpace(result.ImageSize)
-	}
-	outputSizes := result.ImageOutputSizes
-	if len(outputSizes) == 0 && strings.TrimSpace(result.ImageOutputSize) != "" {
-		outputSizes = []string{result.ImageOutputSize}
-	}
-	resolved := ResolveImageBillingSize(inputSize, outputSizes)
 	applyImageBillingResolution(
 		&result.ImageSize,
 		&result.ImageInputSize,
 		&result.ImageOutputSize,
 		&result.ImageSizeSource,
 		&result.ImageSizeBreakdown,
-		resolved,
+		result.ImageOutputSizes,
 	)
 }
 
@@ -139,22 +130,13 @@ func ApplyForwardImageBillingResolution(result *ForwardResult) {
 	if result == nil || result.ImageCount <= 0 {
 		return
 	}
-	inputSize := strings.TrimSpace(result.ImageInputSize)
-	if inputSize == "" && strings.TrimSpace(result.ImageSize) != ImageBillingSize2K {
-		inputSize = strings.TrimSpace(result.ImageSize)
-	}
-	outputSizes := result.ImageOutputSizes
-	if len(outputSizes) == 0 && strings.TrimSpace(result.ImageOutputSize) != "" {
-		outputSizes = []string{result.ImageOutputSize}
-	}
-	resolved := ResolveImageBillingSize(inputSize, outputSizes)
 	applyImageBillingResolution(
 		&result.ImageSize,
 		&result.ImageInputSize,
 		&result.ImageOutputSize,
 		&result.ImageSizeSource,
 		&result.ImageSizeBreakdown,
-		resolved,
+		result.ImageOutputSizes,
 	)
 }
 
@@ -164,8 +146,16 @@ func applyImageBillingResolution(
 	outputSize *string,
 	source *string,
 	breakdown *map[string]int,
-	resolved ImageBillingSizeResolution,
+	outputSizes []string,
 ) {
+	input := strings.TrimSpace(*inputSize)
+	if input == "" && strings.TrimSpace(*billingSize) != ImageBillingSize2K {
+		input = strings.TrimSpace(*billingSize)
+	}
+	if len(outputSizes) == 0 && strings.TrimSpace(*outputSize) != "" {
+		outputSizes = []string{*outputSize}
+	}
+	resolved := ResolveImageBillingSize(input, outputSizes)
 	*billingSize = resolved.BillingSize
 	*inputSize = resolved.InputSize
 	*outputSize = resolved.OutputSize

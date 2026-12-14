@@ -146,6 +146,33 @@ func diffSettings(before *service.SystemSettings, after *service.SystemSettings,
 	if before.AliyunCaptchaRegion != after.AliyunCaptchaRegion {
 		changed = append(changed, "aliyun_captcha_region")
 	}
+	if before.GeetestCaptchaEnabled != after.GeetestCaptchaEnabled {
+		changed = append(changed, "geetest_captcha_enabled")
+	}
+	if before.GeetestCaptchaID != after.GeetestCaptchaID {
+		changed = append(changed, "geetest_captcha_id")
+	}
+	if req.GeetestCaptchaKey != "" {
+		changed = append(changed, "geetest_captcha_key")
+	}
+	if before.GeetestCaptchaProduct != after.GeetestCaptchaProduct {
+		changed = append(changed, "geetest_captcha_product")
+	}
+	if before.GeetestOneLoginEnabled != after.GeetestOneLoginEnabled {
+		changed = append(changed, "geetest_onelogin_enabled")
+	}
+	if before.GeetestOneLoginAppID != after.GeetestOneLoginAppID {
+		changed = append(changed, "geetest_onelogin_app_id")
+	}
+	if req.GeetestOneLoginAppKey != "" {
+		changed = append(changed, "geetest_onelogin_app_key")
+	}
+	if before.GeetestOneLoginAppName != after.GeetestOneLoginAppName {
+		changed = append(changed, "geetest_onelogin_app_name")
+	}
+	if before.GeetestOneLoginSDKURL != after.GeetestOneLoginSDKURL {
+		changed = append(changed, "geetest_onelogin_sdk_url")
+	}
 	if before.APIKeyACLTrustForwardedIP != after.APIKeyACLTrustForwardedIP {
 		changed = append(changed, "api_key_acl_trust_forwarded_ip")
 	}
@@ -322,6 +349,51 @@ func diffSettings(before *service.SystemSettings, after *service.SystemSettings,
 	}
 	if before.SiteLogo != after.SiteLogo {
 		changed = append(changed, "site_logo")
+	}
+	if before.SiteLogoLight != after.SiteLogoLight {
+		changed = append(changed, "site_logo_light")
+	}
+	if before.SiteLogoDark != after.SiteLogoDark {
+		changed = append(changed, "site_logo_dark")
+	}
+	if before.SiteFavicon != after.SiteFavicon {
+		changed = append(changed, "site_favicon")
+	}
+	if before.DefaultThemeMode != after.DefaultThemeMode {
+		changed = append(changed, "default_theme_mode")
+	}
+	if before.SiteCurrency != after.SiteCurrency {
+		changed = append(changed, "site_currency")
+	}
+	if before.SiteCurrencyRate != after.SiteCurrencyRate {
+		changed = append(changed, "site_currency_rate")
+	}
+	if before.LoginAllowUsername != after.LoginAllowUsername {
+		changed = append(changed, "login_allow_username")
+	}
+	if before.PasswordMinLength != after.PasswordMinLength {
+		changed = append(changed, "password_min_length")
+	}
+	if before.PasswordMaxLength != after.PasswordMaxLength {
+		changed = append(changed, "password_max_length")
+	}
+	if before.VerifyCodeTTLMinutes != after.VerifyCodeTTLMinutes {
+		changed = append(changed, "verify_code_ttl_minutes")
+	}
+	if before.VerifyCodeCooldownSeconds != after.VerifyCodeCooldownSeconds {
+		changed = append(changed, "verify_code_cooldown_seconds")
+	}
+	if before.CaptchaOnLogin != after.CaptchaOnLogin {
+		changed = append(changed, "captcha_on_login")
+	}
+	if before.CaptchaOnSendCode != after.CaptchaOnSendCode {
+		changed = append(changed, "captcha_on_send_code")
+	}
+	if before.CaptchaOnRegister != after.CaptchaOnRegister {
+		changed = append(changed, "captcha_on_register")
+	}
+	if before.CaptchaOnResetPassword != after.CaptchaOnResetPassword {
+		changed = append(changed, "captcha_on_reset_password")
 	}
 	if before.SiteSubtitle != after.SiteSubtitle {
 		changed = append(changed, "site_subtitle")

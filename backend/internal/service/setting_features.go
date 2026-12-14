@@ -289,11 +289,11 @@ func parseAuditLogRetentionDays(value string) int {
 	return n
 }
 
-// GetSiteName 获取网站名称
+// GetSiteName 获取网站名称（未配置时默认返回 VSVE）
 func (s *SettingService) GetSiteName(ctx context.Context) string {
 	value, err := s.settingRepo.GetValue(ctx, SettingKeySiteName)
 	if err != nil || value == "" {
-		return "Sub2API"
+		return DefaultSiteName
 	}
 	return value
 }
@@ -494,6 +494,7 @@ type CaptchaProviderConfig struct {
 	TurnstileSecretKey string
 	Tencent            TencentCaptchaConfig
 	Aliyun             AliyunCaptchaConfig
+	Geetest            GeetestCaptchaConfig
 }
 
 func (s *SettingService) GetCaptchaProviderConfig(ctx context.Context) (CaptchaProviderConfig, error) {
@@ -511,6 +512,10 @@ func (s *SettingService) GetCaptchaProviderConfig(ctx context.Context) (CaptchaP
 		SettingKeyAliyunCaptchaAccessKeySecret,
 		SettingKeyAliyunCaptchaSceneID,
 		SettingKeyAliyunCaptchaRegion,
+		SettingKeyGeetestCaptchaEnabled,
+		SettingKeyGeetestCaptchaID,
+		SettingKeyGeetestCaptchaKey,
+		SettingKeyGeetestCaptchaProduct,
 	})
 	if err != nil {
 		return CaptchaProviderConfig{}, fmt.Errorf("read captcha provider settings: %w", err)
@@ -533,6 +538,41 @@ func (s *SettingService) GetCaptchaProviderConfig(ctx context.Context) (CaptchaP
 			SceneID:         values[SettingKeyAliyunCaptchaSceneID],
 			Region:          normalizeAliyunCaptchaRegion(values[SettingKeyAliyunCaptchaRegion]),
 		},
+		Geetest: GeetestCaptchaConfig{
+			Enabled:    values[SettingKeyGeetestCaptchaEnabled] == "true",
+			CaptchaID:  strings.TrimSpace(values[SettingKeyGeetestCaptchaID]),
+			CaptchaKey: strings.TrimSpace(values[SettingKeyGeetestCaptchaKey]),
+			Product:    NormalizeGeetestCaptchaProduct(values[SettingKeyGeetestCaptchaProduct]),
+		},
+	}, nil
+}
+
+// GetGeetestOneLoginConfig 读取极验一键认证（OneLogin H5）后台配置。
+func (s *SettingService) GetGeetestOneLoginConfig(ctx context.Context) (GeetestOneLoginConfig, error) {
+	values, err := s.settingRepo.GetMultiple(ctx, []string{
+		SettingKeyGeetestOneLoginEnabled,
+		SettingKeyGeetestOneLoginAppID,
+		SettingKeyGeetestOneLoginAppKey,
+		SettingKeyGeetestOneLoginAppName,
+		SettingKeyGeetestOneLoginSDKURL,
+	})
+	if err != nil {
+		return GeetestOneLoginConfig{}, fmt.Errorf("read geetest onelogin settings: %w", err)
+	}
+	appName := strings.TrimSpace(values[SettingKeyGeetestOneLoginAppName])
+	if appName == "" {
+		appName = DefaultGeetestOneLoginAppName
+	}
+	sdkURL := strings.TrimSpace(values[SettingKeyGeetestOneLoginSDKURL])
+	if sdkURL == "" {
+		sdkURL = DefaultGeetestOneLoginSDKURL
+	}
+	return GeetestOneLoginConfig{
+		Enabled: values[SettingKeyGeetestOneLoginEnabled] == "true",
+		AppID:   strings.TrimSpace(values[SettingKeyGeetestOneLoginAppID]),
+		AppKey:  strings.TrimSpace(values[SettingKeyGeetestOneLoginAppKey]),
+		AppName: appName,
+		SDKURL:  sdkURL,
 	}, nil
 }
 

@@ -1,0 +1,150 @@
+# =============================================================================
+# VSVE (sub2apipro) v2.1.0 — 宝塔面板 Docker Compose 专用编排模板
+# =============================================================================
+# 使用方式（宝塔面板 UI）：
+#   1. 在宝塔「Docker -> 仓库」中添加 GitHub Container Registry (ghcr.io)：
+#      - 仓库地址：ghcr.io
+#      - 用户名：你的 GitHub 用户名
+#      - 密码：具备 read:packages 权限的 GitHub PAT
+#   2. 将本文件与 .env（从 .env.example 复制并填好密码/密钥）放在同一目录（如 /opt/sub2apipro）
+#   3. 在宝塔「Docker -> 编排 -> 添加编排」中导入本文件并启动
+#   4. 后续升级：直接点击宝塔「编排 -> 更新镜像 / 拉取最新并重建」，数据目录零丢失！
+# =============================================================================
+
+services:
+  sub2apipro:
+    image: ${IMAGE_REPO:-ghcr.io/vliso/sub2apipro}:${IMAGE_TAG:-latest}
+    container_name: sub2apipro
+    pull_policy: always
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    ulimits:
+      nofile:
+        soft: 100000
+        hard: 100000
+    ports:
+      # 默认仅监听本机回环地址，由宝塔 Nginx 站点反向代理对外提供 HTTPS 服务
+      # 如需直接通过服务器 IP:8080 访问，可在 .env 中设置 BIND_HOST=0.0.0.0
+      - "${BIND_HOST:-127.0.0.1}:${SERVER_PORT:-8080}:8080"
+    volumes:
+      - ./data:/app/data
+    environment:
+      - AUTO_SETUP=true
+      - SERVER_HOST=0.0.0.0
+      - SERVER_PORT=8080
+      - SERVER_MODE=${SERVER_MODE:-release}
+      - TZ=${TZ:-Asia/Shanghai}
+      - RUN_MODE=${RUN_MODE:-standard}
+      - MCP_PUBLIC_URL=${MCP_PUBLIC_URL:-}
+      # 私有 GitHub 仓库版本更新提示（可选）
+      - UPDATE_GITHUB_REPO=${UPDATE_GITHUB_REPO:-}
+      - UPDATE_GITHUB_TOKEN=${UPDATE_GITHUB_TOKEN:-}
+      - UPDATE_PROXY_URL=${UPDATE_PROXY_URL:-}
+      # PostgreSQL（容器内网独立数据库，数据与旧项目完全隔离）
+      - DATABASE_HOST=postgres
+      - DATABASE_PORT=5432
+      - DATABASE_USER=${POSTGRES_USER:-sub2apipro}
+      - DATABASE_PASSWORD=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      - DATABASE_DBNAME=${POSTGRES_DB:-sub2apipro}
+      - DATABASE_SSLMODE=disable
+      - DATABASE_MAX_OPEN_CONNS=${DATABASE_MAX_OPEN_CONNS:-50}
+      - DATABASE_MAX_IDLE_CONNS=${DATABASE_MAX_IDLE_CONNS:-10}
+      # Redis
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - REDIS_USERNAME=${REDIS_USERNAME:-}
+      - REDIS_PASSWORD=${REDIS_PASSWORD:-}
+      - REDIS_DB=${REDIS_DB:-0}
+      # 首次启动自动创建管理员与持久化密钥（强烈建议在 .env 中固定 JWT_SECRET 与 TOTP_ENCRYPTION_KEY）
+      - ADMIN_EMAIL=${ADMIN_EMAIL:-}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-}
+      - JWT_SECRET=${JWT_SECRET:?JWT_SECRET is required (run: openssl rand -hex 32)}
+      - JWT_EXPIRE_HOUR=${JWT_EXPIRE_HOUR:-24}
+      - TOTP_ENCRYPTION_KEY=${TOTP_ENCRYPTION_KEY:?TOTP_ENCRYPTION_KEY is required (run: openssl rand -hex 32)}
+      # 上游代理安全策略
+      - SECURITY_URL_ALLOWLIST_ENABLED=${SECURITY_URL_ALLOWLIST_ENABLED:-false}
+      - SECURITY_URL_ALLOWLIST_ALLOW_INSECURE_HTTP=${SECURITY_URL_ALLOWLIST_ALLOW_INSECURE_HTTP:-true}
+      - SECURITY_URL_ALLOWLIST_ALLOW_PRIVATE_HOSTS=${SECURITY_URL_ALLOWLIST_ALLOW_PRIVATE_HOSTS:-true}
+      - SECURITY_URL_ALLOWLIST_UPSTREAM_HOSTS=${SECURITY_URL_ALLOWLIST_UPSTREAM_HOSTS:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - sub2apipro-network
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-T", "5", "-O", "/dev/null", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+  postgres:
+    image: postgres:18-alpine
+    container_name: sub2apipro-postgres
+    restart: unless-stopped
+    ulimits:
+      nofile:
+        soft: 100000
+        hard: 100000
+    command: >
+      postgres
+      -c max_connections=${POSTGRES_MAX_CONNECTIONS:-100}
+      -c shared_buffers=${POSTGRES_SHARED_BUFFERS:-128MB}
+      -c effective_cache_size=${POSTGRES_EFFECTIVE_CACHE_SIZE:-4GB}
+      -c maintenance_work_mem=${POSTGRES_MAINTENANCE_WORK_MEM:-64MB}
+    volumes:
+      - ./postgres_data:/var/lib/postgresql/data
+    environment:
+      - PGDATA=/var/lib/postgresql/data
+      - POSTGRES_USER=${POSTGRES_USER:-sub2apipro}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      - POSTGRES_DB=${POSTGRES_DB:-sub2apipro}
+      - TZ=${TZ:-Asia/Shanghai}
+    networks:
+      - sub2apipro-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-sub2apipro} -d ${POSTGRES_DB:-sub2apipro}"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  redis:
+    image: redis:8-alpine
+    container_name: sub2apipro-redis
+    restart: unless-stopped
+    ulimits:
+      nofile:
+        soft: 100000
+        hard: 100000
+    volumes:
+      - ./redis_data:/data
+    command:
+      - redis-server
+      - --save
+      - "60"
+      - "1"
+      - --appendonly
+      - "yes"
+      - --appendfsync
+      - everysec
+      - --requirepass
+      - ${REDIS_PASSWORD:-}
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+      - REDISCLI_AUTH=${REDIS_PASSWORD:-}
+    networks:
+      - sub2apipro-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+networks:
+  sub2apipro-network:
+    driver: bridge

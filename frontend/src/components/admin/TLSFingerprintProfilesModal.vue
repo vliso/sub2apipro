@@ -145,7 +145,6 @@
             </button>
             <p class="text-xs text-gray-500 dark:text-gray-400">
               {{ t('admin.tlsFingerprintProfiles.form.pasteYamlHint') }}
-              <a href="https://tls.sub2api.org" target="_blank" rel="noopener noreferrer" class="text-primary-600 hover:text-primary-700 dark:text-primary-400 dark:hover:text-primary-300 underline">{{ t('admin.tlsFingerprintProfiles.form.openCollector') }}</a>
             </p>
           </div>
         </div>
@@ -380,11 +379,7 @@ const form = reactive({
 })
 
 // Load profiles when dialog opens
-watch(() => props.show, (newVal) => {
-  if (newVal) {
-    loadProfiles()
-  }
-})
+
 
 const loadProfiles = async () => {
   loading.value = true
@@ -622,4 +617,10 @@ const confirmDelete = async () => {
     console.error('Error deleting TLS fingerprint profile:', error)
   }
 }
+// Async dialogs can first mount already open. Register after setup helpers.
+watch(() => props.show, (newVal) => {
+  if (newVal) {
+    loadProfiles()
+  }
+}, { immediate: true })
 </script>

@@ -15,6 +15,8 @@ import type {
   SendVerifyCodeResponse,
   PublicSettings,
   ActionCaptchaRequestProof,
+  GeetestCaptchaRequestProof,
+  GeetestOneLoginRequest,
   TotpLoginResponse,
   TotpLogin2FARequest
 } from '@/types'
@@ -528,11 +530,16 @@ export async function validateInvitationCode(code: string): Promise<ValidateInvi
 /**
  * Forgot password request
  */
-export interface ForgotPasswordRequest {
+export interface ForgotPasswordRequest extends GeetestCaptchaRequestProof {
   email: string
   turnstile_token?: string
   tencent_captcha_ticket?: string
   tencent_captcha_randstr?: string
+}
+
+export async function geetestOneLogin(payload: GeetestOneLoginRequest): Promise<LoginResponse> {
+  const { data } = await apiClient.post<LoginResponse>('/auth/geetest-onelogin', payload)
+  return data
 }
 
 /**
@@ -680,6 +687,7 @@ export async function exchangePendingOAuthCompletion(
 
 export const authAPI = {
   login,
+  geetestOneLogin,
   login2FA,
   isTotp2FARequired,
   register,

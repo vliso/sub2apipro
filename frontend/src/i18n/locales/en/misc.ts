@@ -155,14 +155,14 @@ export default {
     // Admin tour steps
     admin: {
       welcome: {
-        title: '👋 Welcome to Sub2API',
-        description: '<div style="line-height: 1.8;"><p style="margin-bottom: 16px;">Sub2API is a powerful AI service gateway platform that helps you easily manage and distribute AI services.</p><p style="margin-bottom: 12px;"><b>🎯 Core Features:</b></p><ul style="margin-left: 20px; margin-bottom: 16px;"><li>📦 <b>Group Management</b> - Create service tiers (VIP, Free Trial, etc.)</li><li>🔗 <b>Account Pool</b> - Connect multiple upstream AI service accounts</li><li>🔑 <b>Key Distribution</b> - Generate independent API Keys for users</li><li>💰 <b>Billing Control</b> - Flexible rate and quota management</li></ul><p style="color: #10b981; font-weight: 600;">Let\'s complete the initial setup in 3 minutes →</p></div>',
+        title: '👋 Welcome to VSVE',
+        description: '<div style="line-height: 1.8;"><p style="margin-bottom: 16px;">VSVE is a powerful AI service gateway platform that helps you easily manage and distribute AI services.</p><p style="margin-bottom: 12px;"><b>🎯 Core Features:</b></p><ul style="margin-left: 20px; margin-bottom: 16px;"><li>📦 <b>Group Management</b> - Create service tiers (VIP, Free Trial, etc.)</li><li>🔗 <b>Account Pool</b> - Connect multiple upstream AI service accounts</li><li>🔑 <b>Key Distribution</b> - Generate independent API Keys for users</li><li>💰 <b>Billing Control</b> - Flexible rate and quota management</li></ul><p style="color: #10b981; font-weight: 600;">Let\'s complete the initial setup in 3 minutes →</p></div>',
         nextBtn: 'Start Setup 🚀',
         prevBtn: 'Skip'
       },
       groupManage: {
         title: '📦 Step 1: Group Management',
-        description: '<div style="line-height: 1.7;"><p style="margin-bottom: 12px;"><b>What is a Group?</b></p><p style="margin-bottom: 12px;">Groups are the core concept of Sub2API, like a "service package":</p><ul style="margin-left: 20px; margin-bottom: 12px; font-size: 13px;"><li>🎯 Each group can contain multiple upstream accounts</li><li>💰 Each group has independent billing multiplier</li><li>👥 Can be set as public or exclusive</li></ul><p style="margin-top: 12px; padding: 8px 12px; background: #f0fdf4; border-left: 3px solid #10b981; border-radius: 4px; font-size: 13px;"><b>💡 Example:</b> You can create "VIP Premium" (high rate) and "Free Trial" (low rate) groups</p><p style="margin-top: 16px; color: #10b981; font-weight: 600;">👉 Click "Group Management" on the left sidebar</p></div>'
+        description: '<div style="line-height: 1.7;"><p style="margin-bottom: 12px;"><b>What is a Group?</b></p><p style="margin-bottom: 12px;">Groups are the core concept of VSVE, like a "service package":</p><ul style="margin-left: 20px; margin-bottom: 12px; font-size: 13px;"><li>🎯 Each group can contain multiple upstream accounts</li><li>💰 Each group has independent billing multiplier</li><li>👥 Can be set as public or exclusive</li></ul><p style="margin-top: 12px; padding: 8px 12px; background: #f0fdf4; border-left: 3px solid #10b981; border-radius: 4px; font-size: 13px;"><b>💡 Example:</b> You can create "VIP Premium" (high rate) and "Free Trial" (low rate) groups</p><p style="margin-top: 16px; color: #10b981; font-weight: 600;">👉 Click "Group Management" on the left sidebar</p></div>'
       },
       createGroup: {
         title: '➕ Create New Group',
@@ -255,8 +255,8 @@ export default {
     // User tour steps
     user: {
       welcome: {
-        title: '👋 Welcome to Sub2API',
-        description: '<div style="line-height: 1.8;"><p style="margin-bottom: 16px;">Hello! Welcome to the Sub2API AI service platform.</p><p style="margin-bottom: 12px;"><b>🎯 Quick Start:</b></p><ul style="margin-left: 20px; margin-bottom: 16px;"><li>🔑 Create API Key</li><li>📋 Copy key to your application</li><li>🚀 Start using AI services</li></ul><p style="color: #10b981; font-weight: 600;">Just 1 minute, let\'s get started →</p></div>',
+        title: '👋 Welcome to VSVE',
+        description: '<div style="line-height: 1.8;"><p style="margin-bottom: 16px;">Hello! Welcome to the VSVE AI service platform.</p><p style="margin-bottom: 12px;"><b>🎯 Quick Start:</b></p><ul style="margin-left: 20px; margin-bottom: 16px;"><li>🔑 Create API Key</li><li>📋 Copy key to your application</li><li>🚀 Start using AI services</li></ul><p style="color: #10b981; font-weight: 600;">Just 1 minute, let\'s get started →</p></div>',
         nextBtn: 'Start 🚀',
         prevBtn: 'Skip'
       },
@@ -299,6 +299,7 @@ export default {
       discountLabelWithPercent: 'Discount ({percent}% OFF)',
     },
     quickAmounts: 'Quick Amounts',
+    orderSummary: 'Order Summary',
     customAmount: 'Custom Amount',
     enterAmount: 'Enter amount',
     paymentMethod: 'Payment Method',
@@ -629,5 +630,50 @@ export default {
       },
     },
   },
-
+  playground: {
+    title: 'Playground',
+    subtitle: 'Test prompts, tune inference parameters, and compare models live',
+    export: 'Export',
+    exported: 'Config Copied',
+    newChat: 'New Chat',
+    selectModel: 'Select Model',
+    catalogDisabled: 'Model selection is unavailable. Ask an administrator to enable Model Plaza.',
+    keyUnavailable: 'Requested key unavailable. Select another key.',
+    apiKeyLabel: 'Select API Key',
+    defaultGroup: 'Default Group',
+    createKeyFirst: 'Create API Key First',
+    systemPrompt: 'System Prompt',
+    systemPromptPlaceholder: 'e.g., You are a concise senior software architect...',
+    parameters: 'Parameters',
+    emptyHeading: 'What would you like to build with {model}?',
+    emptySubheading: 'Requests route directly through the VSVE gateway using your selected API key',
+    inputPlaceholder: 'Send a message... Press Enter to send, Shift + Enter for new line',
+    composerHint: 'SSE streaming enabled · Real billing and logs appear in Usage Logs',
+    send: 'Send',
+    stop: 'Stop',
+    copied: 'Copied',
+    styleLabel: 'Response Style',
+    styles: {
+      strict: 'Precise',
+      balanced: 'Balanced',
+      creative: 'Creative',
+      strictDesc: 'Low temperature (0.2) for deterministic code and factual extraction.',
+      balancedDesc: 'General-purpose defaults (0.7) balancing accuracy and fluency.',
+      creativeDesc: 'Higher temperature (1.1) for brainstorming and expressive writing.',
+    },
+    advancedSettings: 'Advanced Settings',
+    maxTokens: 'Max Tokens',
+    streamResponse: 'Stream Response',
+    searchModelPlaceholder: 'Search models or vendors...',
+    modalHint: 'Click to select a model, press ESC to close',
+    requestFailed: 'Request failed',
+    downloadImage: 'Download',
+    previewImage: 'Preview',
+    starters: {
+      p1: 'Which is larger, 9.11 or 9.9? Explain briefly',
+      p2: 'Write a TypeScript retry helper with timeout and exponential backoff',
+      p3: 'Distill a product launch announcement into 3 crisp value propositions',
+      p4: 'Outline key rate-limiting patterns for a high-throughput AI API gateway',
+    },
+  },
 }

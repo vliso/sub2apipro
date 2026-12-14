@@ -22,6 +22,11 @@ FRONTEND_CRITICAL_VITEST := \
 	src/api/__tests__/channelMonitorV2.spec.ts \
 	src/views/auth/__tests__/LinuxDoCallbackView.spec.ts \
 	src/views/auth/__tests__/WechatCallbackView.spec.ts \
+	src/components/payment/__tests__/currency.spec.ts \
+	src/components/payment/__tests__/AmountInput.spec.ts \
+	src/utils/__tests__/walletTrend.spec.ts \
+	src/utils/__tests__/playgroundStream.spec.ts \
+	src/views/user/__tests__/PlaygroundView.spec.ts \
 	src/views/user/__tests__/PaymentView.spec.ts \
 	src/views/user/__tests__/PaymentResultView.spec.ts \
 	src/views/user/__tests__/ChannelStatusView.mode.spec.ts \

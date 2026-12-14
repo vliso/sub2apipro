@@ -1,8 +1,8 @@
 <template>
-  <component :is="isPopup ? 'div' : AppLayout" :class="isPopup ? 'min-h-screen bg-gray-50 dark:bg-dark-900' : ''">
+  <component :is="isPopup ? 'div' : AppLayout" :class="isPopup ? 'min-h-screen bg-[var(--vsve-kumo-canvas)]' : ''">
     <div class="mx-auto max-w-lg space-y-6 py-8" :class="isPopup ? 'px-4' : ''">
       <div v-if="loading" class="flex items-center justify-center py-20">
-        <div class="h-8 w-8 animate-spin rounded-full border-4 border-primary-500 border-t-transparent"></div>
+        <div class="h-7 w-7 animate-spin rounded-full border-2 border-gray-900 border-t-transparent dark:border-white dark:border-t-transparent"></div>
       </div>
       <div v-else-if="initError" class="card p-8 text-center">
         <div class="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-red-100 dark:bg-red-900/30">
@@ -14,11 +14,9 @@
       </div>
       <template v-else>
         <!-- 金额头部 -->
-        <div v-if="order" class="card overflow-hidden">
-          <div class="bg-gradient-to-br from-[#635bff] to-[#4f46e5] px-6 py-6 text-center">
-            <p class="text-sm font-medium text-indigo-200">{{ t('payment.actualPay') }}</p>
-            <p class="mt-1 text-3xl font-bold text-white">{{ formatGatewayAmount(order.pay_amount) }}</p>
-          </div>
+        <div v-if="order" class="overflow-hidden rounded-xl bg-[#09090b] px-6 py-6 text-center text-white ring-1 ring-white/10">
+          <p class="text-xs font-medium uppercase tracking-wider text-zinc-400">{{ t('payment.actualPay') }}</p>
+          <p class="vsve-mono-num mt-1.5 font-mono text-3xl font-semibold tracking-tight text-white">{{ formatGatewayAmount(order.pay_amount) }}</p>
         </div>
 
         <!-- 微信二维码展示 -->

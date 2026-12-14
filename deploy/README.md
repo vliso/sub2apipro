@@ -4,6 +4,8 @@ This directory contains files for deploying Sub2API on Linux servers and Apple-s
 
 ## Deployment Methods
 
+宝塔面板部署指南见 [baota/README.md](./baota/README.md)，对应的本机预发布数据与上线阻断项见 [宝塔预发布验收记录](../docs/BAOTA_RELEASE_CHECK_CN.md)。
+
 | Method | Best For | Setup Wizard |
 |--------|----------|--------------|
 | **Docker Compose** | Quick setup, all-in-one | Not needed (auto-setup) |

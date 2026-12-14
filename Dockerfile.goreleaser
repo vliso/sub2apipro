@@ -1,8 +1,7 @@
 # =============================================================================
-# Sub2API Dockerfile for GoReleaser
+# VSVE (sub2apipro) Dockerfile for GoReleaser / CI Release
 # =============================================================================
-# This Dockerfile is used by GoReleaser to build Docker images.
-# It only packages the pre-built binary, no compilation needed.
+# Packages the pre-built multi-arch binary with embedded frontend & pg tools.
 # =============================================================================
 
 ARG ALPINE_IMAGE=alpine:3.21
@@ -12,9 +11,10 @@ FROM ${POSTGRES_IMAGE} AS pg-client
 
 FROM ${ALPINE_IMAGE}
 
-LABEL maintainer="Wei-Shaw <github.com/Wei-Shaw>"
-LABEL description="Sub2API - AI API Gateway Platform"
-LABEL org.opencontainers.image.source="https://github.com/Wei-Shaw/sub2api"
+LABEL maintainer="VSVE"
+LABEL description="VSVE (sub2apipro) - Unified AI Model API Gateway"
+LABEL org.opencontainers.image.title="sub2apipro"
+LABEL org.opencontainers.image.description="VSVE (sub2apipro) - Unified AI Model API Gateway"
 
 # Install runtime dependencies
 RUN apk add --no-cache \
@@ -42,8 +42,9 @@ RUN addgroup -g 1000 sub2api && \
 
 WORKDIR /app
 
-# Copy the pre-built binary and runtime fallback resources from GoReleaser
-COPY sub2api /app/sub2api
+# Copy the pre-built binary and runtime fallback resources
+COPY sub2apipro /app/sub2apipro
+RUN ln -sf /app/sub2apipro /app/sub2api
 COPY --chown=sub2api:sub2api backend/resources /app/resources
 
 # Create data directory
@@ -58,6 +59,5 @@ EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
     CMD curl -f http://localhost:${SERVER_PORT:-8080}/health || exit 1
 
-# Run the application (entrypoint fixes /app/data ownership then execs as sub2api)
 ENTRYPOINT ["/app/docker-entrypoint.sh"]
-CMD ["/app/sub2api"]
+CMD ["/app/sub2apipro"]

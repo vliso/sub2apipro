@@ -2,12 +2,138 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/logo.svg" />
+    <meta name="referrer" content="always" />
+    <link rel="icon" type="image/x-icon" href="/favicon.ico" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Sub2API - AI API Gateway</title>
+    <title>VSVE - AI API Gateway</title>
+    <script nonce="__CSP_NONCE_VALUE__">
+      (function () {
+        try {
+          var mode = localStorage.getItem('vsve_theme_mode') || localStorage.getItem('theme') || '';
+          if (mode !== 'light' && mode !== 'dark' && mode !== 'system') {
+            var cfg = window.__APP_CONFIG__;
+            mode = (cfg && cfg.default_theme_mode) || 'light';
+          }
+          var isDark =
+            mode === 'dark' ||
+            (mode === 'system' &&
+              window.matchMedia &&
+              window.matchMedia('(prefers-color-scheme: dark)').matches);
+          document.documentElement.classList.toggle('dark', isDark);
+          document.documentElement.dataset.themeMode = mode;
+        } catch (e) {}
+      })();
+    </script>
+    <style nonce="__CSP_NONCE_VALUE__">
+      #vsve-boot-loader {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        background: #ffffff;
+        color: #09090b;
+        font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'PingFang SC', 'Helvetica Neue', sans-serif;
+        opacity: 0;
+        animation: vsveBootFade 280ms ease-out 120ms forwards;
+      }
+      html.dark #vsve-boot-loader {
+        background: #09090b;
+        color: #fafafa;
+      }
+      #vsve-boot-loader .vsve-boot-svg {
+        width: 260px;
+        height: 150px;
+        overflow: visible;
+      }
+      #vsve-boot-loader .vsve-boot-ball {
+        fill: #09090b;
+      }
+      html.dark #vsve-boot-loader .vsve-boot-ball {
+        fill: #fafafa;
+      }
+      #vsve-boot-loader .vsve-b1 { animation: vsveOrbit1 3.4s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite; }
+      #vsve-boot-loader .vsve-b2 { animation: vsveOrbit2 3.9s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite; }
+      #vsve-boot-loader .vsve-b3 { animation: vsveOrbit3 3.1s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite; }
+      #vsve-boot-loader .vsve-b4 { animation: vsveOrbit4 4.2s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite; }
+      #vsve-boot-loader .vsve-b5 { animation: vsveOrbit5 3.6s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite; }
+      #vsve-boot-loader .vsve-boot-title {
+        margin: 8px 0 0;
+        font-size: 14px;
+        font-weight: 500;
+        letter-spacing: -0.01em;
+      }
+      #vsve-boot-loader .vsve-boot-sub {
+        margin: 4px 0 0;
+        font-size: 12px;
+        color: #71717a;
+      }
+      html.dark #vsve-boot-loader .vsve-boot-sub {
+        color: #a1a1aa;
+      }
+      @keyframes vsveBootFade {
+        to { opacity: 1; }
+      }
+      @keyframes vsveOrbit1 {
+        0%, 100% { transform: translate(-44px, -16px) scale(0.95); }
+        50% { transform: translate(38px, 14px) scale(1.06); }
+      }
+      @keyframes vsveOrbit2 {
+        0%, 100% { transform: translate(42px, 12px) scale(1.04); }
+        50% { transform: translate(-36px, -14px) scale(0.9); }
+      }
+      @keyframes vsveOrbit3 {
+        0%, 100% { transform: translate(-12px, -30px) scale(0.88); }
+        50% { transform: translate(26px, 28px) scale(1.04); }
+      }
+      @keyframes vsveOrbit4 {
+        0%, 100% { transform: translate(-32px, 24px) scale(0.92); }
+        50% { transform: translate(48px, -22px) scale(0.98); }
+      }
+      @keyframes vsveOrbit5 {
+        0%, 100% { transform: translate(18px, -26px) scale(0.86); }
+        50% { transform: translate(-28px, 22px) scale(1.02); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #vsve-boot-loader .vsve-b1,
+        #vsve-boot-loader .vsve-b2,
+        #vsve-boot-loader .vsve-b3,
+        #vsve-boot-loader .vsve-b4,
+        #vsve-boot-loader .vsve-b5 {
+          animation: none;
+        }
+      }
+    </style>
   </head>
   <body>
-    <div id="app"></div>
+    <div id="app">
+      <div id="vsve-boot-loader" role="status" aria-live="polite">
+        <svg class="vsve-boot-svg" viewBox="0 0 260 150" aria-hidden="true">
+          <defs>
+            <filter id="vsve-boot-goo">
+              <feGaussianBlur in="SourceGraphic" stdDeviation="6.5" result="blur" />
+              <feColorMatrix
+                in="blur"
+                mode="matrix"
+                values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 24 -10"
+                result="goo"
+              />
+              <feComposite in="SourceGraphic" in2="goo" operator="atop" />
+            </filter>
+          </defs>
+          <g filter="url(#vsve-boot-goo)">
+            <circle class="vsve-boot-ball vsve-b1" cx="130" cy="75" r="14" />
+            <circle class="vsve-boot-ball vsve-b2" cx="130" cy="75" r="16" />
+            <circle class="vsve-boot-ball vsve-b3" cx="130" cy="75" r="10" />
+            <circle class="vsve-boot-ball vsve-b4" cx="130" cy="75" r="9" />
+            <circle class="vsve-boot-ball vsve-b5" cx="130" cy="75" r="11" />
+          </g>
+        </svg>
+        <p class="vsve-boot-title">加载中，请稍候…</p>
+        <p class="vsve-boot-sub">正在连接 VSVE 服务资源</p>
+      </div>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

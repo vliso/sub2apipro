@@ -1,7 +1,7 @@
 <template>
   <button
     type="button"
-    class="group text-left p-5 rounded-2xl min-h-[280px] w-full bg-white/70 backdrop-blur-xl border border-gray-200/80 shadow-card dark:bg-dark-800/60 dark:border-dark-700/70 hover:-translate-y-1 hover:shadow-card-hover dark:hover:border-primary-500/30 hover:border-gray-300 transition-all duration-300 ease-out flex flex-col"
+    class="group flex min-h-[280px] w-full flex-col rounded-xl bg-[var(--vsve-kumo-base)] p-5 text-left ring-1 ring-[var(--vsve-kumo-hairline)] transition-all duration-150 hover:bg-[var(--vsve-kumo-elevated)] hover:ring-gray-300 dark:hover:ring-dark-600"
     @click="emit('click')"
   >
     <!-- Header: icon + name/model + status chip -->

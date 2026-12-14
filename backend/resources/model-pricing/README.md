@@ -1,37 +1,11 @@
-# Model Pricing Data
+# 本地价格 fallback 数据
 
-This directory contains a local copy of the mirrored model pricing data as a fallback mechanism.
+本目录的 JSON 是启动和远端价格同步失败时使用的本地 fallback。它不会自动代表各模型供应商的合同价格，也可能落后于上游目录。生产发布前要检查远端目录、fallback、override 三层合并后的有效价格，并按实际渠道核对账单和令牌分类。
 
-## Source
-The original file is maintained by the LiteLLM project and mirrored into the `price-mirror` branch of this repository via GitHub Actions:
-- Mirror branch (configurable via `PRICE_MIRROR_REPO`): https://raw.githubusercontent.com/<your-repo>/price-mirror/model_prices_and_context_window.json
-- Upstream source: https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json
+运行时远端 URL 由 pricing.remote_url 和 pricing.hash_url 配置。默认源及格式见 [deploy/config.example.yaml](../../../deploy/config.example.yaml)。
 
-## Purpose
-This local copy serves as a fallback when the remote file cannot be downloaded due to:
-- Network restrictions
-- Firewall rules
-- DNS resolution issues
-- GitHub being blocked in certain regions
-- Docker container network limitations
+启动优先读取 pricing.data_dir 下的 model_pricing.json。有有效缓存且配置了哈希 URL 时，后台检查远端变化。缓存缺失或解析失败时尝试下载，下载失败才尝试本目录的备用文件。正常合并时，备用文件只补缺失的模型，同名条目以主目录为准，override_file 再按字段覆盖。单独更新备用文件无法替换已缓存的同名旧价格。
 
-## Update Process
-The pricingService will:
-1. First attempt to download the latest version from GitHub
-2. If download fails, use this local copy as fallback
-3. Log a warning when using the fallback file
+默认每 10 分钟检查远端哈希及本地叠加文件。有哈希 URL 时，24 小时参数不会强制定期下载。更新失败请检查最后加载的价格和同步日志。运行中遇到损坏的叠加层文件会保留旧快照，冷启动遇到损坏的可选层可能跳过该层，启用计费前应确认覆盖价已生效。
 
-## Manual Update
-To manually update this file with the latest pricing data (if automation is unavailable):
-```bash
-curl -s https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json -o model_prices_and_context_window.json
-```
-
-## File Format
-The file contains JSON data with model pricing information including:
-- Model names and identifiers
-- Input/output token costs
-- Context window sizes
-- Model capabilities
-
-Last updated: 2025-08-10
+手动更新 fallback 前，应保存当前文件、获取可信来源的目录、运行价格解析与账单回归测试，再审查差异。更新失败时保留当前已验证文件。数据同步及本机限制见 [宝塔预发布验收记录](../../../docs/BAOTA_RELEASE_CHECK_CN.md)。

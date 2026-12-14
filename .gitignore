@@ -14,6 +14,7 @@
 backend/bin/
 backend/server
 backend/sub2api
+backend/sub2apipro
 backend/main
 
 # Go 测试二进制
@@ -37,8 +38,10 @@ frontend/node_modules/
 frontend/dist/
 *.local
 *.tsbuildinfo
-vite.config.d.ts
-vite.config.js.timestamp-*
+/frontend/audit.json
+/frontend/vite.config.d.ts
+/frontend/vite.config.js
+/frontend/vite.config.js.timestamp-*
 
 # 日志
 npm-debug.log*
@@ -121,18 +124,20 @@ tests
 !deploy/tests/**
 CLAUDE.md
 .claude
-scripts
+scripts/*
+!scripts/package-release.sh
 !backend/scripts/
 !backend/scripts/resolve-version.sh
 .code-review-state
-#openspec/
 code-reviews/
 AGENTS.md
 backend/cmd/server/server
 deploy/docker-compose.override.yml
 .gocache/
-vite.config.js
 docs/*
+!docs/README.md
+!docs/RELEASE_REVIEW_CN.md
+!docs/BAOTA_RELEASE_CHECK_CN.md
 !docs/agent-resource-safety.md
 !docs/moego-json-batching.md
 !docs/admin-api-keys.md
@@ -154,8 +159,6 @@ docs/screenshots/*
 !docs/screenshots/mobile-account-actions-menu.png
 !docs/screenshots/codex-referral-dialog.png
 !docs/screenshots/codex-referral-success.png
-.serena/
-.codex/
 frontend/coverage/
 aicodex
 output/

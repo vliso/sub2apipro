@@ -2,14 +2,17 @@
 set -euo pipefail
 : "${RELEASE_VERSION:?}" "${RELEASE_SHA:?}" "${GITHUB_REPOSITORY:?}" "${RUNNER_TEMP:?}"
 owner=${GITHUB_REPOSITORY%%/*}
-registries=("ghcr.io/${owner,,}/sub2api")
+repo_name=${GITHUB_REPOSITORY##*/}
+image_name=${IMAGE_NAME:-${repo_name,,}}
+registries=("ghcr.io/${owner,,}/${image_name}")
 if [[ ${SIMPLE_RELEASE:-false} != true && ${DOCKERHUB_USERNAME:-skip} != skip ]]; then
-  registries+=("${DOCKERHUB_USERNAME}/sub2api")
+  registries+=("${DOCKERHUB_USERNAME}/${image_name}")
 fi
 arches=(amd64 arm64)
 if [[ ${SIMPLE_RELEASE:-false} == true ]]; then arches=(amd64); fi
 for arch in "${arches[@]}"; do
   args=(--platform "linux/$arch" --file ".release-context/$arch/Dockerfile"
+    --label "org.opencontainers.image.title=${image_name}"
     --label "org.opencontainers.image.version=$RELEASE_VERSION"
     --label "org.opencontainers.image.revision=$RELEASE_SHA"
     --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY")
@@ -20,7 +23,7 @@ for arch in "${arches[@]}"; do
     fi
   done
   if [[ ${DRY_RUN:-false} == true ]]; then
-    args+=(--output "type=oci,dest=$RUNNER_TEMP/sub2api-$arch.oci.tar")
+    args+=(--output "type=oci,dest=$RUNNER_TEMP/${image_name}-$arch.oci.tar")
   else
     args+=(--push)
   fi

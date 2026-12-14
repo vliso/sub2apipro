@@ -13,6 +13,15 @@ import {
   type ReleaseInfo
 } from '@/api/admin/system'
 import { getPublicSettings as fetchPublicSettingsAPI } from '@/api/auth'
+import { useThemeMode } from '@/composables/useThemeMode'
+import {
+  DEFAULT_CNY_RATE,
+  DEFAULT_SITE_CURRENCY,
+  normalizeSiteCurrencyCode,
+  normalizeSiteCurrencyRate,
+  syncServerSiteCurrency,
+  type SiteCurrencyCode
+} from '@/composables/useSiteCurrency'
 
 export const useAppStore = defineStore('app', () => {
   // ==================== State ====================
@@ -26,8 +35,14 @@ export const useAppStore = defineStore('app', () => {
   // Public settings cache state
   const publicSettingsLoaded = ref<boolean>(false)
   const publicSettingsLoading = ref<boolean>(false)
-  const siteName = ref<string>('Sub2API')
+  const siteName = ref<string>('VSVE')
   const siteLogo = ref<string>('')
+  const siteLogoLight = ref<string>('/brand/vsve-logo-light.png')
+  const siteLogoDark = ref<string>('/brand/vsve-logo-dark.png')
+  const siteFavicon = ref<string>('/favicon.ico')
+  const defaultThemeMode = ref<string>('light')
+  const siteCurrency = ref<SiteCurrencyCode>(DEFAULT_SITE_CURRENCY)
+  const siteCurrencyRate = ref<number>(DEFAULT_CNY_RATE)
   const siteVersion = ref<string>('')
   const contactInfo = ref<string>('')
   const apiBaseUrl = ref<string>('')
@@ -294,8 +309,16 @@ export const useAppStore = defineStore('app', () => {
       window.__APP_CONFIG__ = { ...config }
     }
     cachedPublicSettings.value = config
-    siteName.value = config.site_name || 'Sub2API'
+    siteName.value = config.site_name || 'VSVE'
     siteLogo.value = config.site_logo || ''
+    siteLogoLight.value = config.site_logo_light || '/brand/vsve-logo-light.png'
+    siteLogoDark.value = config.site_logo_dark || '/brand/vsve-logo-dark.png'
+    siteFavicon.value = config.site_favicon || config.site_logo || '/favicon.ico'
+    defaultThemeMode.value = config.default_theme_mode || 'light'
+    useThemeMode().applyServerDefaultThemeMode(defaultThemeMode.value)
+    siteCurrency.value = normalizeSiteCurrencyCode(config.site_currency)
+    siteCurrencyRate.value = normalizeSiteCurrencyRate(config.site_currency_rate)
+    syncServerSiteCurrency(siteCurrency.value, siteCurrencyRate.value)
     siteVersion.value = config.version || ''
     contactInfo.value = config.contact_info || ''
     apiBaseUrl.value = config.api_base_url || ''
@@ -449,6 +472,12 @@ export const useAppStore = defineStore('app', () => {
     publicSettingsLoaded,
     siteName,
     siteLogo,
+    siteLogoLight,
+    siteLogoDark,
+    siteFavicon,
+    defaultThemeMode,
+    siteCurrency,
+    siteCurrencyRate,
     siteVersion,
     contactInfo,
     apiBaseUrl,

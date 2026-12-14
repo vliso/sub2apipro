@@ -1,32 +1,25 @@
-import { readFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { beforeEach, describe, expect, it } from 'vitest'
+import { useAppStore } from '@/stores'
+import VsveBrandMark from '@/components/common/VsveBrandMark.vue'
 
-import { describe, expect, it } from 'vitest'
-
-const dir = dirname(fileURLToPath(import.meta.url))
-const sidebarSource = readFileSync(resolve(dir, '../AppSidebar.vue'), 'utf8')
-const homeViewSource = readFileSync(resolve(dir, '../../../views/HomeView.vue'), 'utf8')
-const keyUsageViewSource = readFileSync(resolve(dir, '../../../views/KeyUsageView.vue'), 'utf8')
-
-describe('site_logo sanitization', () => {
-  it('AppSidebar imports sanitizeUrl and applies it to siteLogo', () => {
-    expect(sidebarSource).toContain("import { sanitizeUrl } from '@/utils/url'")
-    expect(sidebarSource).toContain('sanitizeUrl(appStore.siteLogo')
+describe('shared site logo sanitization', () => {
+  beforeEach(() => { setActivePinia(createPinia()) })
+  it('rejects executable URLs in all logo variants', () => {
+    const app = useAppStore()
+    app.siteLogo = 'javascript:alert(1)'
+    app.siteLogoLight = 'javascript:alert(2)'
+    app.siteLogoDark = 'javascript:alert(3)'
+    const wrapper = mount(VsveBrandMark)
+    expect(wrapper.get('img').attributes('src')).not.toContain('javascript:')
   })
-
-  it('HomeView applies sanitizeUrl to siteLogo', () => {
-    expect(homeViewSource).toContain('sanitizeUrl(appStore.cachedPublicSettings?.site_logo || appStore.siteLogo')
-  })
-
-  it('KeyUsageView applies sanitizeUrl to siteLogo', () => {
-    expect(keyUsageViewSource).toContain('sanitizeUrl(appStore.cachedPublicSettings?.site_logo || appStore.siteLogo')
-  })
-
-  it('all three pass allowRelative and allowDataUrl options', () => {
-    for (const src of [sidebarSource, homeViewSource, keyUsageViewSource]) {
-      expect(src).toContain('allowRelative: true')
-      expect(src).toContain('allowDataUrl: true')
-    }
+  it('preserves local brand assets', () => {
+    const app = useAppStore()
+    app.siteLogo = '/brand/custom.png'
+    app.siteLogoLight = '/brand/custom.png'
+    app.siteLogoDark = '/brand/custom.png'
+    const wrapper = mount(VsveBrandMark)
+    expect(wrapper.get('img').attributes('src')).toBe('/brand/custom.png')
   })
 })

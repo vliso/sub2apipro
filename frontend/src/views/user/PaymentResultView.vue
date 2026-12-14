@@ -1,9 +1,12 @@
 <template>
-  <div class="flex min-h-screen items-center justify-center bg-gray-50 px-4 dark:bg-dark-900">
+  <div class="flex min-h-screen flex-col items-center justify-center bg-[var(--vsve-kumo-canvas)] px-4 py-10">
     <div class="w-full max-w-md space-y-6">
+      <div class="flex justify-center">
+        <VsveBrandMark to="/" size="md" />
+      </div>
       <!-- Loading -->
       <div v-if="loading" class="flex items-center justify-center py-20">
-        <div class="h-8 w-8 animate-spin rounded-full border-4 border-primary-500 border-t-transparent"></div>
+        <div class="h-7 w-7 animate-spin rounded-full border-2 border-gray-900 border-t-transparent dark:border-white dark:border-t-transparent"></div>
       </div>
       <template v-else>
         <!-- Status Icon -->
@@ -105,6 +108,7 @@ import { ref, computed, onBeforeUnmount, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import OrderStatusBadge from '@/components/payment/OrderStatusBadge.vue'
+import VsveBrandMark from '@/components/common/VsveBrandMark.vue'
 import {
   PAYMENT_RECOVERY_STORAGE_KEY,
   clearPaymentRecoverySnapshot,

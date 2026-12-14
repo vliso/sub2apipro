@@ -1,6 +1,19 @@
 <template>
-  <AppLayout>
-    <TablePageLayout>
+  <AppLayout hide-page-header>
+    <div class="space-y-5">
+      <!-- LLMoxy-Style Page Header + 4-Col Hairline KPI Strip + Underlined Status Tabs -->
+      <VsvePageHeader
+        :title="t('nav.apiKeysManage')"
+        :subtitle="t('keys.subtitle', '为不同环境、项目或团队成员签发独立密钥，按需限制预算与模型范围。')"
+      />
+      <VsveMetricStrip :items="keySummaryMetrics" :cols="4" />
+      <VsveUnderlineTabs
+        :model-value="filterStatus"
+        :tabs="keyStatusTabs"
+        @update:model-value="onStatusFilterChange"
+      />
+
+      <TablePageLayout>
       <template #filters>
         <div class="flex flex-col gap-3">
           <div class="flex flex-wrap items-center gap-3">
@@ -218,7 +231,7 @@
                   class="inline-block h-3 w-14 animate-pulse rounded bg-gray-200 dark:bg-dark-600"
                 />
                 <span v-else-if="usageStats[row.id]" class="font-medium text-gray-900 dark:text-white">
-                  ${{ usageStats[row.id].today_actual_cost.toFixed(4) }}
+                  {{ formatSiteCost(usageStats[row.id].today_actual_cost, 4) }}
                 </span>
                 <span v-else :title="t('usage.statsUnavailable')">—</span>
               </div>
@@ -229,7 +242,7 @@
                   class="inline-block h-3 w-14 animate-pulse rounded bg-gray-200 dark:bg-dark-600"
                 />
                 <span v-else-if="usageStats[row.id]" class="font-medium text-gray-900 dark:text-white">
-                  ${{ usageStats[row.id].total_actual_cost.toFixed(4) }}
+                  {{ formatSiteCost(usageStats[row.id].total_actual_cost, 4) }}
                 </span>
                 <span v-else :title="t('usage.statsUnavailable')">—</span>
               </div>
@@ -243,7 +256,7 @@
                     row.quota_used >= row.quota * 0.8 ? 'text-yellow-500' :
                     'text-gray-900 dark:text-white'
                   ]">
-                    ${{ row.quota_used?.toFixed(2) || '0.00' }} / ${{ row.quota?.toFixed(2) }}
+                    {{ formatSiteMoney(row.quota_used || 0, 2) }} / {{ formatSiteMoney(row.quota || 0, 2) }}
                   </span>
                 </div>
                 <div class="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-gray-200 dark:bg-dark-600">
@@ -273,7 +286,7 @@
                     row.usage_5h >= row.rate_limit_5h * 0.8 ? 'text-yellow-500' :
                     'text-gray-700 dark:text-gray-300'
                   ]">
-                    ${{ row.usage_5h?.toFixed(2) || '0.00' }}/${{ row.rate_limit_5h?.toFixed(2) }}
+                    {{ formatSiteMoney(row.usage_5h || 0, 2) }}/{{ formatSiteMoney(row.rate_limit_5h || 0, 2) }}
                   </span>
                 </div>
                 <div class="h-1 w-full overflow-hidden rounded-full bg-gray-200 dark:bg-dark-600">
@@ -301,7 +314,7 @@
                     row.usage_1d >= row.rate_limit_1d * 0.8 ? 'text-yellow-500' :
                     'text-gray-700 dark:text-gray-300'
                   ]">
-                    ${{ row.usage_1d?.toFixed(2) || '0.00' }}/${{ row.rate_limit_1d?.toFixed(2) }}
+                    {{ formatSiteMoney(row.usage_1d || 0, 2) }}/{{ formatSiteMoney(row.rate_limit_1d || 0, 2) }}
                   </span>
                 </div>
                 <div class="h-1 w-full overflow-hidden rounded-full bg-gray-200 dark:bg-dark-600">
@@ -329,7 +342,7 @@
                     row.usage_7d >= row.rate_limit_7d * 0.8 ? 'text-yellow-500' :
                     'text-gray-700 dark:text-gray-300'
                   ]">
-                    ${{ row.usage_7d?.toFixed(2) || '0.00' }}/${{ row.rate_limit_7d?.toFixed(2) }}
+                    {{ formatSiteMoney(row.usage_7d || 0, 2) }}/{{ formatSiteMoney(row.rate_limit_7d || 0, 2) }}
                   </span>
                 </div>
                 <div class="h-1 w-full overflow-hidden rounded-full bg-gray-200 dark:bg-dark-600">
@@ -403,52 +416,77 @@
 
           <template #cell-actions="{ row }">
             <div class="flex items-center gap-1">
-              <!-- Use Key Button -->
+              <!-- Compact Use / Connect Pill -->
               <button
+                type="button"
                 @click="openUseKeyModal(row)"
-                class="flex flex-col items-center gap-0.5 rounded-lg p-1.5 text-gray-500 transition-colors hover:bg-green-50 hover:text-green-600 dark:hover:bg-green-900/20 dark:hover:text-green-400"
+                class="inline-flex h-7 items-center gap-1 rounded-md border border-gray-200 bg-white px-2 text-xs font-medium text-gray-700 transition-colors hover:border-gray-900 hover:bg-gray-950 hover:text-white dark:border-dark-700 dark:bg-dark-900 dark:text-dark-200 dark:hover:border-white dark:hover:bg-white dark:hover:text-gray-950"
+                :title="t('keys.useKey')"
               >
-                <Icon name="terminal" size="sm" />
-                <span class="text-xs">{{ t('keys.useKey') }}</span>
+                <Icon name="terminal" size="xs" />
+                <span>{{ t('keys.useKey') }}</span>
               </button>
-              <!-- Import to CC Switch Button -->
+              <!-- Open in Playground -->
+              <button
+                type="button"
+                @click="openKeyInPlayground(row)"
+                class="inline-flex h-7 w-7 items-center justify-center rounded-md text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-950 dark:text-dark-400 dark:hover:bg-dark-800 dark:hover:text-white"
+                :title="t('nav.playground')"
+                :aria-label="t('nav.playground')"
+              >
+                <Icon name="beaker" size="sm" />
+                <span class="sr-only">{{ t('nav.playground') }}</span>
+              </button>
+              <!-- Import to CC Switch -->
               <button
                 v-if="!publicSettings?.hide_ccs_import_button"
+                type="button"
                 @click="importToCcswitch(row)"
-                class="flex flex-col items-center gap-0.5 rounded-lg p-1.5 text-gray-500 transition-colors hover:bg-blue-50 hover:text-blue-600 dark:hover:bg-blue-900/20 dark:hover:text-blue-400"
+                class="inline-flex h-7 w-7 items-center justify-center rounded-md text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-950 dark:text-dark-400 dark:hover:bg-dark-800 dark:hover:text-white"
+                :title="t('keys.importToCcSwitch')"
+                :aria-label="t('keys.importToCcSwitch')"
               >
                 <Icon name="upload" size="sm" />
-                <span class="text-xs">{{ t('keys.importToCcSwitch') }}</span>
+                <span class="sr-only">{{ t('keys.importToCcSwitch') }}</span>
               </button>
-              <!-- Toggle Status Button -->
+              <!-- Toggle Status -->
               <button
+                type="button"
                 @click="toggleKeyStatus(row)"
+                :title="row.status === 'active' ? t('keys.disable') : t('keys.enable')"
+                :aria-label="row.status === 'active' ? t('keys.disable') : t('keys.enable')"
                 :class="[
-                  'flex flex-col items-center gap-0.5 rounded-lg p-1.5 transition-colors',
+                  'inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors',
                   row.status === 'active'
-                    ? 'text-gray-500 hover:bg-yellow-50 hover:text-yellow-600 dark:hover:bg-yellow-900/20 dark:hover:text-yellow-400'
-                    : 'text-gray-500 hover:bg-green-50 hover:text-green-600 dark:hover:bg-green-900/20 dark:hover:text-green-400'
+                    ? 'text-gray-500 hover:bg-amber-50 hover:text-amber-600 dark:text-dark-400 dark:hover:bg-amber-500/15 dark:hover:text-amber-300'
+                    : 'text-gray-500 hover:bg-emerald-50 hover:text-emerald-600 dark:text-dark-400 dark:hover:bg-emerald-500/15 dark:hover:text-emerald-300'
                 ]"
               >
                 <Icon v-if="row.status === 'active'" name="ban" size="sm" />
                 <Icon v-else name="checkCircle" size="sm" />
-                <span class="text-xs">{{ row.status === 'active' ? t('keys.disable') : t('keys.enable') }}</span>
+                <span class="sr-only">{{ row.status === 'active' ? t('keys.disable') : t('keys.enable') }}</span>
               </button>
-              <!-- Edit Button -->
+              <!-- Edit -->
               <button
+                type="button"
                 @click="editKey(row)"
-                class="flex flex-col items-center gap-0.5 rounded-lg p-1.5 text-gray-500 transition-colors hover:bg-gray-100 hover:text-primary-600 dark:hover:bg-dark-700 dark:hover:text-primary-400"
+                class="inline-flex h-7 w-7 items-center justify-center rounded-md text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-950 dark:text-dark-400 dark:hover:bg-dark-800 dark:hover:text-white"
+                :title="t('common.edit')"
+                :aria-label="t('common.edit')"
               >
                 <Icon name="edit" size="sm" />
-                <span class="text-xs">{{ t('common.edit') }}</span>
+                <span class="sr-only">{{ t('common.edit') }}</span>
               </button>
-              <!-- Delete Button -->
+              <!-- Delete -->
               <button
+                type="button"
                 @click="confirmDelete(row)"
-                class="flex flex-col items-center gap-0.5 rounded-lg p-1.5 text-gray-500 transition-colors hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-900/20 dark:hover:text-red-400"
+                class="inline-flex h-7 w-7 items-center justify-center rounded-md text-gray-500 transition-colors hover:bg-red-50 hover:text-red-600 dark:text-dark-400 dark:hover:bg-red-500/15 dark:hover:text-red-400"
+                :title="t('common.delete')"
+                :aria-label="t('common.delete')"
               >
                 <Icon name="trash" size="sm" />
-                <span class="text-xs">{{ t('common.delete') }}</span>
+                <span class="sr-only">{{ t('common.delete') }}</span>
               </button>
             </div>
           </template>
@@ -475,6 +513,7 @@
         />
       </template>
     </TablePageLayout>
+    </div>
 
     <!-- Create/Edit Modal -->
     <BaseDialog
@@ -725,11 +764,11 @@
               <div class="flex items-center gap-2">
                 <div class="flex-1 rounded-lg bg-gray-100 px-3 py-2 dark:bg-dark-700">
                   <span class="font-medium text-gray-900 dark:text-white">
-                    ${{ selectedKey.quota_used?.toFixed(4) || '0.0000' }}
+                    {{ formatSiteCost(selectedKey.quota_used || 0, 4) }}
                   </span>
                   <span class="mx-2 text-gray-400">/</span>
                   <span class="text-gray-500 dark:text-gray-400">
-                    ${{ selectedKey.quota?.toFixed(2) || '0.00' }}
+                    {{ formatSiteMoney(selectedKey.quota || 0, 2) }}
                   </span>
                 </div>
                 <button
@@ -792,11 +831,11 @@
                       selectedKey.usage_5h >= selectedKey.rate_limit_5h * 0.8 ? 'text-yellow-500' :
                       'text-gray-900 dark:text-white'
                     ]">
-                      ${{ selectedKey.usage_5h?.toFixed(4) || '0.0000' }}
+                      {{ formatSiteCost(selectedKey.usage_5h || 0, 4) }}
                     </span>
                     <span class="mx-2 text-gray-400">/</span>
                     <span class="text-gray-500 dark:text-gray-400">
-                      ${{ selectedKey.rate_limit_5h?.toFixed(2) || '0.00' }}
+                      {{ formatSiteMoney(selectedKey.rate_limit_5h || 0, 2) }}
                     </span>
                   </div>
                 </div>
@@ -838,11 +877,11 @@
                       selectedKey.usage_1d >= selectedKey.rate_limit_1d * 0.8 ? 'text-yellow-500' :
                       'text-gray-900 dark:text-white'
                     ]">
-                      ${{ selectedKey.usage_1d?.toFixed(4) || '0.0000' }}
+                      {{ formatSiteCost(selectedKey.usage_1d || 0, 4) }}
                     </span>
                     <span class="mx-2 text-gray-400">/</span>
                     <span class="text-gray-500 dark:text-gray-400">
-                      ${{ selectedKey.rate_limit_1d?.toFixed(2) || '0.00' }}
+                      {{ formatSiteMoney(selectedKey.rate_limit_1d || 0, 2) }}
                     </span>
                   </div>
                 </div>
@@ -884,11 +923,11 @@
                       selectedKey.usage_7d >= selectedKey.rate_limit_7d * 0.8 ? 'text-yellow-500' :
                       'text-gray-900 dark:text-white'
                     ]">
-                      ${{ selectedKey.usage_7d?.toFixed(4) || '0.0000' }}
+                      {{ formatSiteCost(selectedKey.usage_7d || 0, 4) }}
                     </span>
                     <span class="mx-2 text-gray-400">/</span>
                     <span class="text-gray-500 dark:text-gray-400">
-                      ${{ selectedKey.rate_limit_7d?.toFixed(2) || '0.00' }}
+                      {{ formatSiteMoney(selectedKey.rate_limit_7d || 0, 2) }}
                     </span>
                   </div>
                 </div>
@@ -1211,6 +1250,9 @@ import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
 const { t } = useI18n()
 import { keysAPI, authAPI, usageAPI, userGroupsAPI } from '@/api'
 import AppLayout from '@/components/layout/AppLayout.vue'
+import VsvePageHeader from '@/components/console/VsvePageHeader.vue'
+import VsveMetricStrip, { type VsveMetricItem } from '@/components/console/VsveMetricStrip.vue'
+import VsveUnderlineTabs, { type UnderlineTabItem } from '@/components/console/VsveUnderlineTabs.vue'
 import TablePageLayout from '@/components/layout/TablePageLayout.vue'
 import BulkEditKeysModal from '@/components/keys/BulkEditKeysModal.vue'
 	import DataTable from '@/components/common/DataTable.vue'
@@ -1229,6 +1271,7 @@ import BulkEditKeysModal from '@/components/keys/BulkEditKeysModal.vue'
 import type { Column } from '@/components/common/types'
 import type { BatchApiKeyUsageStats } from '@/api/usage'
 import { formatDateTime } from '@/utils/format'
+import { formatSiteCost, formatSiteMoney } from '@/composables/useSiteCurrency'
 import { maskApiKey } from '@/utils/maskApiKey'
 import PlatformIcon from '@/components/common/PlatformIcon.vue'
 import { platformBadgeLightClass } from '@/utils/platformColors'
@@ -1522,6 +1565,59 @@ const onStatusFilterChange = (value: string | number | boolean | null) => {
   onFilterChange()
 }
 
+const keySummaryMetrics = computed<VsveMetricItem[]>(() => {
+  const list = apiKeys.value
+  const activeCount = list.filter((k) => k.status === 'active').length
+  const inactiveCount = list.filter((k) => k.status === 'inactive').length
+  const abnormalCount = list.filter((k) => k.status === 'expired' || k.status === 'quota_exhausted').length
+  const nearLimitCount = list.filter((k) => {
+    const quota = Number(k.quota || 0)
+    const used = Number(k.quota_used || 0)
+    return quota > 0 && used / quota >= 0.8
+  }).length
+  const totalUsed = list.reduce((sum, k) => sum + Number(k.quota_used || 0), 0)
+  return [
+    {
+      key: 'total',
+      label: t('keys.totalKeys', 'API Key 总数'),
+      value: pagination.value.total || list.length,
+      subtext: `${activeCount} ${t('common.active')} · ${inactiveCount} ${t('common.inactive')}`,
+      dot: activeCount > 0 ? 'success' : 'neutral',
+    },
+    {
+      key: 'used',
+      label: t('keys.usedQuotaTotal', '已用额度合计'),
+      value: formatSiteMoney(totalUsed, 2),
+      subtext: t('keys.currentPageTotal', '当前页累计'),
+    },
+    {
+      key: 'nearLimit',
+      label: t('keys.nearLimit', '接近上限'),
+      value: nearLimitCount,
+      subtext: t('keys.nearLimitHint', '预算已用 ≥ 80%'),
+      dot: nearLimitCount > 0 ? 'warning' : 'neutral',
+    },
+    {
+      key: 'abnormal',
+      label: t('keys.abnormalStatus', '异常状态'),
+      value: abnormalCount,
+      subtext: t('keys.abnormalHint', '已过期或额度耗尽'),
+      dot: abnormalCount > 0 ? 'danger' : 'neutral',
+    },
+  ]
+})
+
+const keyStatusTabs = computed<UnderlineTabItem<string>[]>(() => {
+  const list = apiKeys.value
+  return [
+    { value: '', label: t('common.all'), count: pagination.value.total || list.length },
+    { value: 'active', label: t('common.active'), count: list.filter((k) => k.status === 'active').length },
+    { value: 'inactive', label: t('common.inactive'), count: list.filter((k) => k.status === 'inactive').length },
+    { value: 'expired', label: t('keys.statusExpired', '已过期'), count: list.filter((k) => k.status === 'expired').length },
+    { value: 'quota_exhausted', label: t('keys.statusQuotaExhausted', '已耗尽'), count: list.filter((k) => k.status === 'quota_exhausted').length },
+  ]
+})
+
 // Convert groups to Select options format with rate multiplier and subscription type
 const groupOptions = computed(() =>
   groups.value.map((group) => ({
@@ -1687,6 +1783,11 @@ const loadPublicSettings = async () => {
 const openUseKeyModal = (key: ApiKey) => {
   selectedKey.value = key
   showUseKeyModal.value = true
+}
+
+const openKeyInPlayground = async (key: ApiKey) => {
+  const { default: router } = await import('@/router')
+  await router.push({ path: '/playground', query: { keyId: String(key.id) } })
 }
 
 const closeUseKeyModal = () => {
@@ -2047,7 +2148,7 @@ const executeCcsImport = (row: ApiKey, clientType: CcSwitchClientType) => {
   const platform = row.group?.platform || 'anthropic'
 
   const usageScript = CC_SWITCH_USAGE_SCRIPT
-  const providerName = (publicSettings.value?.site_name || 'sub2api').trim() || 'sub2api'
+  const providerName = (publicSettings.value?.site_name || 'VSVE').trim() || 'VSVE'
   const deeplink = buildCcSwitchImportDeeplink({
     baseUrl,
     platform,

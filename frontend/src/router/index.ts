@@ -7,9 +7,9 @@ import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useAppStore } from '@/stores/app'
 import { useAdminSettingsStore } from '@/stores/adminSettings'
-import { useAdminComplianceStore } from '@/stores/adminCompliance'
 import { useNavigationLoadingState } from '@/composables/useNavigationLoading'
 import { useRoutePrefetch } from '@/composables/useRoutePrefetch'
+import { normalizeAuthModalMode, sanitizeAuthRedirect } from '@/composables/useAuthModal'
 import { getSetupStatus } from '@/api/setup'
 import { resolveCompletedSetupRedirectPath } from './setupRedirect'
 import { resolveRouteDocumentTitle } from './title'
@@ -31,13 +31,18 @@ const routes: RouteRecordRaw[] = [
 
   // ==================== Public Routes ====================
   {
-    path: '/home',
+    path: '/',
     name: 'Home',
-    component: () => import('@/views/HomeView.vue'),
+    component: () => import('@/views/portal/PortalHomeView.vue'),
     meta: {
       requiresAuth: false,
-      title: 'Home'
+      title: 'Home',
+      titleKey: 'portal.nav.home'
     }
+  },
+  {
+    path: '/home',
+    redirect: (to) => ({ path: '/', query: to.query, hash: to.hash })
   },
   {
     path: '/login',
@@ -176,21 +181,53 @@ const routes: RouteRecordRaw[] = [
     }
   },
   {
-    path: '/model-plaza',
-    name: 'ModelPlaza',
-    component: () => import('@/views/ModelPlazaView.vue'),
+    path: '/pricing',
+    name: 'PortalPricing',
+    alias: '/model-plaza',
+    component: () => import('@/views/portal/PortalPricingView.vue'),
     meta: {
       requiresAuth: false,
       title: 'Model Plaza',
-      titleKey: 'modelPlaza.title'
+      titleKey: 'portal.pricingPage.title'
     }
+  },
+  {
+    path: '/quickstart',
+    name: 'PortalQuickstart',
+    alias: '/agent-setup',
+    component: () => import('@/views/portal/PortalQuickstartView.vue'),
+    meta: {
+      requiresAuth: false,
+      title: 'Quickstart',
+      titleKey: 'portal.quickstartPage.title'
+    }
+  },
+  {
+    path: '/docs',
+    name: 'PortalDocs',
+    component: () => import('@/views/portal/PortalDocsView.vue'),
+    meta: {
+      requiresAuth: false,
+      title: 'Documentation',
+      titleKey: 'portal.docsPage.title'
+    }
+  },
+  {
+    path: '/status',
+    name: 'PortalStatus',
+    component: () => import('@/views/portal/PortalStatusView.vue'),
+    meta: {
+      requiresAuth: false,
+      title: 'Service Status',
+      titleKey: 'portal.statusPage.title'
+    }
+  },
+  {
+    path: '/console',
+    redirect: '/dashboard'
   },
 
   // ==================== User Routes ====================
-  {
-    path: '/',
-    redirect: '/home'
-  },
   {
     path: '/dashboard',
     name: 'Dashboard',
@@ -201,6 +238,18 @@ const routes: RouteRecordRaw[] = [
       title: 'Dashboard',
       titleKey: 'dashboard.title',
       descriptionKey: 'dashboard.welcomeMessage'
+    }
+  },
+  {
+    path: '/playground',
+    name: 'Playground',
+    component: () => import('@/views/user/PlaygroundView.vue'),
+    meta: {
+      requiresAuth: true,
+      requiresAdmin: false,
+      title: 'Playground',
+      titleKey: 'playground.title',
+      descriptionKey: 'playground.subtitle'
     }
   },
   {
@@ -322,6 +371,17 @@ const routes: RouteRecordRaw[] = [
       titleKey: 'userSubscriptions.title',
       descriptionKey: 'userSubscriptions.description',
       requiresSubscription: true
+    }
+  },
+  {
+    path: '/wallet',
+    name: 'Wallet',
+    component: () => import('@/views/user/WalletView.vue'),
+    meta: {
+      requiresAuth: true,
+      requiresAdmin: false,
+      title: 'Wallet',
+      titleKey: 'nav.wallet',
     }
   },
   {
@@ -738,12 +798,31 @@ const routes: RouteRecordRaw[] = [
     }
   },
 
-  // ==================== 404 Not Found ====================
+  // ==================== Error & Loading Routes ====================
+  {
+    path: '/loading',
+    name: 'LoadingPreview',
+    component: () => import('@/views/LoadingPreviewView.vue'),
+    meta: {
+      requiresAuth: false,
+      title: 'Loading'
+    }
+  },
+  {
+    path: '/error/:code(403|404|500|503)',
+    name: 'ErrorStatus',
+    component: () => import('@/views/ErrorStatusView.vue'),
+    meta: {
+      requiresAuth: false,
+      title: 'Status'
+    }
+  },
   {
     path: '/:pathMatch(.*)*',
     name: 'NotFound',
     component: () => import('@/views/NotFoundView.vue'),
     meta: {
+      requiresAuth: false,
       title: '404 Not Found'
     }
   }
@@ -802,6 +881,22 @@ function isBackendModePublicRouteAllowed(path: string, hasPendingAuthSession: bo
   return false
 }
 
+function buildLoginRedirectLocation(backendModeEnabled: boolean, intendedPath?: string) {
+  const sanitized = sanitizeAuthRedirect(intendedPath)
+  if (backendModeEnabled) {
+    return {
+      path: '/login',
+      ...(sanitized ? { query: { redirect: sanitized } } : {}),
+      replace: true
+    }
+  }
+  return {
+    path: '/',
+    query: sanitized ? { auth: 'login', redirect: sanitized } : { auth: 'login' },
+    replace: true
+  }
+}
+
 router.beforeEach(async (to, _from, next) => {
   // 开始导航加载状态
   navigationLoading.startNavigation()
@@ -841,20 +936,69 @@ router.beforeEach(async (to, _from, next) => {
 
   // If route doesn't require auth, allow access
   if (!requiresAuth) {
-    // If already authenticated and trying to access login/register, redirect to appropriate dashboard
-    if (authStore.isAuthenticated && (to.path === '/login' || to.path === '/register')) {
+    const defaultAuthedHome = authStore.isAdmin ? '/admin/dashboard' : '/dashboard'
+
+    // If already authenticated and trying to access login/register/forgot-password, redirect to intended target or dashboard
+    if (
+      authStore.isAuthenticated &&
+      (to.path === '/login' || to.path === '/register' || to.path === '/forgot-password')
+    ) {
       // In backend mode, non-admin users should NOT be redirected away from login
       // (they are blocked from all protected routes, so redirecting would cause a loop)
       if (appStore.backendModeEnabled && !authStore.isAdmin) {
         next()
         return
       }
-      // Admin users go to admin dashboard, regular users go to user dashboard
-      next(authStore.isAdmin ? '/admin/dashboard' : '/dashboard')
+      next({
+        path: sanitizeAuthRedirect(to.query.redirect) || defaultAuthedHome,
+        replace: true
+      })
       return
     }
+
+    // In standard portal mode, legacy standalone auth routes single-hop into the root URL modal
+    if (!appStore.backendModeEnabled && !authStore.isAuthenticated) {
+      if (to.path === '/login') {
+        next({
+          path: '/',
+          query: { ...to.query, auth: 'login' },
+          replace: true
+        })
+        return
+      }
+      if (to.path === '/register' && !authStore.hasPendingAuthSession) {
+        next({
+          path: '/',
+          query: { ...to.query, auth: 'register' },
+          replace: true
+        })
+        return
+      }
+      if (to.path === '/forgot-password') {
+        next({
+          path: '/',
+          query: { ...to.query, auth: 'reset' },
+          replace: true
+        })
+        return
+      }
+    }
+
+    // If already authenticated and landing on `/?auth=login|register|reset`, resolve redirect cleanly
+    if (
+      authStore.isAuthenticated &&
+      !appStore.backendModeEnabled &&
+      normalizeAuthModalMode(to.query.auth) !== null
+    ) {
+      next({
+        path: sanitizeAuthRedirect(to.query.redirect) || defaultAuthedHome,
+        replace: true
+      })
+      return
+    }
+
     // Model Plaza:公开路由但受「启用开关 + 可选强制登录」双重控制(后端同口径 fail-closed)
-    if (to.path === '/model-plaza') {
+    if (to.path === '/model-plaza' || to.path === '/pricing') {
       if (!appStore.publicSettingsLoaded) {
         try {
           await appStore.fetchPublicSettings()
@@ -870,12 +1014,12 @@ router.beforeEach(async (to, _from, next) => {
             ? authStore.isAdmin
               ? '/admin/dashboard'
               : '/dashboard'
-            : '/home'
+            : '/'
         )
         return
       }
       if (plazaSettings?.model_plaza_require_auth === true && !authStore.isAuthenticated) {
-        next({ path: '/login', query: { redirect: to.fullPath } })
+        next(buildLoginRedirectLocation(appStore.backendModeEnabled, to.fullPath))
         return
       }
       // Backend mode:登录的非管理员也不可见(匿名由下方公共拦截处理,广场不在白名单)
@@ -896,13 +1040,9 @@ router.beforeEach(async (to, _from, next) => {
     return
   }
 
-  // Route requires authentication
+  // Route requires authentication — single-hop replace to avoid history stack loops
   if (!authStore.isAuthenticated) {
-    // Not authenticated, redirect to login
-    next({
-      path: '/login',
-      query: { redirect: to.fullPath } // Save intended destination
-    })
+    next(buildLoginRedirectLocation(appStore.backendModeEnabled, to.fullPath))
     return
   }
 
@@ -911,20 +1051,6 @@ router.beforeEach(async (to, _from, next) => {
     // User is authenticated but not admin, redirect to user dashboard
     next('/dashboard')
     return
-  }
-
-  if (requiresAdmin && authStore.isAdmin) {
-    const adminComplianceStore = useAdminComplianceStore()
-    if (!adminComplianceStore.initialized) {
-      try {
-        await adminComplianceStore.fetchStatus()
-      } catch (error) {
-        const err = error as { status?: number; code?: string; metadata?: Record<string, string> }
-        if (err.status === 423 && err.code === 'ADMIN_COMPLIANCE_ACK_REQUIRED') {
-          adminComplianceStore.requireAcknowledgement(err.metadata)
-        }
-      }
-    }
   }
 
 

@@ -1,28 +1,21 @@
 <template>
-  <AppLayout>
+  <AppLayout hide-page-header>
     <div class="space-y-6">
-      <!-- Header with Day Switcher -->
-      <div class="flex items-center justify-end">
-        <div class="flex items-center gap-2">
-          <div class="flex rounded-lg border border-gray-200 dark:border-dark-600">
-            <button
-              v-for="d in DAYS_OPTIONS"
-              :key="d"
-              type="button"
-              class="px-3 py-1.5 text-xs font-medium transition-colors first:rounded-l-lg last:rounded-r-lg"
-              :class="days === d
-                ? 'bg-primary-600 text-white'
-                : 'text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-dark-700'"
-              @click="days = d"
-            >
-              {{ d }}{{ t('payment.admin.daySuffix') }}
-            </button>
-          </div>
-          <button @click="loadDashboard" :disabled="loading" class="btn btn-secondary" :title="t('common.refresh')">
-            <Icon name="refresh" size="md" :class="loading ? 'animate-spin' : ''" />
+      <!-- Page Header + Day Switcher -->
+      <VsvePageHeader :title="t('nav.paymentDashboard')">
+        <template #actions>
+          <VsveSegmentedTabs
+            :model-value="String(days)"
+            :options="daysOptions"
+            size="sm"
+            @update:model-value="(v) => (days = Number(v))"
+          />
+          <button type="button" @click="loadDashboard" :disabled="loading" class="btn btn-secondary btn-sm h-8" :title="t('common.refresh')">
+            <Icon name="refresh" size="xs" :class="loading ? 'animate-spin' : ''" />
+            {{ t('common.refresh') }}
           </button>
-        </div>
-      </div>
+        </template>
+      </VsvePageHeader>
 
       <!-- Dashboard Content -->
       <div v-if="loading" class="flex items-center justify-center py-12">
@@ -71,13 +64,15 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch, onMounted } from 'vue'
+import { computed, ref, watch, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { adminPaymentAPI } from '@/api/admin/payment'
 import { extractI18nErrorMessage } from '@/utils/apiError'
 import type { CurrencyAmounts, DashboardStats, TopUserPaymentStats } from '@/types/payment'
 import AppLayout from '@/components/layout/AppLayout.vue'
+import VsvePageHeader from '@/components/console/VsvePageHeader.vue'
+import VsveSegmentedTabs from '@/components/console/VsveSegmentedTabs.vue'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import Icon from '@/components/icons/Icon.vue'
 import OrderStatsCards from '@/components/admin/payment/OrderStatsCards.vue'
@@ -87,6 +82,12 @@ const { t } = useI18n()
 const appStore = useAppStore()
 
 const DAYS_OPTIONS = [7, 30, 90] as const
+const daysOptions = computed(() =>
+  DAYS_OPTIONS.map((d) => ({
+    value: String(d),
+    label: `${d}${t('payment.admin.daySuffix')}`
+  }))
+)
 const days = ref<number>(30)
 const loading = ref(false)
 const stats = ref<DashboardStats | null>(null)

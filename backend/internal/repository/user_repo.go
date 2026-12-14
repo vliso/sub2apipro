@@ -33,7 +33,10 @@ type userRepository struct {
 	sql    sqlExecutor
 }
 
-var _ service.RedeemUserAdjustmentRepository = (*userRepository)(nil)
+var (
+	_ service.RedeemUserAdjustmentRepository = (*userRepository)(nil)
+	_ service.UsernameLookupRepository       = (*userRepository)(nil)
+)
 
 func NewUserRepository(client *dbent.Client, sqlDB *sql.DB) service.UserRepository {
 	return newUserRepositoryWithSQL(client, sqlDB)
@@ -99,6 +102,9 @@ func (r *userRepository) create(ctx context.Context, userIn *service.User, guard
 	}
 
 	lockKeys := []string{normalizedEmailUniquenessLockKey(userIn.Email)}
+	if trimmedUsername := strings.TrimSpace(userIn.Username); trimmedUsername != "" {
+		lockKeys = append(lockKeys, normalizedUsernameUniquenessLockKey(trimmedUsername))
+	}
 	if guardEmailAlias {
 		// 别名变体的字面量不同，唯一索引无法兜底；用收件箱身份锁把同一收件箱的并发注册串行化。
 		lockKeys = append(lockKeys, emailAliasUniquenessLockKey(userIn.Email))
@@ -130,6 +136,9 @@ func (r *userRepository) create(ctx context.Context, userIn *service.User, guard
 	if err := ensureNormalizedEmailAvailableWithClient(txCtx, txClient, 0, userIn.Email); err != nil {
 		return err
 	}
+	if err := ensureNormalizedUsernameAvailableWithClient(txCtx, txClient, 0, userIn.Username); err != nil {
+		return err
+	}
 
 	if guardEmailAlias {
 		aliasExists, err := existsByEmailAliasWithClient(txCtx, txClient, userIn.Email)
@@ -143,7 +152,7 @@ func (r *userRepository) create(ctx context.Context, userIn *service.User, guard
 
 	created, err := txClient.User.Create().
 		SetEmail(userIn.Email).
-		SetUsername(userIn.Username).
+		SetUsername(strings.TrimSpace(userIn.Username)).
 		SetNotes(userIn.Notes).
 		SetPasswordHash(userIn.PasswordHash).
 		SetRole(userIn.Role).
@@ -157,6 +166,9 @@ func (r *userRepository) create(ctx context.Context, userIn *service.User, guard
 		SetRestrictPublicGroups(userIn.RestrictPublicGroups).
 		Save(txCtx)
 	if err != nil {
+		if isUsernameUniqueConstraintViolation(err) {
+			return service.ErrUsernameExists
+		}
 		return translatePersistenceError(err, nil, service.ErrEmailExists)
 	}
 
@@ -238,6 +250,37 @@ func (r *userRepository) GetByEmail(ctx context.Context, email string) (*service
 	return out, nil
 }
 
+// GetByUsername 按活跃用户的非空用户名进行大小写无关精确查询。
+func (r *userRepository) GetByUsername(ctx context.Context, username string) (*service.User, error) {
+	normalized := normalizeUsernameLookupValue(username)
+	if normalized == "" {
+		return nil, service.ErrUserNotFound
+	}
+	m, err := r.client.User.Query().Where(userUsernameLookupPredicate(normalized)).Only(ctx)
+	if err != nil {
+		return nil, translatePersistenceError(err, service.ErrUserNotFound, nil)
+	}
+
+	out := userEntityToService(m)
+	groups, err := r.loadAllowedGroups(ctx, []int64{m.ID})
+	if err != nil {
+		return nil, err
+	}
+	if v, ok := groups[m.ID]; ok {
+		out.AllowedGroups = v
+	}
+	return out, nil
+}
+
+// ExistsByUsername 判断活跃用户中是否已存在同名（大小写无关）的非空用户名。
+func (r *userRepository) ExistsByUsername(ctx context.Context, username string) (bool, error) {
+	normalized := normalizeUsernameLookupValue(username)
+	if normalized == "" {
+		return false, nil
+	}
+	return r.client.User.Query().Where(userUsernameLookupPredicate(normalized)).Exist(ctx)
+}
+
 func (r *userRepository) Update(ctx context.Context, userIn *service.User, fields service.UserUpdateFields) error {
 	if userIn == nil {
 		return nil
@@ -286,6 +329,22 @@ func (r *userRepository) Update(ctx context.Context, userIn *service.User, field
 			return err
 		}
 	}
+	if fields.Username && strings.TrimSpace(userIn.Username) != "" {
+		releaseUsernameLock, err := lockRepositoryScopedKeys(
+			txCtx,
+			txClient,
+			txAwareSQLExecutor(txCtx, r.sql, r.client),
+			normalizedUsernameUniquenessLockKey(userIn.Username),
+		)
+		if err != nil {
+			return err
+		}
+		defer releaseUsernameLock()
+
+		if err := ensureNormalizedUsernameAvailableWithClient(txCtx, txClient, userIn.ID, userIn.Username); err != nil {
+			return err
+		}
+	}
 
 	existing, err := clientFromContext(txCtx, txClient).User.Get(txCtx, userIn.ID)
 	if err != nil {
@@ -298,7 +357,7 @@ func (r *userRepository) Update(ctx context.Context, userIn *service.User, field
 		updateOp = updateOp.SetEmail(userIn.Email)
 	}
 	if fields.Username {
-		updateOp = updateOp.SetUsername(userIn.Username)
+		updateOp = updateOp.SetUsername(strings.TrimSpace(userIn.Username))
 	}
 	if fields.Notes {
 		updateOp = updateOp.SetNotes(userIn.Notes)
@@ -344,6 +403,9 @@ func (r *userRepository) Update(ctx context.Context, userIn *service.User, field
 	}
 	updated, err := updateOp.Save(txCtx)
 	if err != nil {
+		if isUsernameUniqueConstraintViolation(err) {
+			return service.ErrUsernameExists
+		}
 		return translatePersistenceError(err, service.ErrUserNotFound, service.ErrEmailExists)
 	}
 
@@ -376,6 +438,9 @@ func (r *userRepository) Update(ctx context.Context, userIn *service.User, field
 		}
 	}
 
+	if fields.Username {
+		userIn.Username = updated.Username
+	}
 	userIn.UpdatedAt = updated.UpdatedAt
 	return nil
 }
@@ -459,7 +524,8 @@ func normalizeEmailAuthIdentitySubject(email string) string {
 	if strings.HasSuffix(normalized, service.LinuxDoConnectSyntheticEmailDomain) ||
 		strings.HasSuffix(normalized, service.OIDCConnectSyntheticEmailDomain) ||
 		strings.HasSuffix(normalized, service.WeChatConnectSyntheticEmailDomain) ||
-		strings.HasSuffix(normalized, service.DingTalkConnectSyntheticEmailDomain) {
+		strings.HasSuffix(normalized, service.DingTalkConnectSyntheticEmailDomain) ||
+		strings.HasSuffix(normalized, service.PhoneSyntheticEmailDomain) {
 		return ""
 	}
 	return normalized
@@ -1526,6 +1592,61 @@ func (r *userRepository) GetFirstAdmin(ctx context.Context) (*service.User, erro
 	return out, nil
 }
 
+func userUsernameLookupPredicate(username string) predicate.User {
+	normalized := normalizeUsernameLookupValue(username)
+	return predicate.User(func(s *entsql.Selector) {
+		// Match the expression and partial predicate of users_username_lower_unique_active.
+		col := s.C(dbuser.FieldUsername)
+		s.Where(entsql.P(func(b *entsql.Builder) {
+			b.Ident(col).WriteString(" <> '' AND LOWER(").Ident(col).WriteString(") = ").Arg(normalized)
+		}))
+	})
+}
+
+func normalizeUsernameLookupValue(username string) string {
+	return strings.ToLower(strings.TrimSpace(username))
+}
+
+func normalizedUsernameUniquenessLockKey(username string) string {
+	normalized := normalizeUsernameLookupValue(username)
+	if normalized == "" {
+		return ""
+	}
+	return "users:normalized-username:" + normalized
+}
+
+func ensureNormalizedUsernameAvailableWithClient(ctx context.Context, client *dbent.Client, excludeUserID int64, username string) error {
+	normalized := normalizeUsernameLookupValue(username)
+	if client == nil || normalized == "" {
+		return nil
+	}
+	q := clientFromContext(ctx, client).User.Query().Where(userUsernameLookupPredicate(normalized))
+	if excludeUserID > 0 {
+		q = q.Where(dbuser.IDNEQ(excludeUserID))
+	}
+	exists, err := q.Exist(ctx)
+	if err != nil {
+		return err
+	}
+	if exists {
+		return service.ErrUsernameExists
+	}
+	return nil
+}
+
+func isUsernameUniqueConstraintViolation(err error) bool {
+	if err == nil {
+		return false
+	}
+	var pqErr *pq.Error
+	if errors.As(err, &pqErr) && pqErr.Code == "23505" {
+		if strings.Contains(pqErr.Constraint, "username") || strings.Contains(pqErr.Message, "users_username_lower_unique_active") {
+			return true
+		}
+	}
+	return strings.Contains(err.Error(), "users_username_lower_unique_active")
+}
+
 func (r *userRepository) loadAllowedGroups(ctx context.Context, userIDs []int64) (map[int64][]int64, error) {
 	out := make(map[int64][]int64, len(userIDs))
 	if len(userIDs) == 0 {
@@ -1615,6 +1736,7 @@ func applyUserEntityToService(dst *service.User, src *dbent.User) {
 		return
 	}
 	dst.ID = src.ID
+	dst.Username = src.Username
 	dst.SignupSource = src.SignupSource
 	dst.LastLoginAt = src.LastLoginAt
 	dst.LastActiveAt = src.LastActiveAt

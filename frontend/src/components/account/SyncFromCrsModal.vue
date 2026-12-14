@@ -290,21 +290,7 @@ const errorItems = computed(() => {
   )
 })
 
-watch(
-  () => props.show,
-  (open) => {
-    if (open) {
-      currentStep.value = 'input'
-      previewResult.value = null
-      selectedIds.value = new Set()
-      result.value = null
-      form.base_url = ''
-      form.username = ''
-      form.password = ''
-      form.sync_proxies = true
-    }
-  }
-)
+
 
 const handleClose = () => {
   if (syncing.value || previewing.value) {
@@ -392,4 +378,21 @@ const handleSync = async () => {
     syncing.value = false
   }
 }
+// Async dialogs can first mount already open. Register after setup helpers.
+watch(
+  () => props.show,
+  (open) => {
+    if (open) {
+      currentStep.value = 'input'
+      previewResult.value = null
+      selectedIds.value = new Set()
+      result.value = null
+      form.base_url = ''
+      form.username = ''
+      form.password = ''
+      form.sync_proxies = true
+    }
+  },
+  { immediate: true }
+)
 </script>

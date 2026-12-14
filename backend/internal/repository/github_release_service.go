@@ -97,7 +97,7 @@ func (c *githubReleaseClient) newAPIRequest(ctx context.Context, url string) (*h
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/vnd.github.v3+json")
-	req.Header.Set("User-Agent", "Sub2API-Updater")
+	req.Header.Set("User-Agent", "VSVE-Sub2APIPro-Updater")
 	if c.updateGitHubToken != "" && isGitHubAPIURL(req.URL) {
 		req.Header.Set("Authorization", "Bearer "+c.updateGitHubToken)
 	}
@@ -121,6 +121,9 @@ func (c *githubReleaseClientError) FetchChecksumFile(ctx context.Context, url st
 }
 
 func (c *githubReleaseClient) FetchLatestRelease(ctx context.Context, repo string) (*service.GitHubRelease, error) {
+	if strings.TrimSpace(repo) == "" {
+		return nil, fmt.Errorf("UPDATE_GITHUB_REPO is not configured (set UPDATE_GITHUB_REPO=<owner>/sub2apipro)")
+	}
 	url := fmt.Sprintf("https://api.github.com/repos/%s/releases/latest", repo)
 
 	req, err := c.newAPIRequest(ctx, url)
@@ -147,6 +150,9 @@ func (c *githubReleaseClient) FetchLatestRelease(ctx context.Context, repo strin
 }
 
 func (c *githubReleaseClient) FetchRecentReleases(ctx context.Context, repo string, perPage int) ([]*service.GitHubRelease, error) {
+	if strings.TrimSpace(repo) == "" {
+		return nil, fmt.Errorf("UPDATE_GITHUB_REPO is not configured (set UPDATE_GITHUB_REPO=<owner>/sub2apipro)")
+	}
 	if perPage <= 0 {
 		perPage = 10
 	}

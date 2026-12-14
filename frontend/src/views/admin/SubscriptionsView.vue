@@ -365,10 +365,10 @@
                   !row.group?.weekly_limit_usd &&
                   !row.group?.monthly_limit_usd
                 "
-                class="flex items-center gap-2 rounded-lg bg-gradient-to-r from-emerald-50 to-teal-50 px-3 py-2 dark:from-emerald-900/20 dark:to-teal-900/20"
+                class="flex items-center gap-2 rounded-lg bg-[var(--vsve-kumo-recessed)] px-3 py-1.5 ring-1 ring-[var(--vsve-kumo-hairline)]"
               >
-                <span class="text-lg text-emerald-600 dark:text-emerald-400">∞</span>
-                <span class="text-xs font-medium text-emerald-700 dark:text-emerald-300">
+                <span class="font-mono text-base text-gray-900 dark:text-white">∞</span>
+                <span class="text-xs font-medium text-gray-700 dark:text-dark-200">
                   {{ t('admin.subscriptions.unlimited') }}
                 </span>
               </div>

@@ -67,8 +67,23 @@ func (s *SettingService) InitializeDefaultSettings(ctx context.Context) error {
 		SettingKeyAPIKeyACLTrustForwardedIP:                 "true",
 		SettingKeyForwardedClientIPHeaders:                  string(forwardedClientIPHeadersJSON),
 		settingKeyForwardedClientIPModeV2:                   "true",
-		SettingKeySiteName:                                  "Sub2API",
+		SettingKeySiteName:                                  DefaultSiteName,
 		SettingKeySiteLogo:                                  "",
+		SettingKeySiteLogoLight:                             DefaultSiteLogoLight,
+		SettingKeySiteLogoDark:                              DefaultSiteLogoDark,
+		SettingKeySiteFavicon:                               DefaultSiteFavicon,
+		SettingKeyDefaultThemeMode:                          DefaultThemeMode,
+		SettingKeySiteCurrency:                              DefaultSiteCurrency,
+		SettingKeySiteCurrencyRate:                          strconv.FormatFloat(DefaultSiteCurrencyRate, 'f', -1, 64),
+		SettingKeyLoginAllowUsername:                        "true",
+		SettingKeyPasswordMinLength:                         strconv.Itoa(DefaultPasswordMinLength),
+		SettingKeyPasswordMaxLength:                         strconv.Itoa(DefaultPasswordMaxLength),
+		SettingKeyVerifyCodeTTLMinutes:                      strconv.Itoa(DefaultVerifyCodeTTLMinutes),
+		SettingKeyVerifyCodeCooldownSeconds:                 strconv.Itoa(DefaultVerifyCodeCooldownSeconds),
+		SettingKeyCaptchaOnLogin:                            "true",
+		SettingKeyCaptchaOnSendCode:                         "true",
+		SettingKeyCaptchaOnRegister:                         "true",
+		SettingKeyCaptchaOnResetPassword:                    "true",
 		SettingKeyPurchaseSubscriptionEnabled:               "false",
 		SettingKeyPurchaseSubscriptionURL:                   "",
 		SettingKeyTableDefaultPageSize:                      "20",
@@ -357,10 +372,32 @@ func (s *SettingService) parseSettings(settings map[string]string) *SystemSettin
 		AliyunCaptchaSceneID:                   settings[SettingKeyAliyunCaptchaSceneID],
 		AliyunCaptchaPrefix:                    settings[SettingKeyAliyunCaptchaPrefix],
 		AliyunCaptchaRegion:                    normalizeAliyunCaptchaRegion(settings[SettingKeyAliyunCaptchaRegion]),
+		GeetestCaptchaEnabled:                  settings[SettingKeyGeetestCaptchaEnabled] == "true",
+		GeetestCaptchaID:                       strings.TrimSpace(settings[SettingKeyGeetestCaptchaID]),
+		GeetestCaptchaKeyConfigured:            strings.TrimSpace(settings[SettingKeyGeetestCaptchaKey]) != "",
+		GeetestCaptchaProduct:                  NormalizeGeetestCaptchaProduct(settings[SettingKeyGeetestCaptchaProduct]),
+		GeetestOneLoginEnabled:                 settings[SettingKeyGeetestOneLoginEnabled] == "true",
+		GeetestOneLoginAppID:                   strings.TrimSpace(settings[SettingKeyGeetestOneLoginAppID]),
+		GeetestOneLoginAppKeyConfigured:        strings.TrimSpace(settings[SettingKeyGeetestOneLoginAppKey]) != "",
+		GeetestOneLoginAppName:                 s.getStringOrDefault(settings, SettingKeyGeetestOneLoginAppName, DefaultGeetestOneLoginAppName),
+		GeetestOneLoginSDKURL:                  s.getStringOrDefault(settings, SettingKeyGeetestOneLoginSDKURL, DefaultGeetestOneLoginSDKURL),
 		APIKeyACLTrustForwardedIP:              apiKeyACLTrustForwardedIP,
 		ForwardedClientIPHeaders:               forwardedClientIPHeaders,
-		SiteName:                               s.getStringOrDefault(settings, SettingKeySiteName, "Sub2API"),
+		SiteName:                               s.getStringOrDefault(settings, SettingKeySiteName, DefaultSiteName),
 		SiteLogo:                               settings[SettingKeySiteLogo],
+		SiteLogoLight:                          s.getStringOrDefault(settings, SettingKeySiteLogoLight, DefaultSiteLogoLight),
+		SiteLogoDark:                           s.getStringOrDefault(settings, SettingKeySiteLogoDark, DefaultSiteLogoDark),
+		SiteFavicon:                            s.getStringOrDefault(settings, SettingKeySiteFavicon, DefaultSiteFavicon),
+		DefaultThemeMode:                       NormalizeThemeMode(settings[SettingKeyDefaultThemeMode]),
+		SiteCurrency:                           NormalizeSiteCurrency(settings[SettingKeySiteCurrency]),
+		SiteCurrencyRate:                       NormalizeSiteCurrencyRate(parseFloatOrDefault(settings, SettingKeySiteCurrencyRate, DefaultSiteCurrencyRate)),
+		LoginAllowUsername:                     parseBoolOrDefault(settings, SettingKeyLoginAllowUsername, true),
+		VerifyCodeTTLMinutes:                   NormalizeVerifyCodeTTLMinutes(parseIntOrDefault(settings, SettingKeyVerifyCodeTTLMinutes, DefaultVerifyCodeTTLMinutes)),
+		VerifyCodeCooldownSeconds:              NormalizeVerifyCodeCooldownSeconds(parseIntOrDefault(settings, SettingKeyVerifyCodeCooldownSeconds, DefaultVerifyCodeCooldownSeconds)),
+		CaptchaOnLogin:                         parseBoolOrDefault(settings, SettingKeyCaptchaOnLogin, true),
+		CaptchaOnSendCode:                      parseBoolOrDefault(settings, SettingKeyCaptchaOnSendCode, true),
+		CaptchaOnRegister:                      parseBoolOrDefault(settings, SettingKeyCaptchaOnRegister, true),
+		CaptchaOnResetPassword:                 parseBoolOrDefault(settings, SettingKeyCaptchaOnResetPassword, true),
 		SiteSubtitle:                           s.getStringOrDefault(settings, SettingKeySiteSubtitle, "Subscription to API Conversion Platform"),
 		APIBaseURL:                             settings[SettingKeyAPIBaseURL],
 		ContactInfo:                            settings[SettingKeyContactInfo],
@@ -377,6 +414,10 @@ func (s *SettingService) parseSettings(settings map[string]string) *SystemSettin
 	result.TableDefaultPageSize, result.TablePageSizeOptions = parseTablePreferences(
 		settings[SettingKeyTableDefaultPageSize],
 		settings[SettingKeyTablePageSizeOptions],
+	)
+	result.PasswordMinLength, result.PasswordMaxLength = NormalizePasswordLengthBounds(
+		parseIntOrDefault(settings, SettingKeyPasswordMinLength, DefaultPasswordMinLength),
+		parseIntOrDefault(settings, SettingKeyPasswordMaxLength, DefaultPasswordMaxLength),
 	)
 
 	// 解析整数类型
@@ -432,6 +473,8 @@ func (s *SettingService) parseSettings(settings map[string]string) *SystemSettin
 	result.TencentCaptchaCloudSecretID = settings[SettingKeyTencentCaptchaCloudSecretID]
 	result.TencentCaptchaCloudSecretKey = settings[SettingKeyTencentCaptchaCloudSecretKey]
 	result.AliyunCaptchaAccessKeySecret = settings[SettingKeyAliyunCaptchaAccessKeySecret]
+	result.GeetestCaptchaKey = settings[SettingKeyGeetestCaptchaKey]
+	result.GeetestOneLoginAppKey = settings[SettingKeyGeetestOneLoginAppKey]
 
 	// LinuxDo Connect 设置：
 	// - 兼容 config.yaml/env（避免老部署因为未迁移到数据库设置而被意外关闭）

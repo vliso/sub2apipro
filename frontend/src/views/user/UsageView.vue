@@ -1,31 +1,46 @@
 <template>
-  <AppLayout>
+  <AppLayout hide-page-header>
     <div class="space-y-6">
-      <UsageStatsCards v-if="usageStats" :stats="usageStats" :show-account-cost="false" :strike-standard-cost="true" />
+      <!-- LLMoxy-Style Page Header + Quick Timeframe Switcher -->
+      <VsvePageHeader
+        :title="t('nav.usageLogs')"
+        :badge="`${pagination.total || 0}`"
+        :subtitle="t('usage.subtitle', '每一次经过网关的模型请求与消耗明细都记录于此。')"
+      >
+        <template #actions>
+          <VsveSegmentedTabs
+            v-model="quickRange"
+            :options="quickRangeOptions"
+            size="sm"
+            @update:model-value="applyQuickRange"
+          />
+          <DateRangePicker
+            v-model:start-date="startDate"
+            v-model:end-date="endDate"
+            @change="onDateRangeChange"
+          />
+          <div class="w-28">
+            <Select v-model="granularity" :options="granularityOptions" @change="loadChartData" />
+          </div>
+          <button
+            type="button"
+            class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] text-gray-600 transition-colors hover:bg-[var(--vsve-kumo-recessed)] hover:text-gray-950 dark:text-dark-300 dark:hover:text-white"
+            :disabled="loading"
+            :title="t('common.refresh')"
+            @click="applyFilters"
+          >
+            <Icon name="refresh" size="sm" :class="loading ? 'animate-spin' : ''" />
+          </button>
+        </template>
+      </VsvePageHeader>
 
-      <p v-else class="card p-4 text-sm text-gray-500" role="status">
+      <VsveMetricStrip v-if="usageStats" :items="usageMetricItems" :cols="4" />
+
+      <p v-else class="rounded-xl bg-[var(--vsve-kumo-base)] p-4 text-sm text-gray-500 ring-1 ring-[var(--vsve-kumo-hairline)]" role="status">
         {{ endpointStatsLoading ? t('common.loading') : t('usage.statsUnavailable') }}
       </p>
 
-      <div class="space-y-4">
-        <div class="card p-4">
-          <div class="flex flex-wrap items-center gap-4">
-            <div class="flex items-center gap-2">
-              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">{{ t('admin.dashboard.timeRange') }}:</span>
-              <DateRangePicker
-                v-model:start-date="startDate"
-                v-model:end-date="endDate"
-                @change="onDateRangeChange"
-              />
-            </div>
-            <div class="ml-auto flex items-center gap-2">
-              <span class="text-sm font-medium text-gray-700 dark:text-gray-300">{{ t('admin.dashboard.granularity') }}:</span>
-              <div class="w-28">
-                <Select v-model="granularity" :options="granularityOptions" @change="loadChartData" />
-              </div>
-            </div>
-          </div>
-        </div>
+      <div class="space-y-6">
 
         <div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
           <ModelDistributionChart
@@ -230,10 +245,12 @@ import { useAppStore } from '@/stores/app'
 import { FeatureFlags, resolveFeatureFlag } from '@/utils/featureFlags'
 import { keysAPI, usageAPI, userGroupsAPI } from '@/api'
 import AppLayout from '@/components/layout/AppLayout.vue'
+import VsvePageHeader from '@/components/console/VsvePageHeader.vue'
+import VsveMetricStrip, { type VsveMetricItem } from '@/components/console/VsveMetricStrip.vue'
+import VsveSegmentedTabs from '@/components/console/VsveSegmentedTabs.vue'
 import Pagination from '@/components/common/Pagination.vue'
 import Select, { type SelectOption } from '@/components/common/Select.vue'
 import DateRangePicker from '@/components/common/DateRangePicker.vue'
-import UsageStatsCards from '@/components/admin/usage/UsageStatsCards.vue'
 import UsageTable from '@/components/admin/usage/UsageTable.vue'
 import ModelDistributionChart from '@/components/charts/ModelDistributionChart.vue'
 import GroupDistributionChart from '@/components/charts/GroupDistributionChart.vue'
@@ -243,6 +260,7 @@ import Icon from '@/components/icons/Icon.vue'
 import UserErrorRequestsTable from '@/components/user/UserErrorRequestsTable.vue'
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
 import { formatReasoningEffort } from '@/utils/format'
+import { formatSiteCost } from '@/composables/useSiteCurrency'
 import { getBillingModeLabel, getDisplayBillingMode as resolveDisplayBillingMode } from '@/utils/billingMode'
 import { resolveUsageRequestType, requestTypeToLegacyStream } from '@/utils/usageRequestType'
 import type {
@@ -592,6 +610,64 @@ const onDateRangeChange = (range: { startDate: string; endDate: string; preset: 
   granularity.value = getGranularityForRange(range.startDate, range.endDate)
   applyFilters()
 }
+
+type UsageQuickRange = '24h' | '7d' | '30d'
+const quickRange = ref<UsageQuickRange>('24h')
+const quickRangeOptions = [
+  { value: '24h' as UsageQuickRange, label: '24H' },
+  { value: '7d' as UsageQuickRange, label: '7D' },
+  { value: '30d' as UsageQuickRange, label: '30D' },
+]
+
+function formatLocalDay(date: Date): string {
+  const y = date.getFullYear()
+  const m = String(date.getMonth() + 1).padStart(2, '0')
+  const d = String(date.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+function applyQuickRange(range: UsageQuickRange): void {
+  const now = Date.now()
+  const end = formatLocalDay(new Date(now))
+  const days = range === '24h' ? 0 : range === '30d' ? 29 : 6
+  const start = formatLocalDay(new Date(now - days * 86400000))
+  onDateRangeChange({ startDate: start, endDate: end, preset: range })
+}
+
+const usageMetricItems = computed<VsveMetricItem[]>(() => {
+  const s = usageStats.value
+  if (!s) return []
+  const totalReqs = Number(s.total_requests || 0)
+  const totalTokens = Number(s.total_tokens || 0)
+  const actualCost = Number(s.total_actual_cost ?? s.total_cost ?? 0)
+  const avgMs = Number(s.average_duration_ms || 0)
+  return [
+    {
+      key: 'requests',
+      label: t('usage.totalRequests', '请求数'),
+      value: totalReqs.toLocaleString(),
+      subtext: `${startDate.value} – ${endDate.value}`,
+    },
+    {
+      key: 'tokens',
+      label: t('usage.totalTokens', '统计 Tokens'),
+      value: totalTokens >= 1_000_000 ? `${(totalTokens / 1_000_000).toFixed(2)}M` : totalTokens.toLocaleString(),
+      subtext: totalReqs > 0 ? `${Math.round(totalTokens / totalReqs).toLocaleString()} / req` : '—',
+    },
+    {
+      key: 'cost',
+      label: t('usage.actualCost', '实际消耗'),
+      value: formatSiteCost(actualCost, 4),
+      subtext: t('usage.billingCurrencyHint', '按实际 Token 透明计费'),
+    },
+    {
+      key: 'latency',
+      label: t('usage.avgDuration', '平均耗时'),
+      value: avgMs > 0 ? `${Math.round(avgMs)}ms` : '—',
+      subtext: t('usage.avgDurationHint', '端到端响应延迟'),
+    },
+  ]
+})
 
 const handlePageChange = (page: number) => {
   pagination.page = page

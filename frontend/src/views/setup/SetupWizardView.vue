@@ -1,17 +1,15 @@
 <template>
   <div
-    class="flex min-h-screen items-center justify-center bg-gradient-to-br from-gray-50 to-gray-100 p-4 dark:from-dark-900 dark:to-dark-800"
+    class="flex min-h-screen items-center justify-center bg-[var(--vsve-kumo-canvas)] p-4"
   >
     <div class="w-full max-w-2xl">
       <!-- Logo & Title -->
       <div class="mb-8 text-center">
-        <div
-          class="mb-4 inline-flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-primary-500 to-primary-600 shadow-lg"
-        >
-          <Icon name="cog" size="xl" class="text-white" />
+        <div class="mb-4 flex justify-center">
+          <VsveBrandMark size="xl" :show-name="false" />
         </div>
-        <h1 class="text-3xl font-bold text-gray-900 dark:text-white">{{ t('setup.title') }}</h1>
-        <p class="mt-2 text-gray-500 dark:text-dark-400">{{ t('setup.description') }}</p>
+        <h1 class="text-2xl font-semibold tracking-tight text-gray-950 dark:text-white">{{ t('setup.title') }}</h1>
+        <p class="mt-2 text-sm text-gray-500 dark:text-dark-400">{{ t('setup.description') }}</p>
       </div>
 
       <!-- Progress Steps -->
@@ -505,6 +503,7 @@ import { testDatabase, testRedis, install, type InstallRequest } from '@/api/set
 import { buildGatewayUrl } from '@/api/client'
 import Select from '@/components/common/Select.vue'
 import Toggle from '@/components/common/Toggle.vue'
+import VsveBrandMark from '@/components/common/VsveBrandMark.vue'
 import Icon from '@/components/icons/Icon.vue'
 
 const { t } = useI18n()

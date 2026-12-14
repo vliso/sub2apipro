@@ -1,0 +1,390 @@
+/* VSVE Minimalist Monochrome Design Tokens (Kumo-inspired, zero AI-gradient aesthetic) */
+@property --star-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
+:root {
+  --vsve-bg: #ffffff;
+  --vsve-bg-subtle: #fafafa;
+  --vsve-surface: #ffffff;
+  --vsve-surface-muted: #f4f4f5;
+  --vsve-fg: #09090b;
+  --vsve-fg-secondary: #3f3f46;
+  --vsve-fg-muted: #71717a;
+  --vsve-hairline: #e4e4e7;
+  --vsve-hairline-strong: #d4d4d8;
+  --vsve-nav-bg: rgba(255, 255, 255, 0.85);
+
+  /* Kumo-inspired 4-tier console surface hierarchy (Light) */
+  --vsve-kumo-canvas: #fafafa;
+  --vsve-kumo-elevated: #f7f7f8;
+  --vsve-kumo-base: #ffffff;
+  --vsve-kumo-recessed: #f2f2f4;
+  --vsve-kumo-accent: #f3f3f5;
+  --vsve-kumo-hairline: #e7e7ea;
+  --vsve-kumo-line: rgba(9, 9, 11, 0.09);
+
+  /* Apple HIG Spring physics & monochrome Target Cursor + Star Border tokens */
+  --vsve-ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --vsve-ease-apple-spring: cubic-bezier(0.34, 1.35, 0.64, 1);
+  --vsve-ease-apple-glass: cubic-bezier(0.16, 1, 0.3, 1);
+  --vsve-glass-popover-bg: rgba(255, 255, 255, 0.88);
+  --vsve-cursor-dot: #09090b;
+  --vsve-cursor-corner: #71717a;
+  --vsve-cursor-locked: #09090b;
+  --vsve-cursor-glow: rgba(9, 9, 11, 0.22);
+  --vsve-btn-primary-bg: linear-gradient(180deg, #1f1f23 0%, #09090b 100%);
+  --vsve-btn-primary-text: #ffffff;
+  --vsve-btn-primary-sheen: rgba(255, 255, 255, 0.22);
+  --vsve-star-beam: #71717a;
+  --vsve-star-beam-sec: #a1a1aa;
+}
+
+.dark {
+  --vsve-bg: #09090b;
+  --vsve-bg-subtle: #0c0c0e;
+  --vsve-surface: #111113;
+  --vsve-surface-muted: #18181b;
+  --vsve-fg: #fafafa;
+  --vsve-fg-secondary: #d4d4d8;
+  --vsve-fg-muted: #a1a1aa;
+  --vsve-hairline: #27272a;
+  --vsve-hairline-strong: #3f3f46;
+  --vsve-nav-bg: rgba(9, 9, 11, 0.85);
+
+  /* Kumo-inspired 4-tier console surface hierarchy (Dark) */
+  --vsve-kumo-canvas: #09090b;
+  --vsve-kumo-elevated: #111114;
+  --vsve-kumo-base: #0d0d10;
+  --vsve-kumo-recessed: #18181c;
+  --vsve-kumo-accent: #1d1d22;
+  --vsve-kumo-hairline: #26262b;
+  --vsve-kumo-line: rgba(255, 255, 255, 0.1);
+  --vsve-glass-popover-bg: rgba(18, 18, 22, 0.86);
+
+  --vsve-cursor-dot: #fafafa;
+  --vsve-cursor-corner: #a1a1aa;
+  --vsve-cursor-locked: #ffffff;
+  --vsve-cursor-glow: rgba(250, 250, 250, 0.28);
+  --vsve-btn-primary-bg: linear-gradient(180deg, #ffffff 0%, #e4e4e7 100%);
+  --vsve-btn-primary-text: #09090b;
+  --vsve-btn-primary-sheen: rgba(255, 255, 255, 0.9);
+  --vsve-star-beam: #a1a1aa;
+  --vsve-star-beam-sec: #e4e4e7;
+}
+
+/* ==========================================================================
+   VSVE Target Cursor — Monochrome 4-Corner Magnetic Reticle
+   ========================================================================== */
+@media (hover: hover) and (pointer: fine) {
+  body.vsve-has-target-cursor,
+  body.vsve-has-target-cursor a,
+  body.vsve-has-target-cursor button,
+  body.vsve-has-target-cursor [role='button'] {
+    cursor: none !important;
+  }
+
+  body.vsve-has-target-cursor input,
+  body.vsve-has-target-cursor textarea,
+  body.vsve-has-target-cursor [contenteditable='true'],
+  body.vsve-has-target-cursor pre,
+  body.vsve-has-target-cursor code {
+    cursor: text !important;
+  }
+
+  body.vsve-has-target-cursor button:disabled,
+  body.vsve-has-target-cursor input:disabled {
+    cursor: not-allowed !important;
+  }
+}
+
+.vsve-target-cursor {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+
+.vsve-target-cursor.visible {
+  opacity: 1;
+}
+
+.vsve-tc-dot {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 5px;
+  height: 5px;
+  margin: -2.5px 0 0 -2.5px;
+  border-radius: 50%;
+  background: var(--vsve-cursor-dot);
+  box-shadow: 0 0 8px var(--vsve-cursor-glow);
+  will-change: transform;
+}
+
+.vsve-tc-corner {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 10px;
+  height: 10px;
+  border-color: var(--vsve-cursor-corner);
+  border-style: solid;
+  border-width: 0;
+  will-change: transform;
+  transition: border-color 0.2s ease;
+}
+
+.vsve-tc-tl {
+  border-top-width: 2px;
+  border-left-width: 2px;
+  border-top-left-radius: 3px;
+}
+
+.vsve-tc-tr {
+  border-top-width: 2px;
+  border-right-width: 2px;
+  border-top-right-radius: 3px;
+}
+
+.vsve-tc-br {
+  border-bottom-width: 2px;
+  border-right-width: 2px;
+  border-bottom-right-radius: 3px;
+}
+
+.vsve-tc-bl {
+  border-bottom-width: 2px;
+  border-left-width: 2px;
+  border-bottom-left-radius: 3px;
+}
+
+.vsve-target-cursor.locked .vsve-tc-corner {
+  border-color: var(--vsve-cursor-locked);
+}
+
+@media (hover: none), (pointer: coarse) {
+  .vsve-target-cursor {
+    display: none !important;
+  }
+}
+
+/* ==========================================================================
+   VSVE Star Border & Tactile Spring Buttons (Monochrome)
+   ========================================================================== */
+@keyframes vsveStarOrbit {
+  to {
+    --star-angle: 360deg;
+  }
+}
+
+.vsve-star-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: stretch;
+  justify-content: center;
+  padding: 1.5px;
+  border-radius: 9999px;
+  border: none;
+  background: transparent;
+  text-decoration: none;
+  flex-shrink: 0;
+  isolation: isolate;
+  transition:
+    transform 0.2s var(--vsve-ease-spring),
+    opacity 0.2s ease;
+}
+
+.vsve-star-btn--rect {
+  border-radius: 0.5rem;
+}
+
+.vsve-star-btn::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  padding: 1.5px;
+  border-radius: inherit;
+  background: conic-gradient(
+    from var(--star-angle),
+    transparent 0deg,
+    transparent 62deg,
+    var(--vsve-star-beam) 85deg,
+    #ffffff 92deg,
+    transparent 110deg,
+    transparent 242deg,
+    var(--vsve-star-beam-sec) 265deg,
+    #ffffff 272deg,
+    transparent 290deg,
+    transparent 360deg
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  animation: vsveStarOrbit 3.8s linear infinite;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.vsve-star-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+.vsve-star-btn:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.vsve-star-btn:disabled {
+  opacity: 0.5;
+  transform: none;
+}
+
+.vsve-star-inner {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  border-radius: inherit;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  font-weight: 500;
+  white-space: nowrap;
+  background: var(--vsve-btn-primary-bg);
+  color: var(--vsve-btn-primary-text);
+  box-shadow: inset 0 1px 0.5px var(--vsve-btn-primary-sheen);
+  transition: opacity 0.16s ease;
+}
+
+/* Always-white pill variant for pure black Hero & Bottom CTA surfaces */
+.vsve-star-btn--on-dark::before {
+  background: conic-gradient(
+    from var(--star-angle),
+    transparent 0deg,
+    transparent 62deg,
+    #a1a1aa 85deg,
+    #ffffff 92deg,
+    transparent 110deg,
+    transparent 242deg,
+    #d4d4d8 265deg,
+    #ffffff 272deg,
+    transparent 290deg,
+    transparent 360deg
+  );
+}
+
+.vsve-star-btn--on-dark .vsve-star-inner {
+  background: linear-gradient(180deg, #ffffff 0%, #e4e4e7 100%);
+  color: #09090b;
+  box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.95);
+}
+
+.vsve-ghost-pill {
+  transition:
+    transform 0.2s var(--vsve-ease-spring),
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    color 0.2s ease;
+}
+
+.vsve-ghost-pill:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+.vsve-ghost-pill:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.vsve-icon-btn {
+  transition:
+    transform 0.2s var(--vsve-ease-spring),
+    background-color 0.18s ease,
+    border-color 0.18s ease,
+    color 0.18s ease;
+}
+
+.vsve-icon-btn:hover:not(:disabled) {
+  transform: scale(1.05);
+}
+
+.vsve-icon-btn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vsve-star-btn::before {
+    animation: none;
+  }
+}
+
+/* ==========================================================================
+   VSVE Apple-Style Jelly Scroll Reveal & Inertia Micro-Interaction
+   ========================================================================== */
+[data-jelly-reveal] {
+  opacity: 0;
+  transform: translate3d(0, 24px, 0) scale(0.97, 1.03);
+  transform-origin: center top;
+  will-change: transform, opacity;
+}
+
+[data-jelly-reveal].vsve-jelly-in {
+  animation: vsveJellyPopIn 0.68s var(--vsve-ease-spring) var(--jelly-delay, 0ms) both;
+}
+
+@keyframes vsveJellyPopIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 24px, 0) scale(0.97, 1.03);
+  }
+  58% {
+    opacity: 1;
+    transform: translate3d(0, -2.5px, 0) scale(1.008, 0.993);
+  }
+  82% {
+    opacity: 1;
+    transform: translate3d(0, 0.8px, 0) scale(0.998, 1.003);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1, 1);
+  }
+}
+
+[data-jelly-surface] {
+  transform: translate3d(0, var(--jelly-shift-y, 0px), 0) scaleY(var(--jelly-scale-y, 1));
+  transform-origin: center center;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-jelly-reveal] {
+    opacity: 1;
+    transform: none;
+  }
+  [data-jelly-reveal].vsve-jelly-in {
+    animation: none;
+  }
+  [data-jelly-surface] {
+    transform: none;
+  }
+}
+
+/* Frosted glass sticky header surface */
+.vsve-glass-header {
+  background-color: var(--vsve-nav-bg);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--vsve-hairline);
+}
+
+/* Tabular monospace numerals for endpoints, token counts, and pricing */
+.vsve-mono-num {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}

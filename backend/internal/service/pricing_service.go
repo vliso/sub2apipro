@@ -326,6 +326,7 @@ type LiteLLMRawEntry struct {
 type PricingService struct {
 	cfg          *config.Config
 	remoteClient PricingRemoteClient
+	updateMu     sync.Mutex // 串行提交远端目录和本地叠加层，读价格无需等待网络。
 	mu           sync.RWMutex
 	pricingData  map[string]*LiteLLMModelPricing
 	lastUpdated  time.Time
@@ -482,10 +483,10 @@ func (s *PricingService) checkRemoteHashOnStartup() {
 	localHash := s.localHash
 	s.mu.RUnlock()
 
-	if localHash == "" || remoteHash != localHash {
+	if localHash == "" || !strings.EqualFold(remoteHash, localHash) {
 		logger.LegacyPrintf("service.pricing", "[Pricing] Remote hash differs on startup (local=%s remote=%s), downloading...",
 			localHash[:min(8, len(localHash))], remoteHash[:min(8, len(remoteHash))])
-		if err := s.downloadPricingData(); err != nil {
+		if err := s.downloadPricingDataWithHash(remoteHash); err != nil {
 			logger.LegacyPrintf("service.pricing", "[Pricing] Download failed, using existing file: %v", err)
 		}
 	}
@@ -505,10 +506,10 @@ func (s *PricingService) syncWithRemote() error {
 		localHash := s.localHash
 		s.mu.RUnlock()
 
-		if localHash == "" || remoteHash != localHash {
+		if localHash == "" || !strings.EqualFold(remoteHash, localHash) {
 			logger.LegacyPrintf("service.pricing", "[Pricing] Remote hash differs (local=%s remote=%s), downloading new version...",
 				localHash[:min(8, len(localHash))], remoteHash[:min(8, len(remoteHash))])
-			return s.downloadPricingData()
+			return s.downloadPricingDataWithHash(remoteHash)
 		}
 		logger.LegacyPrintf("service.pricing", "%s", "[Pricing] Hash check passed, no update needed")
 		return nil
@@ -579,8 +580,39 @@ func (s *PricingService) validateCustomPricingFiles() error {
 		if err := json.Unmarshal(body, &entries); err != nil {
 			return fmt.Errorf("%s: %w", p, err)
 		}
+		if entries == nil {
+			return fmt.Errorf("%s: expected a JSON object", p)
+		}
+		// Unmarshal 已完成语法校验。无需对每个模型再次分配字段映射。
+		for name, raw := range entries {
+			if !bytes.HasPrefix(bytes.TrimSpace(raw), []byte("{")) {
+				return fmt.Errorf("%s: expected an object for entry %q", p, name)
+			}
+		}
 	}
 	return nil
+}
+
+// 远端刷新和热重载共用校验。合并期间本地文件发生变化时，丢弃混合结果并重试。
+func (s *PricingService) buildPricingDataWithStableLayers(body []byte) (map[string]*LiteLLMModelPricing, string, error) {
+	for attempt := 0; attempt < 3; attempt++ {
+		if err := s.validateCustomPricingFiles(); err != nil {
+			return nil, "", fmt.Errorf("validate custom pricing files: %w", err)
+		}
+		before := s.customPricingFilesFingerprint()
+		data, fingerprint, err := s.buildPricingData(body)
+		if err != nil {
+			return nil, "", err
+		}
+		after := s.customPricingFilesFingerprint()
+		if err := s.validateCustomPricingFiles(); err != nil {
+			return nil, "", fmt.Errorf("validate custom pricing files: %w", err)
+		}
+		if before == after && after == fingerprint {
+			return data, fingerprint, nil
+		}
+	}
+	return nil, "", fmt.Errorf("custom pricing files changed during reload")
 }
 
 // reloadIfCustomFilesChanged 比对 fallback/override 文件指纹，与最近一次重建时不同则从
@@ -603,35 +635,17 @@ func (s *PricingService) reloadIfCustomFilesChanged() {
 // reloadCustomPricingLayers 读取本地目录缓存并重新叠加 fallback/override，只替换内存数据
 // 与叠加层指纹。
 func (s *PricingService) reloadCustomPricingLayers() error {
+	s.updateMu.Lock()
+	defer s.updateMu.Unlock()
+
 	pricingFile := s.getPricingFilePath()
-	// 定价层文件可能在读取期间被替换。只有构建前后指纹一致时才提交，
-	// 否则丢弃这次混合快照并重试，避免短暂应用不匹配的 fallback/override。
-	var data map[string]*LiteLLMModelPricing
-	var fingerprint string
-	var err error
-	for attempt := 0; attempt < 3; attempt++ {
-		if validateErr := s.validateCustomPricingFiles(); validateErr != nil {
-			return fmt.Errorf("validate custom pricing files: %w", validateErr)
-		}
-		before := s.customPricingFilesFingerprint()
-		body, readErr := os.ReadFile(pricingFile)
-		if readErr != nil {
-			return fmt.Errorf("read file failed: %w", readErr)
-		}
-		data, fingerprint, err = s.buildPricingData(body)
-		if err != nil {
-			return fmt.Errorf("parse pricing data: %w", err)
-		}
-		after := s.customPricingFilesFingerprint()
-		if validateErr := s.validateCustomPricingFiles(); validateErr != nil {
-			return fmt.Errorf("validate custom pricing files: %w", validateErr)
-		}
-		if before == after && after == fingerprint {
-			break
-		}
-		if attempt == 2 {
-			return fmt.Errorf("custom pricing files changed during reload")
-		}
+	body, err := os.ReadFile(pricingFile)
+	if err != nil {
+		return fmt.Errorf("read file failed: %w", err)
+	}
+	data, fingerprint, err := s.buildPricingDataWithStableLayers(body)
+	if err != nil {
+		return err
 	}
 
 	s.mu.Lock()
@@ -644,8 +658,39 @@ func (s *PricingService) reloadCustomPricingLayers() error {
 	return nil
 }
 
+// replacePricingFile 在同一目录写完并关闭临时文件，再以 rename 逐个替换。
+// 正文与哈希分别提交，重启时始终根据正文重算哈希。
+func replacePricingFile(path string, data []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".pricing-*")
+	if err != nil {
+		return err
+	}
+	name := f.Name()
+	defer os.Remove(name)
+	_, err = f.Write(data)
+	if err == nil {
+		err = f.Sync()
+	}
+	closeErr := f.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return os.Rename(name, path)
+}
+
 // downloadPricingData 从远程下载价格数据
 func (s *PricingService) downloadPricingData() error {
+	return s.downloadPricingDataWithHash("")
+}
+
+// 启动或定时检查已取得哈希时直接复用，避免串行请求同一端点两次。
+func (s *PricingService) downloadPricingDataWithHash(remoteHash string) error {
+	s.updateMu.Lock()
+	defer s.updateMu.Unlock()
+
 	remoteURL, err := s.validatePricingURL(s.cfg.Pricing.RemoteURL)
 	if err != nil {
 		return err
@@ -656,8 +701,7 @@ func (s *PricingService) downloadPricingData() error {
 	defer cancel()
 
 	// 获取远程哈希（用于同步锚点，不作为完整性校验）
-	var remoteHash string
-	if strings.TrimSpace(s.cfg.Pricing.HashURL) != "" {
+	if remoteHash == "" && strings.TrimSpace(s.cfg.Pricing.HashURL) != "" {
 		remoteHash, err = s.fetchRemoteHash()
 		if err != nil {
 			logger.LegacyPrintf("service.pricing", "[Pricing] Failed to fetch remote hash (continuing): %v", err)
@@ -678,25 +722,23 @@ func (s *PricingService) downloadPricingData() error {
 			remoteHash[:min(8, len(remoteHash))], dataHashStr[:8])
 	}
 
-	data, customFilesHash, err := s.buildPricingData(body)
+	data, customFilesHash, err := s.buildPricingDataWithStableLayers(body)
 	if err != nil {
 		return fmt.Errorf("parse pricing data: %w", err)
 	}
 
 	// 保存到本地文件
 	pricingFile := s.getPricingFilePath()
-	if err := os.WriteFile(pricingFile, body, 0644); err != nil {
-		logger.LegacyPrintf("service.pricing", "[Pricing] Failed to save file: %v", err)
-	}
-
-	// 只有远程哈希与下载正文一致时才将其作为同步锚点。
-	// 不匹配时保留正文哈希，让下一轮同步重试，避免旧数据被误标为最新。
-	syncHash := dataHashStr
-	if strings.EqualFold(remoteHash, dataHashStr) {
-		syncHash = remoteHash
-	}
-	hashFile := s.getHashFilePath()
-	if err := os.WriteFile(hashFile, []byte(syncHash+"\n"), 0644); err != nil {
+	if err := replacePricingFile(pricingFile, body); err != nil {
+		// 已有价格时保留上次可用快照，让下一轮继续重试。
+		s.mu.RLock()
+		hasPrices := len(s.pricingData) > 0
+		s.mu.RUnlock()
+		if hasPrices {
+			return fmt.Errorf("save pricing catalog: %w", err)
+		}
+		logger.LegacyPrintf("service.pricing", "[Pricing] Failed to persist initial catalog, using memory only: %v", err)
+	} else if err := replacePricingFile(s.getHashFilePath(), []byte(dataHashStr+"\n")); err != nil {
 		logger.LegacyPrintf("service.pricing", "[Pricing] Failed to save hash: %v", err)
 	}
 
@@ -705,7 +747,7 @@ func (s *PricingService) downloadPricingData() error {
 	warnDroppedLongContextLadders(s.pricingData, data)
 	s.pricingData = data
 	s.lastUpdated = time.Now()
-	s.localHash = syncHash
+	s.localHash = dataHashStr // 以正文为准，远端文件不同步时下轮继续重试。
 	s.customFilesHash = customFilesHash
 	s.mu.Unlock()
 
@@ -1139,6 +1181,12 @@ func (s *PricingService) loadPricingData(filePath string) error {
 		return fmt.Errorf("read file failed: %w", err)
 	}
 
+	return s.loadPricingBytes(filePath, data)
+}
+
+func (s *PricingService) loadPricingBytes(filePath string, data []byte) error {
+	// 冷启动仍按原有策略加载可用目录，单个损坏的可选层只告警并跳过。
+	// 已有运行中快照时，远端刷新和本地热重载另行严格校验后再替换。
 	pricingData, customFilesHash, err := s.buildPricingData(data)
 	if err != nil {
 		return fmt.Errorf("parse pricing data: %w", err)
@@ -1235,18 +1283,21 @@ func (s *PricingService) useFallbackPricing() error {
 
 	logger.LegacyPrintf("service.pricing", "[Pricing] Using fallback file: %s", fallbackFile)
 
-	// 复制到数据目录
+	// 只允许已校验并成功加载的同一份内容替换缓存。
 	data, err := os.ReadFile(fallbackFile)
 	if err != nil {
 		return fmt.Errorf("read fallback failed: %w", err)
 	}
 
+	if err := s.loadPricingBytes(fallbackFile, data); err != nil {
+		return err
+	}
 	pricingFile := s.getPricingFilePath()
-	if err := os.WriteFile(pricingFile, data, 0644); err != nil { //nolint:gosec // G703: 路径为配置的数据目录 + 硬编码文件名，非请求输入
+	if err := replacePricingFile(pricingFile, data); err != nil {
 		logger.LegacyPrintf("service.pricing", "[Pricing] Failed to copy fallback: %v", err)
 	}
 
-	return s.loadPricingData(fallbackFile)
+	return nil
 }
 
 // fetchRemoteHash 从远程获取哈希值

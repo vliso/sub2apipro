@@ -42,11 +42,6 @@ type openAIWSTurnStateBinding struct {
 	expiresAt time.Time
 }
 
-type openAIWSSessionConnBinding struct {
-	connID    string
-	expiresAt time.Time
-}
-
 // openAIWSInvalidEncryptedBinding 记录一个会话中已被上游判定失效的
 // encrypted_content 摘要（invalid_encrypted_content lineage）。
 type openAIWSInvalidEncryptedBinding struct {
@@ -106,7 +101,7 @@ type defaultOpenAIWSStateStore struct {
 	sessionToTurnStateMu sync.RWMutex
 	sessionToTurnState   map[string]openAIWSTurnStateBinding
 	sessionToConnMu      sync.RWMutex
-	sessionToConn        map[string]openAIWSSessionConnBinding
+	sessionToConn        map[string]openAIWSConnBinding
 
 	sessionInvalidEncryptedMu sync.RWMutex
 	sessionInvalidEncrypted   map[string]openAIWSInvalidEncryptedBinding
@@ -122,7 +117,7 @@ func NewOpenAIWSStateStore(cache GatewayCache) OpenAIWSStateStore {
 		responseOwners:          make(map[string]openAIHTTPResponseOwnerBinding, 256),
 		responseToConn:          make(map[string]openAIWSConnBinding, 256),
 		sessionToTurnState:      make(map[string]openAIWSTurnStateBinding, 256),
-		sessionToConn:           make(map[string]openAIWSSessionConnBinding, 256),
+		sessionToConn:           make(map[string]openAIWSConnBinding, 256),
 		sessionInvalidEncrypted: make(map[string]openAIWSInvalidEncryptedBinding),
 	}
 	store.lastCleanupUnixNano.Store(time.Now().UnixNano())
@@ -217,22 +212,6 @@ func (s *defaultOpenAIWSStateStore) BindResponseAccount(ctx context.Context, gro
 	cacheCtx, cancel := withOpenAIWSStateStoreRedisTimeout(ctx)
 	defer cancel()
 	return s.cache.SetSessionAccountID(cacheCtx, groupID, cacheKey, accountID, ttl)
-}
-
-func cleanupExpiredHTTPResponseOwnerBindings(bindings map[string]openAIHTTPResponseOwnerBinding, now time.Time, maxScan int) {
-	if len(bindings) == 0 || maxScan <= 0 {
-		return
-	}
-	scanned := 0
-	for key, binding := range bindings {
-		if now.After(binding.expiresAt) {
-			delete(bindings, key)
-		}
-		scanned++
-		if scanned >= maxScan {
-			break
-		}
-	}
 }
 
 func (s *defaultOpenAIWSStateStore) GetResponseAccount(ctx context.Context, groupID int64, responseID string) (int64, error) {
@@ -387,7 +366,7 @@ func (s *defaultOpenAIWSStateStore) BindSessionConn(groupID int64, sessionHash, 
 
 	s.sessionToConnMu.Lock()
 	ensureBindingCapacity(s.sessionToConn, key, openAIWSStateStoreMaxEntriesPerMap)
-	s.sessionToConn[key] = openAIWSSessionConnBinding{
+	s.sessionToConn[key] = openAIWSConnBinding{
 		connID:    conn,
 		expiresAt: time.Now().Add(ttl),
 	}
@@ -506,106 +485,48 @@ func (s *defaultOpenAIWSStateStore) maybeCleanup() {
 
 	// 增量限额清理，避免高规模下一次性全量扫描导致长时间阻塞。
 	s.responseToAccountMu.Lock()
-	cleanupExpiredAccountBindings(s.responseToAccount, now, openAIWSStateStoreCleanupMaxPerMap)
+	cleanupExpiredBindings(s.responseToAccount, now, openAIWSStateStoreCleanupMaxPerMap, openAIWSAccountBinding.expiry)
 	s.responseToAccountMu.Unlock()
 
 	s.responseOwnerMu.Lock()
-	cleanupExpiredHTTPResponseOwnerBindings(s.responseOwners, now, openAIWSStateStoreCleanupMaxPerMap)
+	cleanupExpiredBindings(s.responseOwners, now, openAIWSStateStoreCleanupMaxPerMap, openAIHTTPResponseOwnerBinding.expiry)
 	s.responseOwnerMu.Unlock()
 
 	s.responseToConnMu.Lock()
-	cleanupExpiredConnBindings(s.responseToConn, now, openAIWSStateStoreCleanupMaxPerMap)
+	cleanupExpiredBindings(s.responseToConn, now, openAIWSStateStoreCleanupMaxPerMap, openAIWSConnBinding.expiry)
 	s.responseToConnMu.Unlock()
 
 	s.sessionToTurnStateMu.Lock()
-	cleanupExpiredTurnStateBindings(s.sessionToTurnState, now, openAIWSStateStoreCleanupMaxPerMap)
+	cleanupExpiredBindings(s.sessionToTurnState, now, openAIWSStateStoreCleanupMaxPerMap, openAIWSTurnStateBinding.expiry)
 	s.sessionToTurnStateMu.Unlock()
 
 	s.sessionToConnMu.Lock()
-	cleanupExpiredSessionConnBindings(s.sessionToConn, now, openAIWSStateStoreCleanupMaxPerMap)
+	cleanupExpiredBindings(s.sessionToConn, now, openAIWSStateStoreCleanupMaxPerMap, openAIWSConnBinding.expiry)
 	s.sessionToConnMu.Unlock()
 
 	s.sessionInvalidEncryptedMu.Lock()
-	cleanupExpiredInvalidEncryptedBindings(s.sessionInvalidEncrypted, now, openAIWSStateStoreCleanupMaxPerMap)
+	cleanupExpiredBindings(s.sessionInvalidEncrypted, now, openAIWSStateStoreCleanupMaxPerMap, openAIWSInvalidEncryptedBinding.expiry)
 	s.sessionInvalidEncryptedMu.Unlock()
 }
 
-func cleanupExpiredInvalidEncryptedBindings(bindings map[string]openAIWSInvalidEncryptedBinding, now time.Time, maxScan int) {
-	if len(bindings) == 0 || maxScan <= 0 {
-		return
-	}
-	scanned := 0
-	for key, binding := range bindings {
-		if now.After(binding.expiresAt) {
-			delete(bindings, key)
-		}
-		scanned++
-		if scanned >= maxScan {
-			break
-		}
-	}
-}
+func (b openAIHTTPResponseOwnerBinding) expiry() time.Time  { return b.expiresAt }
+func (b openAIWSInvalidEncryptedBinding) expiry() time.Time { return b.expiresAt }
+func (b openAIWSAccountBinding) expiry() time.Time          { return b.expiresAt }
+func (b openAIWSConnBinding) expiry() time.Time             { return b.expiresAt }
+func (b openAIWSTurnStateBinding) expiry() time.Time        { return b.expiresAt }
 
-func cleanupExpiredAccountBindings(bindings map[string]openAIWSAccountBinding, now time.Time, maxScan int) {
-	if len(bindings) == 0 || maxScan <= 0 {
+// Callers hold the corresponding map lock. Count every scanned entry, including live bindings.
+func cleanupExpiredBindings[T any](bindings map[string]T, now time.Time, maxScan int, expiry func(T) time.Time) {
+	if maxScan <= 0 {
 		return
 	}
-	scanned := 0
 	for key, binding := range bindings {
-		if now.After(binding.expiresAt) {
+		if now.After(expiry(binding)) {
 			delete(bindings, key)
 		}
-		scanned++
-		if scanned >= maxScan {
-			break
-		}
-	}
-}
-
-func cleanupExpiredConnBindings(bindings map[string]openAIWSConnBinding, now time.Time, maxScan int) {
-	if len(bindings) == 0 || maxScan <= 0 {
-		return
-	}
-	scanned := 0
-	for key, binding := range bindings {
-		if now.After(binding.expiresAt) {
-			delete(bindings, key)
-		}
-		scanned++
-		if scanned >= maxScan {
-			break
-		}
-	}
-}
-
-func cleanupExpiredTurnStateBindings(bindings map[string]openAIWSTurnStateBinding, now time.Time, maxScan int) {
-	if len(bindings) == 0 || maxScan <= 0 {
-		return
-	}
-	scanned := 0
-	for key, binding := range bindings {
-		if now.After(binding.expiresAt) {
-			delete(bindings, key)
-		}
-		scanned++
-		if scanned >= maxScan {
-			break
-		}
-	}
-}
-
-func cleanupExpiredSessionConnBindings(bindings map[string]openAIWSSessionConnBinding, now time.Time, maxScan int) {
-	if len(bindings) == 0 || maxScan <= 0 {
-		return
-	}
-	scanned := 0
-	for key, binding := range bindings {
-		if now.After(binding.expiresAt) {
-			delete(bindings, key)
-		}
-		scanned++
-		if scanned >= maxScan {
-			break
+		maxScan--
+		if maxScan == 0 {
+			return
 		}
 	}
 }

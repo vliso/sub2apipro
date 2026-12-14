@@ -1,10 +1,12 @@
+@import './styles/tokens.css';
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 @layer base {
   * {
-    @apply border-gray-200 dark:border-dark-700;
+    @apply border-gray-200 dark:border-dark-800;
   }
 
   html {
@@ -17,12 +19,12 @@
   }
 
   body {
-    @apply bg-gray-50 text-gray-900 dark:bg-dark-950 dark:text-gray-100;
+    background-color: var(--vsve-bg);
+    color: var(--vsve-fg);
     @apply min-h-screen;
   }
 
-  /* 自定义滚动条 - 仅针对 Firefox，避免 Chrome 取消 webkit 的全局定制 */
-  @supports (-moz-appearance:none) {
+  @supports (-moz-appearance: none) {
     * {
       scrollbar-width: thin;
       scrollbar-color: transparent transparent;
@@ -30,17 +32,17 @@
 
     *:hover,
     *:focus-within {
-      scrollbar-color: rgba(156, 163, 175, 0.5) transparent;
+      scrollbar-color: rgba(161, 161, 170, 0.45) transparent;
     }
 
     .dark *:hover,
     .dark *:focus-within {
-      scrollbar-color: rgba(75, 85, 99, 0.5) transparent;
+      scrollbar-color: rgba(82, 82, 91, 0.55) transparent;
     }
   }
 
   ::-webkit-scrollbar {
-    @apply h-2 w-2;
+    @apply h-1.5 w-1.5;
   }
 
   ::-webkit-scrollbar-track {
@@ -49,130 +51,140 @@
 
   ::-webkit-scrollbar-thumb {
     @apply rounded-full bg-transparent;
-    transition: background-color 0.2s ease;
+    transition: background-color 0.15s ease;
   }
 
   *:hover::-webkit-scrollbar-thumb {
-    @apply bg-gray-300/50 dark:bg-dark-600/50;
+    @apply bg-gray-300/60 dark:bg-dark-700/70;
   }
 
   *:hover::-webkit-scrollbar-thumb:hover {
-    @apply bg-gray-400 dark:bg-dark-500;
+    @apply bg-gray-400 dark:bg-dark-600;
   }
 
-  /* 选中文本样式 */
   ::selection {
-    @apply bg-primary-500/20 text-primary-900 dark:text-primary-100;
+    @apply bg-gray-900 text-white dark:bg-white dark:text-gray-950;
   }
 
+  /* Apple HIG tactile press feedback across interactive buttons (excludes translate-positioned & switch controls) */
+  button:not(:disabled):not([role='switch']):not([data-no-press]):not([class*='translate-']) {
+    transition-property: transform, background-color, border-color, color, opacity, box-shadow;
+    transition-duration: 180ms;
+    transition-timing-function: var(--vsve-ease-spring);
+  }
 
+  button:not(:disabled):not([role='switch']):not([data-no-press]):not([class*='translate-']):active {
+    transform: scale(0.972);
+    transition-duration: 90ms;
+  }
 }
 
 @layer components {
-  /* ============ 按钮样式 ============ */
+  /* ============ 极简按钮体系（对标 llmoxy 黑白高对比 + x_videonice 弹簧反馈） ============ */
   .btn {
     @apply inline-flex items-center justify-center gap-2;
-    @apply rounded-xl px-4 py-2.5 text-sm font-medium;
-    @apply transition-all duration-200 ease-out;
-    @apply focus:outline-none focus:ring-2 focus:ring-primary-500/50 focus:ring-offset-2;
+    @apply rounded-lg px-4 py-2 text-sm font-medium;
+    @apply focus:outline-none focus:ring-2 focus:ring-gray-900/20 dark:focus:ring-white/20;
     @apply disabled:transform-none disabled:cursor-not-allowed disabled:opacity-50;
-    @apply active:scale-[0.98];
+    transition:
+      transform 0.24s var(--vsve-ease-apple-spring),
+      background-color 0.16s ease,
+      border-color 0.16s ease,
+      box-shadow 0.2s var(--vsve-ease-spring),
+      color 0.16s ease,
+      opacity 0.16s ease;
+  }
+
+  .btn:hover:not(:disabled) {
+    transform: translateY(-1px);
+  }
+
+  .btn:active:not(:disabled) {
+    transform: scale(0.968);
+    transition-duration: 90ms;
   }
 
   .btn-primary {
-    @apply bg-gradient-to-r from-primary-500 to-primary-600;
-    @apply text-white shadow-md shadow-primary-500/25;
-    @apply hover:from-primary-600 hover:to-primary-700 hover:shadow-lg hover:shadow-primary-500/30;
-    @apply dark:shadow-primary-500/20;
+    @apply bg-[#09090b] text-white border border-[#09090b];
+    @apply hover:bg-[#27272a] hover:border-[#27272a];
+    @apply disabled:bg-gray-200 disabled:text-gray-400 disabled:border-gray-200 disabled:opacity-100;
+    @apply dark:bg-[#fafafa] dark:text-[#09090b] dark:border-[#fafafa];
+    @apply dark:hover:bg-[#e4e4e7] dark:hover:border-[#e4e4e7];
+    @apply dark:disabled:bg-white/10 dark:disabled:text-white/35 dark:disabled:border-white/10;
   }
 
   .btn-secondary {
-    @apply bg-white dark:bg-dark-800;
-    @apply text-gray-700 dark:text-gray-200;
-    @apply border border-gray-200 dark:border-dark-600;
-    @apply shadow-sm hover:bg-gray-50 dark:hover:bg-dark-700;
-    @apply hover:border-gray-300 dark:hover:border-dark-500;
+    @apply bg-white dark:bg-dark-900;
+    @apply text-gray-800 dark:text-gray-200;
+    @apply border border-gray-200 dark:border-dark-700;
+    @apply hover:bg-gray-50 dark:hover:bg-dark-800;
+    @apply hover:border-gray-300 dark:hover:border-dark-600;
   }
 
   .btn-ghost {
     @apply bg-transparent text-gray-600 dark:text-gray-300;
-    @apply hover:bg-gray-100 dark:hover:bg-dark-800;
+    @apply hover:bg-gray-100 dark:hover:bg-dark-800 hover:text-gray-900 dark:hover:text-white;
   }
 
   .btn-danger {
-    @apply bg-gradient-to-r from-red-500 to-red-600;
-    @apply text-white shadow-md shadow-red-500/25;
-    @apply hover:from-red-600 hover:to-red-700 hover:shadow-lg hover:shadow-red-500/30;
+    @apply bg-red-600 text-white border border-red-600;
+    @apply hover:bg-red-700 hover:border-red-700;
   }
 
   .btn-success {
-    @apply bg-gradient-to-r from-emerald-500 to-emerald-600;
-    @apply text-white shadow-md shadow-emerald-500/25;
-    @apply hover:from-emerald-600 hover:to-emerald-700 hover:shadow-lg hover:shadow-emerald-500/30;
-    @apply dark:shadow-emerald-500/20;
+    @apply bg-emerald-600 text-white border border-emerald-600;
+    @apply hover:bg-emerald-700 hover:border-emerald-700;
   }
 
   .btn-warning {
-    @apply bg-gradient-to-r from-amber-500 to-amber-600;
-    @apply text-white shadow-md shadow-amber-500/25;
-    @apply hover:from-amber-600 hover:to-amber-700 hover:shadow-lg hover:shadow-amber-500/30;
-    @apply dark:shadow-amber-500/20;
+    @apply bg-amber-600 text-white border border-amber-600;
+    @apply hover:bg-amber-700 hover:border-amber-700;
   }
 
   .btn-stripe {
-    @apply bg-[#635bff] text-white shadow-md shadow-[#635bff]/25;
-    @apply hover:bg-[#5851ea] hover:shadow-lg hover:shadow-[#635bff]/30;
-    @apply dark:bg-[#7a73ff] dark:shadow-[#7a73ff]/20;
-    @apply dark:hover:bg-[#635bff];
+    @apply bg-[#635bff] text-white hover:bg-[#5851ea];
+    @apply dark:bg-[#7a73ff] dark:hover:bg-[#635bff];
   }
 
   .btn-airwallex {
-    @apply bg-[#14171A] text-white shadow-md shadow-emerald-500/20;
-    @apply hover:bg-[#20252a] hover:shadow-lg hover:shadow-emerald-500/25;
-    @apply dark:bg-[#7AF0C4] dark:text-gray-950 dark:shadow-emerald-500/20;
-    @apply dark:hover:bg-[#62d9ad];
+    @apply bg-[#14171A] text-white hover:bg-[#20252a];
+    @apply dark:bg-[#fafafa] dark:text-gray-950 dark:hover:bg-[#e4e4e7];
   }
 
   .btn-alipay {
-    @apply bg-[#00AEEF] text-white shadow-md shadow-[#00AEEF]/25;
-    @apply hover:bg-[#009dd6] hover:shadow-lg hover:shadow-[#00AEEF]/30;
-    @apply active:bg-[#008cbe];
-    @apply dark:shadow-[#00AEEF]/20;
+    @apply bg-[#00AEEF] text-white hover:bg-[#009dd6] active:bg-[#008cbe];
   }
 
   .btn-wxpay {
-    @apply bg-[#2BB741] text-white shadow-md shadow-[#2BB741]/25;
-    @apply hover:bg-[#24a038] hover:shadow-lg hover:shadow-[#2BB741]/30;
-    @apply active:bg-[#1d8a2f];
-    @apply dark:shadow-[#2BB741]/20;
+    @apply bg-[#2BB741] text-white hover:bg-[#24a038] active:bg-[#1d8a2f];
   }
 
   .btn-sm {
-    @apply rounded-lg px-3 py-1.5 text-xs;
+    @apply rounded-md px-3 py-1.5 text-xs;
   }
 
   .btn-md {
-    @apply rounded-xl px-4 py-2 text-sm;
+    @apply rounded-lg px-4 py-2 text-sm;
   }
 
   .btn-lg {
-    @apply rounded-2xl px-6 py-3 text-base;
+    @apply rounded-lg px-6 py-2.5 text-base;
   }
 
   .btn-icon {
-    @apply rounded-xl p-2.5;
+    @apply rounded-lg p-2;
   }
 
-  /* ============ 输入框样式 ============ */
+  /* ============ 极简细线输入框 ============ */
   .input {
-    @apply w-full rounded-xl px-4 py-2.5 text-sm;
-    @apply bg-white dark:bg-dark-800;
-    @apply border border-gray-200 dark:border-dark-600;
+    @apply w-full rounded-lg px-3.5 py-2 text-sm;
+    @apply bg-white dark:bg-dark-900;
+    @apply border border-gray-200 dark:border-dark-700;
     @apply text-gray-900 dark:text-gray-100;
-    @apply placeholder:text-gray-400 dark:placeholder:text-dark-400;
-    @apply transition-all duration-200;
-    @apply focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500/30;
-    @apply disabled:cursor-not-allowed disabled:bg-gray-100 dark:disabled:bg-dark-900;
+    @apply placeholder:text-gray-400 dark:placeholder:text-dark-500;
+    @apply transition-colors duration-150;
+    @apply focus:border-gray-900 dark:focus:border-gray-200 focus:outline-none focus:ring-1 focus:ring-gray-900/15 dark:focus:ring-white/15;
+    @apply disabled:cursor-not-allowed disabled:bg-gray-50 dark:disabled:bg-dark-950;
   }
 
   .dark .input[type='date'],
@@ -184,11 +196,11 @@
   }
 
   .input-error {
-    @apply border-red-500 focus:border-red-500 focus:ring-red-500/30;
+    @apply border-red-500 focus:border-red-500 focus:ring-red-500/20;
   }
 
   .input-label {
-    @apply mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300;
+    @apply mb-1.5 block text-xs font-medium tracking-tight text-gray-700 dark:text-gray-300;
   }
 
   .input-hint {
@@ -199,7 +211,6 @@
     @apply mt-1 text-xs text-red-500;
   }
 
-  /* Hide number input spinner buttons for cleaner UI */
   input[type='number']::-webkit-inner-spin-button,
   input[type='number']::-webkit-outer-spin-button {
     -webkit-appearance: none;
@@ -210,93 +221,81 @@
     -moz-appearance: textfield;
   }
 
-  /* ============ 玻璃效果 ============ */
+  /* ============ 毛玻璃与极简细线卡片 ============ */
   .glass {
-    @apply bg-white/80 backdrop-blur-xl dark:bg-dark-800/80;
+    @apply bg-white/85 backdrop-blur-md dark:bg-dark-950/85;
   }
 
   .glass-card {
-    @apply bg-white/70 dark:bg-dark-800/70;
-    @apply backdrop-blur-xl;
-    @apply rounded-2xl;
-    @apply border border-white/20 dark:border-dark-700/50;
-    @apply shadow-glass;
-    @apply transition-all duration-300;
+    @apply bg-white/90 dark:bg-dark-900/90 backdrop-blur-md;
+    @apply rounded-xl border border-gray-200 dark:border-dark-800;
   }
 
-  /* ============ 卡片样式 ============ */
   .card {
-    @apply bg-white dark:bg-dark-800/50;
-    @apply rounded-2xl;
-    @apply border border-gray-100 dark:border-dark-700/50;
-    @apply shadow-card;
-    @apply transition-all duration-300;
+    background-color: var(--vsve-kumo-base);
+    border: 1px solid var(--vsve-kumo-hairline);
+    @apply rounded-xl transition-colors duration-150;
   }
 
   .card-hover {
-    @apply hover:-translate-y-0.5 hover:shadow-card-hover;
-    @apply hover:border-gray-200 dark:hover:border-dark-600;
+    @apply hover:border-gray-300 dark:hover:border-dark-700;
   }
 
   .card-glass {
-    @apply bg-white/70 dark:bg-dark-800/70;
-    @apply backdrop-blur-xl;
-    @apply border border-white/20 dark:border-dark-700/50;
-    @apply shadow-glass;
+    @apply bg-white/85 dark:bg-dark-900/85 backdrop-blur-md;
+    border: 1px solid var(--vsve-kumo-hairline);
   }
 
   .card-header {
-    @apply border-b border-gray-100 dark:border-dark-700;
-    @apply px-6 py-4;
+    border-bottom: 1px solid var(--vsve-kumo-hairline);
+    @apply px-5 py-3.5;
   }
 
   .card-body {
-    @apply p-6;
+    @apply p-5;
   }
 
   .card-footer {
-    @apply border-t border-gray-100 dark:border-dark-700;
-    @apply px-6 py-4;
+    border-top: 1px solid var(--vsve-kumo-hairline);
+    @apply px-5 py-3.5;
   }
 
-  /* ============ 统计卡片 ============ */
+  /* ============ 统计卡片（等宽数字，去色块炫光） ============ */
   .stat-card {
-    @apply card p-5;
-    @apply flex items-start gap-4;
+    @apply card p-5 flex items-start gap-3.5;
   }
 
   .stat-icon {
-    @apply h-12 w-12 rounded-xl;
-    @apply flex items-center justify-center;
-    @apply text-xl;
+    @apply h-10 w-10 rounded-lg border border-gray-200 dark:border-dark-700;
+    @apply flex items-center justify-center text-lg;
   }
 
   .stat-icon-primary {
-    @apply bg-primary-100 text-primary-600 dark:bg-primary-900/30 dark:text-primary-400;
+    @apply bg-gray-100 text-gray-900 dark:bg-dark-800 dark:text-gray-100;
   }
 
   .stat-icon-success {
-    @apply bg-emerald-100 text-emerald-600 dark:bg-emerald-900/30 dark:text-emerald-400;
+    @apply bg-emerald-50 text-emerald-700 border-emerald-200/70 dark:bg-emerald-950/40 dark:text-emerald-400 dark:border-emerald-900/50;
   }
 
   .stat-icon-warning {
-    @apply bg-amber-100 text-amber-600 dark:bg-amber-900/30 dark:text-amber-400;
+    @apply bg-amber-50 text-amber-700 border-amber-200/70 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-900/50;
   }
 
   .stat-icon-danger {
-    @apply bg-red-100 text-red-600 dark:bg-red-900/30 dark:text-red-400;
+    @apply bg-red-50 text-red-700 border-red-200/70 dark:bg-red-950/40 dark:text-red-400 dark:border-red-900/50;
   }
 
   .stat-value {
-    @apply text-2xl font-bold text-gray-900 dark:text-white truncate;
+    @apply text-2xl font-semibold tracking-tight text-gray-950 dark:text-white truncate vsve-mono-num;
   }
 
   .stat-label {
-    @apply text-sm text-gray-500 dark:text-dark-400;
+    @apply text-xs font-medium text-gray-500 dark:text-dark-400;
   }
 
   .stat-trend {
-    @apply mt-1 flex items-center gap-1 text-xs font-medium;
+    @apply mt-1 flex items-center gap-1 text-xs font-medium vsve-mono-num;
   }
 
   .stat-trend-up {
@@ -307,26 +306,28 @@
     @apply text-red-600 dark:text-red-400;
   }
 
-  /* ============ 表格样式 ============ */
+  /* ============ 高密度细线表格 ============ */
   .table-container {
-    @apply overflow-x-auto rounded-xl border border-gray-200 dark:border-dark-700;
+    @apply overflow-x-auto rounded-xl p-1;
+    background-color: var(--vsve-kumo-elevated);
+    box-shadow: inset 0 0 0 1px var(--vsve-kumo-hairline);
   }
 
   .table {
-    @apply w-full text-sm;
+    @apply w-full text-[13px];
   }
 
   .table th {
-    @apply px-4 py-3 text-left font-medium;
-    @apply text-gray-600 dark:text-dark-300;
-    @apply bg-gray-50 dark:bg-dark-800/50;
-    @apply border-b border-gray-200 dark:border-dark-700;
+    @apply px-4 py-2.5 text-left text-[11px] font-medium uppercase tracking-wider;
+    @apply text-gray-500 dark:text-dark-400;
+    background-color: var(--vsve-kumo-elevated);
+    border-bottom: 1px solid var(--vsve-kumo-hairline);
   }
 
   .table td {
     @apply px-4 py-3;
-    @apply text-gray-700 dark:text-gray-300;
-    @apply border-b border-gray-100 dark:border-dark-800;
+    @apply text-gray-800 dark:text-gray-200;
+    border-bottom: 1px solid var(--vsve-kumo-hairline);
   }
 
   .table tr:last-child td {
@@ -334,110 +335,108 @@
   }
 
   .table tbody tr {
-    @apply transition-colors duration-150;
-    @apply hover:bg-gray-50 dark:hover:bg-dark-800/30;
+    @apply transition-colors duration-100;
+    @apply hover:bg-gray-50/80 dark:hover:bg-dark-800/50;
   }
 
-  /* ============ 徽章样式 ============ */
+  /* ============ 极简细线徽章 ============ */
   .badge {
     @apply inline-flex items-center gap-1;
-    @apply rounded-full px-2.5 py-0.5 text-xs font-medium;
+    @apply rounded-md px-2 py-0.5 text-xs font-medium border;
   }
 
   .badge-primary {
-    @apply bg-primary-100 text-primary-700 dark:bg-primary-900/30 dark:text-primary-400;
+    @apply bg-gray-100 text-gray-900 border-gray-200 dark:bg-dark-800 dark:text-gray-100 dark:border-dark-700;
   }
 
   .badge-success {
-    @apply bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400;
+    @apply bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-400 dark:border-emerald-900/60;
   }
 
   .badge-warning {
-    @apply bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400;
+    @apply bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-900/60;
   }
 
   .badge-danger {
-    @apply bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400;
+    @apply bg-red-50 text-red-700 border-red-200 dark:bg-red-950/40 dark:text-red-400 dark:border-red-900/60;
   }
 
   .badge-gray {
-    @apply bg-gray-100 text-gray-700 dark:bg-dark-700 dark:text-dark-300;
+    @apply bg-gray-50 text-gray-600 border-gray-200 dark:bg-dark-800 dark:text-dark-300 dark:border-dark-700;
   }
 
   .badge-purple {
-    @apply bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400;
+    @apply bg-gray-100 text-gray-800 border-gray-200 dark:bg-dark-800 dark:text-gray-200 dark:border-dark-700;
   }
 
-  /* ============ 下拉菜单 ============ */
+  /* ============ 下拉菜单（macOS Vibrancy 毛玻璃气泡） ============ */
   .dropdown {
     @apply absolute z-50;
-    @apply bg-white dark:bg-dark-800;
-    @apply rounded-xl;
-    @apply border border-gray-200 dark:border-dark-700;
-    @apply shadow-lg;
-    @apply py-1;
-    @apply origin-top-right animate-scale-in;
+    @apply rounded-xl border border-gray-200/85 dark:border-dark-700/90;
+    @apply shadow-xl shadow-black/10 dark:shadow-black/45 py-1 origin-top-right;
+    background-color: var(--vsve-glass-popover-bg);
+    backdrop-filter: blur(20px) saturate(180%);
+    -webkit-backdrop-filter: blur(20px) saturate(180%);
+  }
+
+  .vsve-glass-popover {
+    background-color: var(--vsve-glass-popover-bg);
+    backdrop-filter: blur(20px) saturate(180%);
+    -webkit-backdrop-filter: blur(20px) saturate(180%);
   }
 
   .dropdown-item {
-    @apply px-4 py-2 text-sm;
+    @apply mx-1 rounded-lg px-2.5 py-2 text-sm;
     @apply text-gray-700 dark:text-gray-300;
-    @apply hover:bg-gray-100 dark:hover:bg-dark-700;
-    @apply cursor-pointer transition-colors;
-    @apply flex items-center gap-2;
+    @apply hover:bg-gray-900/[0.06] dark:hover:bg-white/[0.08] hover:text-gray-950 dark:hover:text-white;
+    @apply cursor-pointer transition-colors flex items-center gap-2;
   }
 
-  /* ============ 模态框 ============ */
+  /* ============ 模态框与对话框（macOS Sheet 景深毛玻璃） ============ */
   .modal-overlay {
     @apply fixed inset-0 z-50;
-    @apply bg-black/50 backdrop-blur-sm;
+    @apply bg-black/40;
+    backdrop-filter: blur(6px) saturate(150%);
+    -webkit-backdrop-filter: blur(6px) saturate(150%);
     @apply flex items-center justify-center p-2 sm:p-4;
   }
 
   .modal-content {
-    @apply w-full;
-    @apply max-h-[95vh] sm:max-h-[90vh];
-    @apply bg-white dark:bg-dark-800;
-    @apply rounded-2xl shadow-2xl;
+    @apply w-full max-h-[95vh] sm:max-h-[90vh];
+    @apply bg-white dark:bg-dark-900;
+    @apply rounded-xl shadow-2xl;
     @apply border border-gray-200 dark:border-dark-700;
     @apply flex flex-col;
   }
 
   .modal-header {
-    @apply border-b border-gray-200 px-4 py-3 dark:border-dark-700;
-    @apply sm:px-6 sm:py-4;
-    @apply flex items-center justify-between;
-    @apply flex-shrink-0;
+    @apply border-b border-gray-200 px-4 py-3.5 dark:border-dark-800 sm:px-6;
+    @apply flex items-center justify-between flex-shrink-0;
   }
 
   .modal-title {
-    @apply text-lg font-semibold text-gray-900 dark:text-white;
+    @apply text-base font-semibold tracking-tight text-gray-950 dark:text-white;
   }
 
   .modal-body {
-    @apply px-4 py-3;
-    @apply sm:px-6 sm:py-4;
-    @apply flex-1 overflow-y-auto;
+    @apply px-4 py-4 sm:px-6 flex-1 overflow-y-auto;
   }
 
   .modal-footer {
-    @apply border-t border-gray-200 px-4 py-3 dark:border-dark-700;
-    @apply sm:px-6 sm:py-4;
-    @apply flex items-center justify-end gap-3;
-    @apply flex-shrink-0;
+    @apply border-t border-gray-200 px-4 py-3.5 dark:border-dark-800 sm:px-6;
+    @apply flex items-center justify-end gap-2.5 flex-shrink-0;
   }
 
-  /* 防止body滚动的工具类 */
   body.modal-open {
     overflow: hidden;
   }
 
   .modal-enter-active {
-    transition: opacity 250ms ease-out;
+    transition: opacity 220ms var(--vsve-ease-apple-glass);
   }
 
   .modal-leave-active {
-    transition: opacity 200ms ease-in;
+    transition: opacity 150ms ease-in;
   }
 
   .modal-enter-from,
@@ -446,57 +445,200 @@
   }
 
   .modal-enter-active .modal-content {
-    transition: transform 250ms ease-out, opacity 250ms ease-out;
+    transition:
+      transform 250ms var(--vsve-ease-apple-glass),
+      opacity 210ms ease-out;
   }
 
   .modal-leave-active .modal-content {
-    transition: transform 200ms ease-in, opacity 200ms ease-in;
+    transition:
+      transform 150ms ease-in,
+      opacity 140ms ease-in;
   }
 
-  .modal-enter-from .modal-content,
+  .modal-enter-from .modal-content {
+    transform: scale(0.95) translateY(10px);
+    opacity: 0;
+  }
+
   .modal-leave-to .modal-content {
-    transform: scale(0.95);
+    transform: scale(0.97) translateY(6px);
     opacity: 0;
   }
 
   .modal-enter-to .modal-content,
   .modal-leave-from .modal-content {
-    transform: scale(1);
+    transform: scale(1) translateY(0);
     opacity: 1;
+  }
+
+  /* ============ Apple Popover / Dropdown Spring Transition ============ */
+  .dropdown-enter-active {
+    transition:
+      transform 190ms var(--vsve-ease-apple-glass),
+      opacity 150ms ease-out;
+    transform-origin: top right;
+  }
+
+  .dropdown-leave-active {
+    transition:
+      transform 130ms ease-in,
+      opacity 115ms ease-in;
+    transform-origin: top right;
+  }
+
+  .dropdown-enter-from {
+    opacity: 0;
+    transform: scale(0.93) translateY(-6px);
+  }
+
+  .dropdown-leave-to {
+    opacity: 0;
+    transform: scale(0.96) translateY(-4px);
+  }
+
+  /* ============ Apple Right-Edge Slide-Over Drawer ============ */
+  .vsve-drawer-enter-active,
+  .vsve-drawer-leave-active {
+    transition: opacity 240ms var(--vsve-ease-spring);
+  }
+
+  .vsve-drawer-enter-active .vsve-drawer-panel {
+    transition: transform 270ms var(--vsve-ease-apple-glass);
+  }
+
+  .vsve-drawer-leave-active .vsve-drawer-panel {
+    transition: transform 190ms ease-in;
+  }
+
+  .vsve-drawer-enter-from,
+  .vsve-drawer-leave-to {
+    opacity: 0;
+  }
+
+  .vsve-drawer-enter-from .vsve-drawer-panel,
+  .vsve-drawer-leave-to .vsve-drawer-panel {
+    transform: translateX(100%);
+  }
+
+  /* ============ macOS System Settings Workspace Reveal & Tab Dissolve ============ */
+  @keyframes vsveAppleViewReveal {
+    0% {
+      opacity: 0;
+      transform: translateY(8px) scale(0.995);
+    }
+    100% {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  @keyframes vsveApplePortalReveal {
+    0% {
+      opacity: 0;
+      transform: translateY(6px) scale(0.996);
+    }
+    100% {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  .vsve-view-enter {
+    animation: vsveAppleViewReveal 240ms var(--vsve-ease-spring) both;
+  }
+
+  .vsve-portal-enter {
+    animation: vsveApplePortalReveal 260ms var(--vsve-ease-apple-glass) both;
+  }
+
+  .vsve-tab-fade-enter-active {
+    transition:
+      opacity 180ms var(--vsve-ease-spring),
+      transform 200ms var(--vsve-ease-spring);
+  }
+
+  .vsve-tab-fade-leave-active {
+    transition:
+      opacity 115ms ease-in,
+      transform 115ms ease-in;
+  }
+
+  .vsve-tab-fade-enter-from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+
+  .vsve-tab-fade-leave-to {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+
+  /* Sidebar collapsible group reveal */
+  .vsve-collapse-enter-active {
+    transition:
+      opacity 180ms var(--vsve-ease-spring),
+      transform 180ms var(--vsve-ease-spring);
+  }
+
+  .vsve-collapse-leave-active {
+    transition:
+      opacity 120ms ease-in,
+      transform 120ms ease-in;
+  }
+
+  .vsve-collapse-enter-from,
+  .vsve-collapse-leave-to {
+    opacity: 0;
+    transform: translateY(-4px);
   }
 
   @media (prefers-reduced-motion: reduce) {
     .modal-enter-active,
     .modal-leave-active,
     .modal-enter-active .modal-content,
-    .modal-leave-active .modal-content {
-      transition-duration: 1ms;
-      transition-delay: 0ms;
+    .modal-leave-active .modal-content,
+    .dropdown-enter-active,
+    .dropdown-leave-active,
+    .vsve-drawer-enter-active,
+    .vsve-drawer-leave-active,
+    .vsve-drawer-enter-active .vsve-drawer-panel,
+    .vsve-drawer-leave-active .vsve-drawer-panel,
+    .vsve-tab-fade-enter-active,
+    .vsve-tab-fade-leave-active,
+    .vsve-collapse-enter-active,
+    .vsve-collapse-leave-active {
+      transition-duration: 1ms !important;
+      transition-delay: 0ms !important;
+    }
+
+    .vsve-view-enter,
+    .vsve-portal-enter {
+      animation: none !important;
     }
 
     .modal-enter-from .modal-content,
-    .modal-leave-to .modal-content {
-      transform: none;
+    .modal-leave-to .modal-content,
+    .dropdown-enter-from,
+    .dropdown-leave-to,
+    .vsve-drawer-enter-from .vsve-drawer-panel,
+    .vsve-drawer-leave-to .vsve-drawer-panel,
+    .vsve-tab-fade-enter-from,
+    .vsve-tab-fade-leave-to {
+      transform: none !important;
     }
   }
 
-  /* ============ Dialog ============ */
   .dialog-overlay {
-    @apply fixed inset-0 z-50;
-    @apply bg-black/40 dark:bg-black/60;
-    @apply flex items-center justify-center p-4;
+    @apply fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px] flex items-center justify-center p-4;
   }
 
   .dialog-container {
-    @apply flex w-full flex-col;
-    @apply max-h-[90vh];
-    @apply rounded-2xl bg-white dark:bg-dark-800;
-    @apply shadow-xl;
+    @apply flex w-full flex-col max-h-[90vh] rounded-xl bg-white dark:bg-dark-900 border border-gray-200 dark:border-dark-700 shadow-2xl;
   }
 
   .dialog-header {
-    @apply border-b border-gray-100 px-6 py-4 dark:border-dark-700;
-    @apply flex items-center justify-between;
+    @apply border-b border-gray-200 px-6 py-4 dark:border-dark-800 flex items-center justify-between;
   }
 
   .dialog-body {
@@ -504,28 +646,21 @@
   }
 
   .dialog-footer {
-    @apply border-t border-gray-100 px-6 py-4 dark:border-dark-700;
-    @apply bg-gray-50/60 dark:bg-dark-900/40;
-    @apply flex items-center justify-end gap-3;
+    @apply border-t border-gray-200 px-6 py-3.5 dark:border-dark-800 bg-gray-50/70 dark:bg-dark-950/50 flex items-center justify-end gap-2.5;
   }
 
   /* ============ Toast 通知 ============ */
   .toast {
-    @apply fixed right-4 top-4 z-[100];
-    @apply min-w-[320px] max-w-md;
-    @apply bg-white dark:bg-dark-800;
-    @apply rounded-xl shadow-lg;
-    @apply border-l-4;
-    @apply p-4;
-    @apply animate-slide-in-right;
+    @apply fixed right-4 top-4 z-[100] min-w-[300px] max-w-md;
+    @apply bg-white dark:bg-dark-900 rounded-lg shadow-lg border border-gray-200 dark:border-dark-700 border-l-4 p-3.5 animate-slide-in-right;
   }
 
   .toast-success {
-    @apply border-l-emerald-500;
+    @apply border-l-emerald-600;
   }
 
   .toast-error {
-    @apply border-l-red-500;
+    @apply border-l-red-600;
   }
 
   .toast-warning {
@@ -533,169 +668,160 @@
   }
 
   .toast-info {
-    @apply border-l-primary-500;
+    @apply border-l-gray-900 dark:border-l-gray-100;
   }
 
-  /* ============ 侧边栏 ============ */
+  /* ============ 控制台与运营后台极简侧边栏（Kumo 风格） ============ */
   .sidebar {
-    @apply fixed inset-y-0 left-0 z-40;
-    @apply w-64 bg-white dark:bg-dark-900;
-    @apply border-r border-gray-200 dark:border-dark-800;
-    @apply flex flex-col;
-    @apply transition-transform duration-300;
+    @apply fixed bottom-0 left-0 top-16 z-40 w-[184px];
+    @apply sm:static sm:inset-auto sm:h-full sm:shrink-0;
+    @apply bg-[var(--vsve-kumo-base)];
+    @apply border-r border-[var(--vsve-kumo-hairline)];
+    @apply flex flex-col transition-all duration-200;
     transition-property: width, transform;
   }
 
   .sidebar-header {
-    @apply h-16 px-6;
-    @apply flex items-center gap-3;
-    @apply border-b border-gray-100 dark:border-dark-800;
-    transition:
-      padding 0.2s ease,
-      gap 0.2s ease;
+    @apply hidden;
   }
 
   .sidebar-nav {
-    @apply flex-1 overflow-y-auto px-3 py-4;
+    @apply flex-1 overflow-y-auto px-2.5 py-3.5;
   }
 
   .sidebar-link {
-    @apply flex items-center gap-3 rounded-xl py-2.5;
-    @apply overflow-hidden;
-    @apply text-sm font-medium;
-    @apply text-gray-600 dark:text-dark-300;
-    @apply transition-all duration-200;
-    @apply hover:bg-gray-100 dark:hover:bg-dark-800;
-    @apply hover:text-gray-900 dark:hover:text-white;
-    padding-left: 1.0625rem;
-    padding-right: 0.875rem;
+    @apply flex items-center gap-2.5 rounded-lg py-1.5 overflow-hidden text-[13.5px] font-medium;
+    @apply text-gray-500 dark:text-dark-400;
+    @apply hover:bg-[var(--vsve-kumo-recessed)] hover:text-gray-950 dark:hover:text-white;
+    padding-left: 0.75rem;
+    padding-right: 0.625rem;
+    transition:
+      background-color 160ms var(--vsve-ease-spring),
+      color 150ms ease,
+      transform 180ms var(--vsve-ease-apple-spring);
+  }
+
+  .sidebar-link:active {
+    transform: scale(0.975);
+    transition-duration: 90ms;
   }
 
   .sidebar-link-active {
-    @apply bg-primary-50 dark:bg-primary-900/20;
-    @apply text-primary-600 dark:text-primary-400;
-    @apply hover:bg-primary-100 dark:hover:bg-primary-900/30;
+    @apply bg-[var(--vsve-kumo-accent)] text-gray-950 font-semibold hover:bg-[var(--vsve-kumo-accent)] hover:text-gray-950;
+    @apply dark:text-white dark:hover:text-white;
   }
 
   .sidebar-section {
-    @apply mb-6;
+    @apply mb-4;
   }
 
   .sidebar-section-title {
-    @apply mb-2 px-3;
-    @apply text-xs font-semibold uppercase tracking-wider;
-    @apply text-gray-400 dark:text-dark-500;
+    @apply mb-1.5 px-2.5 text-[11px] font-medium tracking-wide text-gray-400 dark:text-dark-500;
   }
 
-  /* ============ 页面头部 ============ */
+  /* ============ 页面标题与空状态 ============ */
   .page-header {
     @apply mb-6;
   }
 
   .page-title {
-    @apply text-2xl font-bold text-gray-900 dark:text-white;
+    @apply text-xl font-semibold tracking-tight text-gray-950 dark:text-white;
   }
 
   .page-description {
     @apply mt-1 text-sm text-gray-500 dark:text-dark-400;
   }
 
-  /* ============ 空状态 ============ */
   .empty-state {
-    @apply flex flex-col items-center justify-center px-4 py-12;
-    @apply text-center;
+    @apply flex flex-col items-center justify-center px-4 py-12 text-center;
   }
 
   .empty-state-icon {
-    @apply mb-4 h-16 w-16;
-    @apply text-gray-300 dark:text-dark-600;
+    @apply mb-3 h-12 w-12 text-gray-300 dark:text-dark-600;
   }
 
   .empty-state-title {
-    @apply mb-1 text-lg font-medium text-gray-900 dark:text-white;
+    @apply mb-1 text-base font-medium text-gray-900 dark:text-white;
   }
 
   .empty-state-description {
     @apply max-w-sm text-sm text-gray-500 dark:text-dark-400;
   }
 
-  /* ============ 加载状态 ============ */
   .spinner {
-    @apply h-5 w-5 rounded-full border-2 border-current border-t-transparent;
-    @apply animate-spin;
+    @apply h-4 w-4 rounded-full border-2 border-current border-t-transparent animate-spin;
   }
 
   .skeleton {
-    @apply animate-pulse rounded bg-gray-200 dark:bg-dark-700;
+    @apply animate-pulse rounded bg-gray-200 dark:bg-dark-800;
   }
 
-  /* ============ 分隔线 ============ */
   .divider {
-    @apply my-4 h-px bg-gray-200 dark:bg-dark-700;
+    @apply my-4 h-px bg-gray-200 dark:bg-dark-800;
   }
 
-  /* ============ 标签页 ============ */
+  /* ============ 极简胶囊/细线标签页 ============ */
   .tabs {
-    @apply flex gap-1 p-1;
-    @apply rounded-xl bg-gray-100 dark:bg-dark-800;
+    @apply inline-flex gap-1 p-1 rounded-lg bg-gray-100 dark:bg-dark-900 border border-gray-200/80 dark:border-dark-800;
   }
 
   .tab {
-    @apply rounded-lg px-4 py-2 text-sm font-medium;
-    @apply text-gray-600 dark:text-dark-400;
-    @apply transition-all duration-200;
-    @apply hover:text-gray-900 dark:hover:text-white;
+    @apply rounded-md px-3.5 py-1.5 text-sm font-medium text-gray-600 dark:text-dark-400 transition-colors duration-150;
+    @apply hover:text-gray-950 dark:hover:text-white;
   }
 
   .tab-active {
-    @apply bg-white dark:bg-dark-700;
-    @apply text-gray-900 dark:text-white;
-    @apply shadow-sm;
+    @apply bg-white dark:bg-dark-800 text-gray-950 dark:text-white shadow-sm;
   }
 
-  /* ============ 进度条 ============ */
+  /* ============ 进度条与极简开关 ============ */
   .progress {
-    @apply h-2 overflow-hidden rounded-full bg-gray-200 dark:bg-dark-700;
+    @apply h-1.5 overflow-hidden rounded-full bg-gray-200 dark:bg-dark-800;
   }
 
   .progress-bar {
-    @apply h-full bg-gradient-to-r from-primary-500 to-primary-400;
-    @apply transition-all duration-300;
+    @apply h-full bg-gray-900 dark:bg-gray-100 transition-all duration-300;
   }
 
-  /* ============ 开关 ============ */
   .switch {
-    @apply relative h-6 w-11 cursor-pointer rounded-full;
-    @apply bg-gray-300 dark:bg-dark-600;
-    @apply transition-colors duration-200;
+    @apply relative h-6 w-11 cursor-pointer rounded-full bg-gray-200 dark:bg-dark-700;
+    transition: background-color 220ms var(--vsve-ease-spring);
   }
 
   .switch-active {
-    @apply bg-primary-500;
+    @apply bg-gray-950 dark:bg-white;
   }
 
   .switch-thumb {
-    @apply absolute left-0.5 top-0.5 h-5 w-5 rounded-full;
-    @apply bg-white shadow-sm;
-    @apply transition-transform duration-200;
+    @apply absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white dark:bg-gray-950 shadow-sm;
+    transition:
+      transform 280ms var(--vsve-ease-apple-spring),
+      width 150ms var(--vsve-ease-spring);
+  }
+
+  .switch:active .switch-thumb {
+    width: 1.45rem;
+  }
+
+  .switch:not(.switch-active) .switch-thumb {
+    @apply dark:bg-gray-200;
   }
 
   .switch-active .switch-thumb {
     @apply translate-x-5;
   }
 
+  .switch-active:active .switch-thumb {
+    transform: translateX(1rem);
+  }
+
   /* ============ 代码块 ============ */
   .code {
-    @apply font-mono text-sm;
-    @apply bg-gray-100 dark:bg-dark-800;
-    @apply rounded px-1.5 py-0.5;
-    @apply text-primary-600 dark:text-primary-400;
+    @apply font-mono text-xs bg-gray-100 dark:bg-dark-800 border border-gray-200 dark:border-dark-700 rounded px-1.5 py-0.5 text-gray-900 dark:text-gray-100;
   }
 
   .code-block {
-    @apply font-mono text-sm;
-    @apply bg-gray-900 text-gray-100;
-    @apply overflow-x-auto rounded-xl p-4;
+    @apply font-mono text-xs bg-[#09090b] text-gray-100 border border-dark-800 overflow-x-auto rounded-lg p-4;
   }
 
   /* ============ Tour Description ============ */
@@ -716,58 +842,48 @@
   }
 
   .tour-info-box {
-    @apply rounded-md border-l-4 border-blue-500 bg-blue-50 px-3 py-2 text-xs text-blue-900;
-    @apply dark:border-blue-400 dark:bg-blue-950/40 dark:text-blue-200;
+    @apply rounded-md border border-gray-200 bg-gray-50 px-3 py-2 text-xs text-gray-800 dark:border-dark-700 dark:bg-dark-900 dark:text-gray-200;
   }
 
   .tour-success-box {
-    @apply rounded-md border-l-4 border-emerald-500 bg-emerald-50 px-3 py-2 text-xs text-emerald-900;
-    @apply dark:border-emerald-400 dark:bg-emerald-950/40 dark:text-emerald-200;
+    @apply rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-200;
   }
 
   .tour-warning-box {
-    @apply rounded-md border-l-4 border-amber-500 bg-amber-50 px-3 py-2 text-xs text-amber-900;
-    @apply dark:border-amber-400 dark:bg-amber-950/40 dark:text-amber-200;
+    @apply rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200;
   }
 
   .tour-error-box {
-    @apply rounded-md border-l-4 border-red-500 bg-red-50 px-3 py-2 text-xs text-red-900;
-    @apply dark:border-red-400 dark:bg-red-950/40 dark:text-red-200;
+    @apply rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-900 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200;
   }
 
-  /* ============ 表格页面布局优化 ============ */
-  /* 表格容器 - 默认仅支持水平滚动 */
   .table-wrapper {
     overflow-x: auto;
   }
 
-  /* 表头固定时添加底部阴影，增强视觉层次 */
   .table-wrapper thead.sticky {
-    box-shadow: 0 1px 3px 0 rgb(0 0 0 / 0.1);
+    box-shadow: 0 1px 0 0 var(--vsve-hairline);
   }
 }
 
 @layer utilities {
-  /* 文字渐变 */
   .text-gradient {
-    @apply bg-gradient-to-r from-primary-500 to-accent-500 bg-clip-text text-transparent;
+    @apply text-gray-950 dark:text-white;
   }
 
-  /* 玻璃效果 */
   .glass {
-    @apply bg-white/80 backdrop-blur-xl dark:bg-dark-800/80;
+    @apply bg-white/85 backdrop-blur-md dark:bg-dark-950/85;
   }
 
-  /* 隐藏滚动条 */
   .scrollbar-hide {
     -ms-overflow-style: none;
     scrollbar-width: none;
   }
+
   .scrollbar-hide::-webkit-scrollbar {
     display: none;
   }
 
-  /* 安全区域 */
   .safe-top {
     padding-top: env(safe-area-inset-top);
   }

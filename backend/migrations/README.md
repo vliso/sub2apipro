@@ -63,7 +63,7 @@ Why?
 1. **Create new migration**
    ```bash
    # Create new file with next sequential number
-   touch migrations/018_your_change.sql
+   touch migrations/NNN_your_change.sql
    ```
 
 2. **Write forward-only migration SQL**
@@ -71,17 +71,13 @@ Why?
    - If rollback is needed, create a new migration file to revert
 
 3. **Test locally**
-   ```bash
-   # Apply migration
-   make migrate-up
-
-   # Test rollback
-   make migrate-down
-   ```
+   - Start the server against a disposable PostgreSQL database. Startup applies pending migrations.
+   - Verify the schema and the rows in `schema_migrations`. Restart and check that applied migrations are skipped.
+   - Test recovery from a backup or a separate forward migration on a disposable copy.
 
 4. **Commit and deploy**
    ```bash
-   git add migrations/018_your_change.sql
+   git add migrations/NNN_your_change.sql
    git commit -m "feat(db): add your change"
    ```
 
@@ -108,7 +104,7 @@ git log --oneline -- migrations/017_add_gemini_tier_id.sql
 git checkout <commit-hash> -- migrations/017_add_gemini_tier_id.sql
 
 # 3. Create a NEW migration for your changes
-touch migrations/018_your_new_change.sql
+touch migrations/NNN_your_new_change.sql
 ```
 
 ## Migration System Details
@@ -124,8 +120,8 @@ touch migrations/018_your_new_change.sql
    - One logical change per migration
    - Easier to review and rollback
 
-2. **Write reversible migrations**
-   - Always provide a working Down migration
+2. **Plan recovery**
+   - Document restoration steps or a separate corrective migration
    - Test rollback before committing
 
 3. **Use transactions**
@@ -171,12 +167,7 @@ psql -d sub2api -c "SELECT * FROM schema_migrations ORDER BY applied_at DESC;"
 # Better to fix the migration and create a new one
 ```
 
-### Need to Skip a Migration (Emergency Only)
-```sql
--- DANGEROUS: Only use in development or with extreme caution
-INSERT INTO schema_migrations (filename, checksum, applied_at)
-VALUES ('NNN_migration.sql', 'calculated_checksum', NOW());
-```
+Do not mark unapplied migrations as successful. Resolve the failure and rerun startup against a disposable copy before deploying.
 
 ## References
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"math"
 	"net/http"
 	"reflect"
 	"strconv"
@@ -70,6 +71,19 @@ type UpdateSettingsRequest struct {
 	AliyunCaptchaSceneID         string `json:"aliyun_captcha_scene_id"`
 	AliyunCaptchaPrefix          string `json:"aliyun_captcha_prefix"`
 	AliyunCaptchaRegion          string `json:"aliyun_captcha_region"`
+
+	// 极验行为验证第四代（GT4）设置
+	GeetestCaptchaEnabled bool   `json:"geetest_captcha_enabled"`
+	GeetestCaptchaID      string `json:"geetest_captcha_id"`
+	GeetestCaptchaKey     string `json:"geetest_captcha_key"`
+	GeetestCaptchaProduct string `json:"geetest_captcha_product"`
+
+	// 极验一键认证（OneLogin H5）设置
+	GeetestOneLoginEnabled bool   `json:"geetest_onelogin_enabled"`
+	GeetestOneLoginAppID   string `json:"geetest_onelogin_app_id"`
+	GeetestOneLoginAppKey  string `json:"geetest_onelogin_app_key"`
+	GeetestOneLoginAppName string `json:"geetest_onelogin_app_name"`
+	GeetestOneLoginSDKURL  string `json:"geetest_onelogin_sdk_url"`
 
 	// API Key IP 访问控制设置
 	APIKeyACLTrustForwardedIP *bool     `json:"api_key_acl_trust_forwarded_ip"`
@@ -152,9 +166,24 @@ type UpdateSettingsRequest struct {
 	GoogleOAuthRedirectURL         string `json:"google_oauth_redirect_url"`
 	GoogleOAuthFrontendRedirectURL string `json:"google_oauth_frontend_redirect_url"`
 
-	// OEM设置
+	// OEM 与 VSVE 品牌认证策略设置
 	SiteName                    string                `json:"site_name"`
 	SiteLogo                    string                `json:"site_logo"`
+	SiteLogoLight               *string               `json:"site_logo_light"`
+	SiteLogoDark                *string               `json:"site_logo_dark"`
+	SiteFavicon                 *string               `json:"site_favicon"`
+	DefaultThemeMode            *string               `json:"default_theme_mode"`
+	SiteCurrency                *string               `json:"site_currency"`
+	SiteCurrencyRate            *float64              `json:"site_currency_rate"`
+	LoginAllowUsername          *bool                 `json:"login_allow_username"`
+	PasswordMinLength           *int                  `json:"password_min_length"`
+	PasswordMaxLength           *int                  `json:"password_max_length"`
+	VerifyCodeTTLMinutes        *int                  `json:"verify_code_ttl_minutes"`
+	VerifyCodeCooldownSeconds   *int                  `json:"verify_code_cooldown_seconds"`
+	CaptchaOnLogin              *bool                 `json:"captcha_on_login"`
+	CaptchaOnSendCode           *bool                 `json:"captcha_on_send_code"`
+	CaptchaOnRegister           *bool                 `json:"captcha_on_register"`
+	CaptchaOnResetPassword      *bool                 `json:"captcha_on_reset_password"`
 	SiteSubtitle                string                `json:"site_subtitle"`
 	APIBaseURL                  string                `json:"api_base_url"`
 	ContactInfo                 string                `json:"contact_info"`
@@ -487,6 +516,8 @@ func settingsAuditRequest(req UpdateSettingsRequest) UpdateSettingsRequest {
 	req.TencentCaptchaCloudSecretID = strings.TrimSpace(req.TencentCaptchaCloudSecretID)
 	req.TencentCaptchaCloudSecretKey = strings.TrimSpace(req.TencentCaptchaCloudSecretKey)
 	req.AliyunCaptchaAccessKeySecret = strings.TrimSpace(req.AliyunCaptchaAccessKeySecret)
+	req.GeetestCaptchaKey = strings.TrimSpace(req.GeetestCaptchaKey)
+	req.GeetestOneLoginAppKey = strings.TrimSpace(req.GeetestOneLoginAppKey)
 	return req
 }
 
@@ -659,16 +690,25 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 	if _, sent := sentFields["aliyun_captcha_enabled"]; !sent {
 		aliyunCaptchaEnabled = previousSettings.AliyunCaptchaEnabled
 	}
+	geetestCaptchaEnabled := req.GeetestCaptchaEnabled
+	if _, sent := sentFields["geetest_captcha_enabled"]; !sent {
+		geetestCaptchaEnabled = previousSettings.GeetestCaptchaEnabled
+	}
 	enabledCaptchaProviders := 0
-	for _, enabled := range []bool{turnstileEnabled, tencentCaptchaEnabled, aliyunCaptchaEnabled} {
+	for _, enabled := range []bool{turnstileEnabled, tencentCaptchaEnabled, aliyunCaptchaEnabled, geetestCaptchaEnabled} {
 		if enabled {
 			enabledCaptchaProviders++
 		}
 	}
 	if enabledCaptchaProviders > 1 {
-		response.BadRequest(c, "Multiple captcha providers (Cloudflare Turnstile / Tencent Captcha / Aliyun Captcha) cannot be enabled at the same time")
+		response.BadRequest(c, "Multiple captcha providers (Cloudflare Turnstile / Tencent Captcha / Aliyun Captcha / GeeTest GT4) cannot be enabled at the same time")
 		return
 	}
+	// 极验 v4 展现模式 normalize：未发送保留已存值，非法值一律按 float 落库
+	if _, sent := sentFields["geetest_captcha_product"]; !sent {
+		req.GeetestCaptchaProduct = previousSettings.GeetestCaptchaProduct
+	}
+	req.GeetestCaptchaProduct = service.NormalizeGeetestCaptchaProduct(req.GeetestCaptchaProduct)
 	// 阿里云地域 normalize：未发送保留已存值，非法值一律按中国内地落库
 	if _, sent := sentFields["aliyun_captcha_region"]; !sent {
 		req.AliyunCaptchaRegion = previousSettings.AliyunCaptchaRegion
@@ -785,6 +825,50 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 				response.ErrorFrom(c, err)
 				return
 			}
+		}
+	}
+
+	// 极验行为验证第四代（GT4）参数验证
+	if geetestCaptchaEnabled {
+		if _, sent := sentFields["geetest_captcha_id"]; !sent {
+			req.GeetestCaptchaID = previousSettings.GeetestCaptchaID
+		}
+		req.GeetestCaptchaID = strings.TrimSpace(req.GeetestCaptchaID)
+		if req.GeetestCaptchaID == "" {
+			response.BadRequest(c, "GeeTest Captcha ID is required when enabled")
+			return
+		}
+		req.GeetestCaptchaKey = strings.TrimSpace(req.GeetestCaptchaKey)
+		if req.GeetestCaptchaKey == "" {
+			if previousSettings.GeetestCaptchaKey == "" {
+				response.BadRequest(c, "GeeTest Captcha Key is required when enabled")
+				return
+			}
+			req.GeetestCaptchaKey = previousSettings.GeetestCaptchaKey
+		}
+	}
+
+	// 极验一键认证（OneLogin H5）参数验证
+	geetestOneLoginEnabled := req.GeetestOneLoginEnabled
+	if _, sent := sentFields["geetest_onelogin_enabled"]; !sent {
+		geetestOneLoginEnabled = previousSettings.GeetestOneLoginEnabled
+	}
+	if geetestOneLoginEnabled {
+		if _, sent := sentFields["geetest_onelogin_app_id"]; !sent {
+			req.GeetestOneLoginAppID = previousSettings.GeetestOneLoginAppID
+		}
+		req.GeetestOneLoginAppID = strings.TrimSpace(req.GeetestOneLoginAppID)
+		if req.GeetestOneLoginAppID == "" {
+			response.BadRequest(c, "GeeTest OneLogin App ID is required when enabled")
+			return
+		}
+		req.GeetestOneLoginAppKey = strings.TrimSpace(req.GeetestOneLoginAppKey)
+		if req.GeetestOneLoginAppKey == "" {
+			if previousSettings.GeetestOneLoginAppKey == "" {
+				response.BadRequest(c, "GeeTest OneLogin App Key is required when enabled")
+				return
+			}
+			req.GeetestOneLoginAppKey = previousSettings.GeetestOneLoginAppKey
 		}
 	}
 
@@ -1521,6 +1605,105 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		return
 	}
 
+	// VSVE 品牌、主题、认证与分场景人机验证参数解析（nil 时保留 previousSettings）
+	siteLogoLight := previousSettings.SiteLogoLight
+	if req.SiteLogoLight != nil {
+		siteLogoLight = strings.TrimSpace(*req.SiteLogoLight)
+	}
+	siteLogoDark := previousSettings.SiteLogoDark
+	if req.SiteLogoDark != nil {
+		siteLogoDark = strings.TrimSpace(*req.SiteLogoDark)
+	}
+	siteFavicon := previousSettings.SiteFavicon
+	if req.SiteFavicon != nil {
+		siteFavicon = strings.TrimSpace(*req.SiteFavicon)
+	}
+	defaultThemeMode := previousSettings.DefaultThemeMode
+	if req.DefaultThemeMode != nil {
+		mode := strings.ToLower(strings.TrimSpace(*req.DefaultThemeMode))
+		switch mode {
+		case "light", "dark", "system":
+			defaultThemeMode = mode
+		default:
+			response.BadRequest(c, "default_theme_mode must be light, dark, or system")
+			return
+		}
+	}
+	siteCurrency := previousSettings.SiteCurrency
+	if req.SiteCurrency != nil {
+		cur := strings.ToUpper(strings.TrimSpace(*req.SiteCurrency))
+		if !service.IsSupportedSiteCurrency(cur) {
+			response.BadRequest(c, "unsupported site_currency")
+			return
+		}
+		siteCurrency = cur
+	}
+	siteCurrencyRate := previousSettings.SiteCurrencyRate
+	if req.SiteCurrencyRate != nil {
+		rate := *req.SiteCurrencyRate
+		if math.IsNaN(rate) || math.IsInf(rate, 0) || rate < 0.01 || rate > 1000 {
+			response.BadRequest(c, "site_currency_rate must be between 0.01 and 1000")
+			return
+		}
+		siteCurrencyRate = service.NormalizeSiteCurrencyRate(rate)
+	}
+	loginAllowUsername := previousSettings.LoginAllowUsername
+	if req.LoginAllowUsername != nil {
+		loginAllowUsername = *req.LoginAllowUsername
+	}
+	passwordMinLength := previousSettings.PasswordMinLength
+	if req.PasswordMinLength != nil {
+		if *req.PasswordMinLength < 6 || *req.PasswordMinLength > 32 {
+			response.BadRequest(c, "password_min_length must be between 6 and 32")
+			return
+		}
+		passwordMinLength = *req.PasswordMinLength
+	}
+	passwordMaxLength := previousSettings.PasswordMaxLength
+	if req.PasswordMaxLength != nil {
+		if *req.PasswordMaxLength < 6 || *req.PasswordMaxLength > 128 {
+			response.BadRequest(c, "password_max_length must be between 6 and 128")
+			return
+		}
+		passwordMaxLength = *req.PasswordMaxLength
+	}
+	if passwordMaxLength < passwordMinLength {
+		response.BadRequest(c, "password_max_length must be greater than or equal to password_min_length")
+		return
+	}
+	verifyCodeTTLMinutes := previousSettings.VerifyCodeTTLMinutes
+	if req.VerifyCodeTTLMinutes != nil {
+		if *req.VerifyCodeTTLMinutes < 1 || *req.VerifyCodeTTLMinutes > 60 {
+			response.BadRequest(c, "verify_code_ttl_minutes must be between 1 and 60")
+			return
+		}
+		verifyCodeTTLMinutes = *req.VerifyCodeTTLMinutes
+	}
+	verifyCodeCooldownSeconds := previousSettings.VerifyCodeCooldownSeconds
+	if req.VerifyCodeCooldownSeconds != nil {
+		if *req.VerifyCodeCooldownSeconds < 15 || *req.VerifyCodeCooldownSeconds > 300 {
+			response.BadRequest(c, "verify_code_cooldown_seconds must be between 15 and 300")
+			return
+		}
+		verifyCodeCooldownSeconds = *req.VerifyCodeCooldownSeconds
+	}
+	captchaOnLogin := previousSettings.CaptchaOnLogin
+	if req.CaptchaOnLogin != nil {
+		captchaOnLogin = *req.CaptchaOnLogin
+	}
+	captchaOnSendCode := previousSettings.CaptchaOnSendCode
+	if req.CaptchaOnSendCode != nil {
+		captchaOnSendCode = *req.CaptchaOnSendCode
+	}
+	captchaOnRegister := previousSettings.CaptchaOnRegister
+	if req.CaptchaOnRegister != nil {
+		captchaOnRegister = *req.CaptchaOnRegister
+	}
+	captchaOnResetPassword := previousSettings.CaptchaOnResetPassword
+	if req.CaptchaOnResetPassword != nil {
+		captchaOnResetPassword = *req.CaptchaOnResetPassword
+	}
+
 	settings := &service.SystemSettings{
 		// 系统全局 platform quota 默认值（整体替换语义）
 		DefaultPlatformQuotas:       req.DefaultPlatformQuotas,
@@ -1565,6 +1748,15 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		AliyunCaptchaSceneID:                req.AliyunCaptchaSceneID,
 		AliyunCaptchaPrefix:                 req.AliyunCaptchaPrefix,
 		AliyunCaptchaRegion:                 req.AliyunCaptchaRegion,
+		GeetestCaptchaEnabled:               req.GeetestCaptchaEnabled,
+		GeetestCaptchaID:                    strings.TrimSpace(req.GeetestCaptchaID),
+		GeetestCaptchaKey:                   strings.TrimSpace(req.GeetestCaptchaKey),
+		GeetestCaptchaProduct:               req.GeetestCaptchaProduct,
+		GeetestOneLoginEnabled:              req.GeetestOneLoginEnabled,
+		GeetestOneLoginAppID:                strings.TrimSpace(req.GeetestOneLoginAppID),
+		GeetestOneLoginAppKey:               strings.TrimSpace(req.GeetestOneLoginAppKey),
+		GeetestOneLoginAppName:              strings.TrimSpace(req.GeetestOneLoginAppName),
+		GeetestOneLoginSDKURL:               strings.TrimSpace(req.GeetestOneLoginSDKURL),
 		APIKeyACLTrustForwardedIP: func() bool {
 			if req.APIKeyACLTrustForwardedIP != nil {
 				return *req.APIKeyACLTrustForwardedIP
@@ -1642,6 +1834,21 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		GoogleOAuthFrontendRedirectURL:         req.GoogleOAuthFrontendRedirectURL,
 		SiteName:                               req.SiteName,
 		SiteLogo:                               req.SiteLogo,
+		SiteLogoLight:                          siteLogoLight,
+		SiteLogoDark:                           siteLogoDark,
+		SiteFavicon:                            siteFavicon,
+		DefaultThemeMode:                       defaultThemeMode,
+		SiteCurrency:                           siteCurrency,
+		SiteCurrencyRate:                       siteCurrencyRate,
+		LoginAllowUsername:                     loginAllowUsername,
+		PasswordMinLength:                      passwordMinLength,
+		PasswordMaxLength:                      passwordMaxLength,
+		VerifyCodeTTLMinutes:                   verifyCodeTTLMinutes,
+		VerifyCodeCooldownSeconds:              verifyCodeCooldownSeconds,
+		CaptchaOnLogin:                         captchaOnLogin,
+		CaptchaOnSendCode:                      captchaOnSendCode,
+		CaptchaOnRegister:                      captchaOnRegister,
+		CaptchaOnResetPassword:                 captchaOnResetPassword,
 		SiteSubtitle:                           req.SiteSubtitle,
 		APIBaseURL:                             req.APIBaseURL,
 		ContactInfo:                            req.ContactInfo,
@@ -2234,6 +2441,15 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		AliyunCaptchaSceneID:                                   updatedSettings.AliyunCaptchaSceneID,
 		AliyunCaptchaPrefix:                                    updatedSettings.AliyunCaptchaPrefix,
 		AliyunCaptchaRegion:                                    updatedSettings.AliyunCaptchaRegion,
+		GeetestCaptchaEnabled:                                  updatedSettings.GeetestCaptchaEnabled,
+		GeetestCaptchaID:                                       updatedSettings.GeetestCaptchaID,
+		GeetestCaptchaKeyConfigured:                            updatedSettings.GeetestCaptchaKeyConfigured,
+		GeetestCaptchaProduct:                                  updatedSettings.GeetestCaptchaProduct,
+		GeetestOneLoginEnabled:                                 updatedSettings.GeetestOneLoginEnabled,
+		GeetestOneLoginAppID:                                   updatedSettings.GeetestOneLoginAppID,
+		GeetestOneLoginAppKeyConfigured:                        updatedSettings.GeetestOneLoginAppKeyConfigured,
+		GeetestOneLoginAppName:                                 updatedSettings.GeetestOneLoginAppName,
+		GeetestOneLoginSDKURL:                                  updatedSettings.GeetestOneLoginSDKURL,
 		APIKeyACLTrustForwardedIP:                              updatedSettings.APIKeyACLTrustForwardedIP,
 		ForwardedClientIPHeaders:                               updatedSettings.ForwardedClientIPHeaders,
 		LinuxDoConnectEnabled:                                  updatedSettings.LinuxDoConnectEnabled,
@@ -2306,6 +2522,21 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		GoogleOAuthFrontendRedirectURL:                         updatedSettings.GoogleOAuthFrontendRedirectURL,
 		SiteName:                                               updatedSettings.SiteName,
 		SiteLogo:                                               updatedSettings.SiteLogo,
+		SiteLogoLight:                                          updatedSettings.SiteLogoLight,
+		SiteLogoDark:                                           updatedSettings.SiteLogoDark,
+		SiteFavicon:                                            updatedSettings.SiteFavicon,
+		DefaultThemeMode:                                       updatedSettings.DefaultThemeMode,
+		SiteCurrency:                                           updatedSettings.SiteCurrency,
+		SiteCurrencyRate:                                       updatedSettings.SiteCurrencyRate,
+		LoginAllowUsername:                                     updatedSettings.LoginAllowUsername,
+		PasswordMinLength:                                      updatedSettings.PasswordMinLength,
+		PasswordMaxLength:                                      updatedSettings.PasswordMaxLength,
+		VerifyCodeTTLMinutes:                                   updatedSettings.VerifyCodeTTLMinutes,
+		VerifyCodeCooldownSeconds:                              updatedSettings.VerifyCodeCooldownSeconds,
+		CaptchaOnLogin:                                         updatedSettings.CaptchaOnLogin,
+		CaptchaOnSendCode:                                      updatedSettings.CaptchaOnSendCode,
+		CaptchaOnRegister:                                      updatedSettings.CaptchaOnRegister,
+		CaptchaOnResetPassword:                                 updatedSettings.CaptchaOnResetPassword,
 		SiteSubtitle:                                           updatedSettings.SiteSubtitle,
 		APIBaseURL:                                             updatedSettings.APIBaseURL,
 		ContactInfo:                                            updatedSettings.ContactInfo,

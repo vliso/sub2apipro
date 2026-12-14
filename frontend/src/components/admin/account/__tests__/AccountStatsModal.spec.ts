@@ -64,9 +64,9 @@ function makeStats(withUpstreamErrors: boolean): AccountUsageStatsResponse {
   } as AccountUsageStatsResponse
 }
 
-const mountModal = async () => {
+const mountModal = async (initiallyOpen = false) => {
   const wrapper = mount(AccountStatsModal, {
-    props: { show: false, account: { id: 1, name: 'acc', status: 'active' } as Account },
+    props: { show: initiallyOpen, account: { id: 1, name: 'acc', status: 'active' } as Account },
     global: {
       stubs: {
         BaseDialog: { template: '<div><slot /><slot name="footer" /></div>' },
@@ -77,12 +77,19 @@ const mountModal = async () => {
       }
     }
   })
-  await wrapper.setProps({ show: true })
+  if (!initiallyOpen) await wrapper.setProps({ show: true })
   await flushPromises()
   return wrapper
 }
 
 describe('AccountStatsModal upstream errors', () => {
+  it('loads data when a lazy dialog first mounts already open', async () => {
+    getStats.mockResolvedValue(makeStats(true))
+    const wrapper = await mountModal(true)
+    expect(getStats).toHaveBeenCalledWith(1, 30)
+    expect(wrapper.find('.chart-data').exists()).toBe(true)
+    wrapper.unmount()
+  })
   beforeEach(() => {
     getStats.mockReset()
   })

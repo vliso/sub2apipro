@@ -59,6 +59,17 @@ type SystemSettings struct {
 	AliyunCaptchaSceneID                   string
 	AliyunCaptchaPrefix                    string
 	AliyunCaptchaRegion                    string
+	GeetestCaptchaEnabled                  bool
+	GeetestCaptchaID                       string
+	GeetestCaptchaKey                      string
+	GeetestCaptchaKeyConfigured            bool
+	GeetestCaptchaProduct                  string
+	GeetestOneLoginEnabled                 bool
+	GeetestOneLoginAppID                   string
+	GeetestOneLoginAppKey                  string
+	GeetestOneLoginAppKeyConfigured        bool
+	GeetestOneLoginAppName                 string
+	GeetestOneLoginSDKURL                  string
 	APIKeyACLTrustForwardedIP              bool
 	ForwardedClientIPHeaders               []string
 
@@ -151,6 +162,21 @@ type SystemSettings struct {
 
 	SiteName                    string
 	SiteLogo                    string
+	SiteLogoLight               string
+	SiteLogoDark                string
+	SiteFavicon                 string
+	DefaultThemeMode            string
+	SiteCurrency                string
+	SiteCurrencyRate            float64
+	LoginAllowUsername          bool
+	PasswordMinLength           int
+	PasswordMaxLength           int
+	VerifyCodeTTLMinutes        int
+	VerifyCodeCooldownSeconds   int
+	CaptchaOnLogin              bool
+	CaptchaOnSendCode           bool
+	CaptchaOnRegister           bool
+	CaptchaOnResetPassword      bool
 	SiteSubtitle                string
 	APIBaseURL                  string
 	ContactInfo                 string
@@ -351,8 +377,29 @@ type PublicSettings struct {
 	AliyunCaptchaSceneID                string
 	AliyunCaptchaPrefix                 string
 	AliyunCaptchaRegion                 string
+	GeetestCaptchaEnabled               bool
+	GeetestCaptchaID                    string
+	GeetestCaptchaProduct               string
+	GeetestOneLoginEnabled              bool
+	GeetestOneLoginAppID                string
+	GeetestOneLoginAppName              string
+	GeetestOneLoginSDKURL               string
 	SiteName                            string
 	SiteLogo                            string
+	SiteLogoLight                       string
+	SiteLogoDark                        string
+	SiteFavicon                         string
+	DefaultThemeMode                    string
+	SiteCurrency                        string
+	SiteCurrencyRate                    float64
+	LoginAllowUsername                  bool
+	PasswordMinLength                   int
+	PasswordMaxLength                   int
+	VerifyCodeCooldownSeconds           int
+	CaptchaOnLogin                      bool
+	CaptchaOnSendCode                   bool
+	CaptchaOnRegister                   bool
+	CaptchaOnResetPassword              bool
 	SiteSubtitle                        string
 	APIBaseURL                          string
 	ContactInfo                         string

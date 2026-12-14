@@ -14,7 +14,7 @@ vi.mock('vue-i18n', async () => ({
 const overview = { tps: { avg: 242.7 } } as OpsDashboardOverview
 function mountHeader(value = overview) {
   return mount(OpsDashboardHeader, {
-    props: { overview: value, platform: '', groupId: null, timeRange: '1h', queryMode: 'auto', loading: false, lastUpdated: null },
+    props: { overview: value, platform: '', groupId: null, timeRange: '1h', loading: false, lastUpdated: null },
     global: { stubs: { Select: true, HelpTooltip: true, BaseDialog: true, Icon: true } }
   })
 }

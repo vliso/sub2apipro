@@ -10,9 +10,14 @@
  * Uses toPrecision(10) then strips trailing zeros to avoid IEEE 754 display noise.
  * `minFractionDigits` pads the result back up to a minimum number of decimals.
  */
+import { getActiveSiteCurrencyOption, getActiveSiteCurrencyRate } from '@/composables/useSiteCurrency'
+
 export function formatScaled(value: number | null, scale: number, minFractionDigits = 0): string {
   if (value == null) return '-'
-  let s = Number((value * scale).toPrecision(10)).toString()
+  const option = getActiveSiteCurrencyOption()
+  const rate = getActiveSiteCurrencyRate()
+  const converted = value * scale * rate
+  let s = Number(converted.toPrecision(10)).toString()
   if (minFractionDigits > 0 && !s.includes('e')) {
     const dot = s.indexOf('.')
     const digits = dot === -1 ? 0 : s.length - dot - 1
@@ -20,7 +25,7 @@ export function formatScaled(value: number | null, scale: number, minFractionDig
       s = (dot === -1 ? `${s}.` : s) + '0'.repeat(minFractionDigits - digits)
     }
   }
-  return `$${s}`
+  return `${option.symbol}${s}`
 }
 
 import type { UserPricingInterval } from '@/api/channels'

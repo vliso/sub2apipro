@@ -101,55 +101,55 @@
     </div>
     <div
       v-else-if="activeView === 'model_distribution' && displayModelStats.length > 0 && chartData"
-      class="flex flex-col items-center gap-4 sm:flex-row sm:gap-6"
+      class="flex flex-col items-center gap-4 sm:flex-row sm:gap-4"
     >
-      <div class="h-48 w-48 shrink-0">
+      <div class="h-40 w-40 shrink-0">
         <Doughnut :data="chartData" :options="doughnutOptions" />
       </div>
       <div class="max-h-48 w-full min-w-0 flex-1 overflow-auto">
         <table class="w-full text-xs">
           <thead>
-            <tr class="text-gray-500 dark:text-gray-400">
-              <th class="pb-2 text-left">{{ t('admin.dashboard.model') }}</th>
-              <th class="pb-2 text-right">{{ t('admin.dashboard.requests') }}</th>
-              <th class="pb-2 text-right">{{ t('admin.dashboard.tokens') }}</th>
-              <th class="pb-2 text-right">{{ t('admin.dashboard.actual') }}</th>
-              <th v-if="showAccountCost" class="pb-2 text-right">{{ t('admin.dashboard.accountCost') }}</th>
-              <th class="pb-2 text-right">{{ t('admin.dashboard.standard') }}</th>
+            <tr class="text-gray-500 dark:text-dark-400">
+              <th class="pb-2 pr-2 text-left whitespace-nowrap">{{ t('admin.dashboard.model') }}</th>
+              <th class="pb-2 px-1.5 text-right whitespace-nowrap">{{ t('admin.dashboard.requests') }}</th>
+              <th class="pb-2 px-1.5 text-right whitespace-nowrap">{{ t('admin.dashboard.tokens') }}</th>
+              <th class="pb-2 px-1.5 text-right whitespace-nowrap">{{ t('admin.dashboard.actual') }}</th>
+              <th v-if="showAccountCost" class="pb-2 px-1.5 text-right whitespace-nowrap">{{ t('admin.dashboard.accountCost') }}</th>
+              <th class="pb-2 pl-1.5 text-right whitespace-nowrap">{{ t('admin.dashboard.standard') }}</th>
             </tr>
           </thead>
           <tbody>
             <template v-for="model in displayModelStats" :key="model.model">
               <tr
-                class="border-t border-gray-100 transition-colors dark:border-dark-700"
-                :class="enableBreakdown ? 'cursor-pointer hover:bg-gray-50 dark:hover:bg-dark-700/40' : ''"
+                class="border-t border-[var(--vsve-kumo-hairline)] transition-colors"
+                :class="enableBreakdown ? 'cursor-pointer hover:bg-[var(--vsve-kumo-elevated)]' : ''"
                 @click="enableBreakdown && toggleBreakdown('model', model.model)"
               >
                 <td
-                  class="max-w-[100px] truncate py-1.5 font-medium"
-                  :class="enableBreakdown ? 'text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300' : 'text-gray-900 dark:text-white'"
+                  class="max-w-[140px] truncate py-1.5 pr-2 font-mono font-medium"
+                  :class="enableBreakdown ? 'text-gray-950 hover:underline dark:text-white' : 'text-gray-900 dark:text-white'"
                   :title="model.model"
                 >
-                  <span class="inline-flex items-center gap-1">
+                  <span class="inline-flex max-w-full items-center gap-1">
                     <svg v-if="enableBreakdown && expandedKey === `model-${model.model}`" class="h-3 w-3 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
                     <svg v-else-if="enableBreakdown" class="h-3 w-3 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
-                    {{ model.model }}
+                    <span class="truncate">{{ model.model }}</span>
                   </span>
                 </td>
-                <td class="py-1.5 text-right text-gray-600 dark:text-gray-400">
+                <td class="vsve-mono-num whitespace-nowrap px-1.5 py-1.5 text-right text-gray-600 dark:text-dark-300">
                   {{ formatNumber(model.requests) }}
                 </td>
-                <td class="py-1.5 text-right text-gray-600 dark:text-gray-400">
+                <td class="vsve-mono-num whitespace-nowrap px-1.5 py-1.5 text-right text-gray-600 dark:text-dark-300">
                   {{ formatTokens(model.total_tokens) }}
                 </td>
-                <td class="py-1.5 text-right text-green-600 dark:text-green-400">
-                  ${{ formatCost(model.actual_cost) }}
+                <td class="vsve-mono-num whitespace-nowrap px-1.5 py-1.5 text-right font-medium text-emerald-600 dark:text-emerald-400">
+                  {{ formatSiteCost(model.actual_cost, 4) }}
                 </td>
-                <td v-if="showAccountCost" class="py-1.5 text-right text-orange-500 dark:text-orange-400">
-                  ${{ formatCost(model.account_cost) }}
+                <td v-if="showAccountCost" class="vsve-mono-num whitespace-nowrap px-1.5 py-1.5 text-right text-amber-600 dark:text-amber-400">
+                  {{ formatSiteCost(model.account_cost, 4) }}
                 </td>
-                <td class="py-1.5 text-right text-gray-400 dark:text-gray-500">
-                  ${{ formatCost(model.cost) }}
+                <td class="vsve-mono-num whitespace-nowrap py-1.5 pl-1.5 text-right text-gray-400 dark:text-dark-500">
+                  {{ formatSiteCost(model.cost, 4) }}
                 </td>
               </tr>
               <tr v-if="expandedKey === `model-${model.model}`">
@@ -226,7 +226,7 @@
                 {{ formatTokens(item.tokens) }}
               </td>
               <td class="py-1.5 text-right text-green-600 dark:text-green-400">
-                ${{ formatCost(item.actual_cost) }}
+                {{ formatSiteCost(item.actual_cost, 4) }}
               </td>
             </tr>
           </tbody>
@@ -251,6 +251,7 @@ import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import UserBreakdownSubTable from './UserBreakdownSubTable.vue'
 import type { ModelStat, UserSpendingRankingItem, UserBreakdownItem } from '@/types'
 import { getUserBreakdown } from '@/api/admin/dashboard'
+import { formatSiteCost } from '@/composables/useSiteCurrency'
 
 ChartJS.register(ArcElement, Tooltip, Legend)
 
@@ -344,14 +345,14 @@ const chartColors = [
   '#10b981',
   '#f59e0b',
   '#ef4444',
-  '#8b5cf6',
-  '#ec4899',
-  '#14b8a6',
-  '#f97316',
   '#6366f1',
-  '#84cc16',
-  '#06b6d4',
-  '#a855f7'
+  '#8b5cf6',
+  '#0284c7',
+  '#d97706',
+  '#65a30d',
+  '#a1a1aa',
+  '#f43f5e',
+  '#71717a'
 ]
 
 const displayModelStats = computed(() => {
@@ -451,7 +452,7 @@ const doughnutOptions = computed(() => ({
           const total = context.dataset.data.reduce((a: number, b: number) => a + b, 0)
           const percentage = total > 0 ? ((value / total) * 100).toFixed(1) : '0.0'
           const formattedValue = props.metric === 'actual_cost'
-            ? `$${formatCost(value)}`
+            ? formatSiteCost(value, 4)
             : formatTokens(value)
           return `${context.label}: ${formattedValue} (${percentage}%)`
         }
@@ -473,7 +474,7 @@ const rankingDoughnutOptions = computed(() => ({
           const value = context.raw as number
           const total = context.dataset.data.reduce((a: number, b: number) => a + b, 0)
           const percentage = total > 0 ? ((value / total) * 100).toFixed(1) : '0.0'
-          return `${context.label}: $${formatCost(value)} (${percentage}%)`
+          return `${context.label}: ${formatSiteCost(value, 4)} (${percentage}%)`
         }
       }
     }
@@ -509,17 +510,5 @@ const getRankingRowLabel = (item: RankingDisplayItem): string => {
 const toFiniteNumber = (value: unknown): number => {
   const numberValue = Number(value)
   return Number.isFinite(numberValue) ? numberValue : 0
-}
-
-const formatCost = (value: number | null | undefined): string => {
-  const safeValue = toFiniteNumber(value)
-  if (safeValue >= 1000) {
-    return (safeValue / 1000).toFixed(2) + 'K'
-  } else if (safeValue >= 1) {
-    return safeValue.toFixed(2)
-  } else if (safeValue >= 0.01) {
-    return safeValue.toFixed(3)
-  }
-  return safeValue.toFixed(4)
 }
 </script>

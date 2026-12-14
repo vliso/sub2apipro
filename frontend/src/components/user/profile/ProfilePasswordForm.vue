@@ -42,7 +42,7 @@
             class="input"
           />
           <p class="input-hint">
-            {{ t('profile.passwordHint') }}
+            {{ t('auth.modal.passwordRangeError', { min: passwordMinLength, max: passwordMaxLength }) }}
           </p>
         </div>
 
@@ -71,7 +71,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { userAPI } from '@/api'
@@ -85,6 +85,8 @@ const props = withDefaults(defineProps<{
   embedded: false,
 })
 
+const passwordMinLength = computed(() => appStore.cachedPublicSettings?.password_min_length ?? 8)
+const passwordMaxLength = computed(() => appStore.cachedPublicSettings?.password_max_length ?? 20)
 const loading = ref(false)
 const form = ref({
   old_password: '',
@@ -98,8 +100,14 @@ const handleChangePassword = async () => {
     return
   }
 
-  if (form.value.new_password.length < 8) {
-    appStore.showError(t('profile.passwordTooShort'))
+  const length = Array.from(form.value.new_password).length
+  if (length < passwordMinLength.value || length > passwordMaxLength.value) {
+    appStore.showError(t('auth.modal.passwordRangeError', { min: passwordMinLength.value, max: passwordMaxLength.value }))
+    return
+  }
+
+  if (new TextEncoder().encode(form.value.new_password).length > 72) {
+    appStore.showError(t('auth.passwordByteLimit'))
     return
   }
 

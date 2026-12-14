@@ -23,6 +23,19 @@ describe('recharge amount input', () => {
     expect(wrapper.emitted('update:modelValue')).toBeUndefined()
   })
 
+  it('allows three decimals and clears an incompatible amount on a switch to JPY', async () => {
+    const wrapper = mountInput()
+    await wrapper.setProps({ currency: 'KWD' })
+    const input = wrapper.get('input')
+    await input.setValue('1.234')
+    await wrapper.setProps({ modelValue: 1.234 })
+    await wrapper.setProps({ currency: 'JPY' })
+    await input.setValue('1.2')
+    expect(input.element.value).toBe('')
+    expect(wrapper.text()).toContain('¥')
+    expect(wrapper.emitted('update:modelValue')).toEqual([[1.234], [null]])
+  })
+
   it('restores the last typed amount rather than a stale prop', async () => {
     const wrapper = mountInput()
     const input = wrapper.get('input')

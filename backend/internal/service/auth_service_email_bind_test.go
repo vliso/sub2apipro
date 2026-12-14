@@ -1199,3 +1199,15 @@ func (s *emailBindCacheStub) IncrNotifyVerifyCodeAttempts(context.Context, strin
 func (s *emailBindCacheStub) ConsumePasswordResetToken(context.Context, string, string) (bool, error) {
 	return false, nil
 }
+
+func TestAuthServiceBindPhoneEmailIdentityDoesNotRequireRandomPassword(t *testing.T) {
+	cache := &emailBindCacheStub{data: &service.VerificationCodeData{Code: "123456", CreatedAt: time.Now().UTC(), ExpiresAt: time.Now().UTC().Add(10 * time.Minute)}}
+	svc, _, client := newAuthServiceForEmailBind(t, map[string]string{}, cache, nil)
+	ctx := context.Background()
+	user, err := client.User.Create().SetEmail("phone_13800138000" + service.PhoneSyntheticEmailDomain).SetUsername("phone-user").SetPasswordHash("unknown-random-hash").SetRole(service.RoleUser).SetStatus(service.StatusActive).Save(ctx)
+	require.NoError(t, err)
+	updated, err := svc.BindEmailIdentity(ctx, user.ID, "real@example.com", "123456", "new-password")
+	require.NoError(t, err)
+	require.Equal(t, "real@example.com", updated.Email)
+	require.True(t, svc.CheckPassword("new-password", updated.PasswordHash))
+}

@@ -114,8 +114,26 @@ export interface AdminUser extends User {
   current_concurrency?: number
 }
 
-export interface LoginRequest {
-  email: string
+export interface GeetestCaptchaRequestProof {
+  geetest_lot_number?: string
+  geetest_captcha_output?: string
+  geetest_pass_token?: string
+  geetest_gen_time?: string
+}
+
+export interface GeetestOneLoginRequest {
+  process_id: string
+  token: string
+  phone?: string
+  auth_code?: string
+  invitation_code?: string
+  promo_code?: string
+  aff_code?: string
+}
+
+export interface LoginRequest extends GeetestCaptchaRequestProof {
+  email?: string
+  identifier?: string
   password: string
   turnstile_token?: string
   tencent_captcha_ticket?: string
@@ -129,13 +147,15 @@ export interface TencentCaptchaRequestProof {
 
 // 动作触发式验证码（OAuth 启动、passkey 等入口）的请求凭据：
 // 腾讯填 tencent_captcha_*，阿里云的 captchaVerifyParam 复用 turnstile_token 字段
-export interface ActionCaptchaRequestProof extends Partial<TencentCaptchaRequestProof> {
+export interface ActionCaptchaRequestProof extends Partial<TencentCaptchaRequestProof>, GeetestCaptchaRequestProof {
   turnstile_token?: string
 }
 
-export interface RegisterRequest {
+export interface RegisterRequest extends GeetestCaptchaRequestProof {
+  username?: string
   email: string
   password: string
+  confirm_password?: string
   verify_code?: string
   turnstile_token?: string
   tencent_captcha_ticket?: string
@@ -171,7 +191,7 @@ export interface AffiliateTransferResponse {
   balance: number
 }
 
-export interface SendVerifyCodeRequest {
+export interface SendVerifyCodeRequest extends GeetestCaptchaRequestProof {
   email: string
   turnstile_token?: string
   tencent_captcha_ticket?: string
@@ -232,8 +252,29 @@ export interface PublicSettings {
   aliyun_captcha_scene_id?: string
   aliyun_captcha_prefix?: string
   aliyun_captcha_region?: string
+  geetest_captcha_enabled?: boolean
+  geetest_captcha_id?: string
+  geetest_captcha_product?: 'float' | 'popup' | 'bind' | string
+  geetest_onelogin_enabled?: boolean
+  geetest_onelogin_app_id?: string
+  geetest_onelogin_app_name?: string
+  geetest_onelogin_sdk_url?: string
   site_name: string
   site_logo: string
+  site_logo_light?: string
+  site_logo_dark?: string
+  site_favicon?: string
+  default_theme_mode?: 'light' | 'dark' | 'system' | string
+  site_currency?: string
+  site_currency_rate?: number
+  login_allow_username?: boolean
+  password_min_length?: number
+  password_max_length?: number
+  verify_code_cooldown_seconds?: number
+  captcha_on_login?: boolean
+  captcha_on_send_code?: boolean
+  captcha_on_register?: boolean
+  captcha_on_reset_password?: boolean
   site_subtitle: string
   api_base_url: string
   contact_info: string

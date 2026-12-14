@@ -34,6 +34,8 @@ import {
 } from 'chart.js'
 import { Line } from 'vue-chartjs'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
+import { useThemeMode } from '@/composables/useThemeMode'
+import { formatSiteCost } from '@/composables/useSiteCurrency'
 import type { TrendDataPoint } from '@/types'
 
 ChartJS.register(
@@ -54,18 +56,16 @@ const props = defineProps<{
   loading?: boolean
 }>()
 
-const isDarkMode = computed(() => {
-  return document.documentElement.classList.contains('dark')
-})
+const { isDark: isDarkMode } = useThemeMode()
 
 const chartColors = computed(() => ({
-  text: isDarkMode.value ? '#e5e7eb' : '#374151',
-  grid: isDarkMode.value ? '#374151' : '#e5e7eb',
-  input: '#3b82f6',
+  text: isDarkMode.value ? '#a1a1aa' : '#52525b',
+  grid: isDarkMode.value ? 'rgba(255,255,255,0.07)' : 'rgba(9,9,11,0.07)',
+  input: isDarkMode.value ? '#fafafa' : '#18181b',
   output: '#10b981',
   cacheCreation: '#f59e0b',
-  cacheRead: '#06b6d4',
-  cacheHitRate: '#8b5cf6'
+  cacheRead: '#3b82f6',
+  cacheHitRate: '#71717a'
 }))
 
 const chartData = computed(() => {
@@ -155,7 +155,7 @@ const lineOptions = computed(() => ({
           const dataIndex = tooltipItems[0]?.dataIndex
           if (dataIndex !== undefined && props.trendData[dataIndex]) {
             const data = props.trendData[dataIndex]
-            return `Actual: $${formatCost(data.actual_cost)} | Standard: $${formatCost(data.cost)}`
+            return `Actual: ${formatSiteCost(data.actual_cost, 4)} | Standard: ${formatSiteCost(data.cost, 4)}`
           }
           return ''
         }
@@ -213,16 +213,5 @@ const formatTokens = (value: number): string => {
     return `${(value / 1_000).toFixed(2)}K`
   }
   return value.toLocaleString()
-}
-
-const formatCost = (value: number): string => {
-  if (value >= 1000) {
-    return (value / 1000).toFixed(2) + 'K'
-  } else if (value >= 1) {
-    return value.toFixed(2)
-  } else if (value >= 0.01) {
-    return value.toFixed(3)
-  }
-  return value.toFixed(4)
 }
 </script>

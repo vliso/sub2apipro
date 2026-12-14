@@ -46,6 +46,7 @@ FROM ${GOLANG_IMAGE} AS backend-builder
 ARG VERSION=
 ARG COMMIT=docker
 ARG DATE
+ARG UPDATE_REPO=
 ARG GOPROXY
 ARG GOSUMDB
 
@@ -74,8 +75,8 @@ RUN VERSION_VALUE="${VERSION}" && \
     DATE_VALUE="${DATE:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}" && \
     CGO_ENABLED=0 GOOS=linux go build \
     -tags embed \
-    -ldflags="-s -w -X main.Version=${VERSION_VALUE} -X main.Commit=${COMMIT} -X main.Date=${DATE_VALUE} -X main.BuildType=release" \
-    -o /app/sub2api \
+    -ldflags="-s -w -X main.Version=${VERSION_VALUE} -X main.Commit=${COMMIT} -X main.Date=${DATE_VALUE} -X main.BuildType=release -X main.UpdateRepo=${UPDATE_REPO}" \
+    -o /app/sub2apipro \
     ./cmd/server
 
 # -----------------------------------------------------------------------------
@@ -84,9 +85,9 @@ RUN VERSION_VALUE="${VERSION}" && \
 FROM ${ALPINE_IMAGE}
 
 # Labels
-LABEL maintainer="Wei-Shaw <github.com/Wei-Shaw>"
-LABEL description="Sub2API - AI API Gateway Platform"
-LABEL org.opencontainers.image.source="https://github.com/Wei-Shaw/sub2api"
+LABEL maintainer="VSVE"
+LABEL description="VSVE (sub2apipro) - Unified AI Model API Gateway"
+LABEL org.opencontainers.image.title="sub2apipro"
 
 # Install runtime dependencies
 RUN apk add --no-cache \
@@ -104,7 +105,8 @@ RUN addgroup -g 1000 sub2api && \
 WORKDIR /app
 
 # Copy binary and runtime fallback resources from builder
-COPY --from=backend-builder /app/sub2api /app/sub2api
+COPY --from=backend-builder /app/sub2apipro /app/sub2apipro
+RUN ln -sf /app/sub2apipro /app/sub2api
 COPY --from=backend-builder --chown=sub2api:sub2api /app/backend/resources /app/resources
 
 # Create data directory
@@ -123,4 +125,4 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
 
 # Run the application (entrypoint fixes /app/data ownership then execs as sub2api)
 ENTRYPOINT ["/app/docker-entrypoint.sh"]
-CMD ["/app/sub2api"]
+CMD ["/app/sub2apipro"]

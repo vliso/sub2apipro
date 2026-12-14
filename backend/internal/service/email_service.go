@@ -324,12 +324,41 @@ func (s *EmailService) GenerateVerifyCode() (string, error) {
 	return string(code), nil
 }
 
+// resolveVerifyCodePolicy 读取后台配置的邮箱验证码有效期与冷却时间，未配置时回退包级默认值。
+func (s *EmailService) resolveVerifyCodePolicy(ctx context.Context) (time.Duration, time.Duration) {
+	ttl := verifyCodeTTL
+	cooldown := verifyCodeCooldown
+	if s == nil || s.settingRepo == nil {
+		return ttl, cooldown
+	}
+	values, err := s.settingRepo.GetMultiple(ctx, []string{
+		SettingKeyVerifyCodeTTLMinutes,
+		SettingKeyVerifyCodeCooldownSeconds,
+	})
+	if err != nil {
+		return ttl, cooldown
+	}
+	if rawTTL := strings.TrimSpace(values[SettingKeyVerifyCodeTTLMinutes]); rawTTL != "" {
+		if minutes, convErr := strconv.Atoi(rawTTL); convErr == nil && minutes > 0 {
+			ttl = time.Duration(NormalizeVerifyCodeTTLMinutes(minutes)) * time.Minute
+		}
+	}
+	if rawCD := strings.TrimSpace(values[SettingKeyVerifyCodeCooldownSeconds]); rawCD != "" {
+		if seconds, convErr := strconv.Atoi(rawCD); convErr == nil && seconds > 0 {
+			cooldown = time.Duration(NormalizeVerifyCodeCooldownSeconds(seconds)) * time.Second
+		}
+	}
+	return ttl, cooldown
+}
+
 // SendVerifyCode 发送验证码邮件
 func (s *EmailService) SendVerifyCode(ctx context.Context, email, siteName string, locale ...string) error {
+	effectiveTTL, effectiveCooldown := s.resolveVerifyCodePolicy(ctx)
+
 	// 检查是否在冷却期内
 	existing, err := s.cache.GetVerificationCode(ctx, email)
 	if err == nil && existing != nil {
-		if time.Since(existing.CreatedAt) < verifyCodeCooldown {
+		if time.Since(existing.CreatedAt) < effectiveCooldown {
 			return ErrVerifyCodeTooFrequent
 		}
 	}
@@ -345,9 +374,9 @@ func (s *EmailService) SendVerifyCode(ctx context.Context, email, siteName strin
 		Code:      code,
 		Attempts:  0,
 		CreatedAt: time.Now(),
-		ExpiresAt: time.Now().Add(verifyCodeTTL),
+		ExpiresAt: time.Now().Add(effectiveTTL),
 	}
-	if err := s.cache.SetVerificationCode(ctx, email, data, verifyCodeTTL); err != nil {
+	if err := s.cache.SetVerificationCode(ctx, email, data, effectiveTTL); err != nil {
 		return fmt.Errorf("save verify code: %w", err)
 	}
 
@@ -359,7 +388,7 @@ func (s *EmailService) SendVerifyCode(ctx context.Context, email, siteName strin
 			RecipientName:  emailRecipientName(email),
 			Variables: map[string]string{
 				"verification_code":  code,
-				"expires_in_minutes": strconv.Itoa(int(verifyCodeTTL / time.Minute)),
+				"expires_in_minutes": strconv.Itoa(int(effectiveTTL / time.Minute)),
 			},
 		})
 		if err == nil {
@@ -440,12 +469,12 @@ func (s *EmailService) buildVerifyCodeEmailBody(code, siteName string) string {
 <head>
     <meta charset="UTF-8">
     <style>
-        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif; background-color: #f5f5f5; margin: 0; padding: 20px; }
-        .container { max-width: 600px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; overflow: hidden; box-shadow: 0 2px 8px rgba(0,0,0,0.1); }
-        .header { background: linear-gradient(135deg, #667eea 0%%, #764ba2 100%%); color: white; padding: 30px; text-align: center; }
-        .header h1 { margin: 0; font-size: 24px; }
-        .content { padding: 40px 30px; text-align: center; }
-        .code { font-size: 36px; font-weight: bold; letter-spacing: 8px; color: #333; background-color: #f8f9fa; padding: 20px 30px; border-radius: 8px; display: inline-block; margin: 20px 0; font-family: monospace; }
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif; background-color: #fafafa; margin: 0; padding: 24px; }
+        .container { max-width: 560px; margin: 0 auto; background-color: #ffffff; border: 1px solid #e5e5e5; border-radius: 8px; overflow: hidden; }
+        .header { background-color: #111111; color: #ffffff; padding: 24px 30px; text-align: center; }
+        .header h1 { margin: 0; font-size: 20px; letter-spacing: 0.04em; }
+        .content { padding: 36px 30px; text-align: center; }
+        .code { font-size: 32px; font-weight: 600; letter-spacing: 8px; color: #111111; background-color: #f5f5f5; border: 1px solid #e5e5e5; padding: 16px 28px; border-radius: 6px; display: inline-block; margin: 20px 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
         .info { color: #666; font-size: 14px; line-height: 1.6; margin-top: 20px; }
         .footer { background-color: #f8f9fa; padding: 20px; text-align: center; color: #999; font-size: 12px; }
     </style>

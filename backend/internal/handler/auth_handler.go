@@ -27,9 +27,15 @@ type AuthHandler struct {
 	redeemService        *service.RedeemService
 	totpService          *service.TotpService
 	userAttributeService *service.UserAttributeService
+	geetestOneLoginSvc   *service.GeetestOneLoginService
 
 	dingTalkClientInstance *DingTalkClient
 	dingTalkClientMu       sync.Mutex
+}
+
+// SetGeetestOneLoginService 注入极验一键认证服务（保持 NewAuthHandler 构造签名兼容既有单测）。
+func (h *AuthHandler) SetGeetestOneLoginService(svc *service.GeetestOneLoginService) {
+	h.geetestOneLoginSvc = svc
 }
 
 // NewAuthHandler creates a new AuthHandler
@@ -46,17 +52,28 @@ func NewAuthHandler(cfg *config.Config, authService *service.AuthService, userSe
 	}
 }
 
+// GeetestCaptchaFields 极验行为验证第四代（GT4）前端二次校验凭证字段。
+type GeetestCaptchaFields struct {
+	GeetestLotNumber     string `json:"geetest_lot_number"`
+	GeetestCaptchaOutput string `json:"geetest_captcha_output"`
+	GeetestPassToken     string `json:"geetest_pass_token"`
+	GeetestGenTime       string `json:"geetest_gen_time"`
+}
+
 // RegisterRequest represents the registration request payload
 type RegisterRequest struct {
+	Username              string `json:"username"`
 	Email                 string `json:"email" binding:"required,email"`
-	Password              string `json:"password" binding:"required,min=6"`
+	Password              string `json:"password" binding:"required"`
+	ConfirmPassword       string `json:"confirm_password"`
 	VerifyCode            string `json:"verify_code"`
 	TurnstileToken        string `json:"turnstile_token"`
 	TencentCaptchaTicket  string `json:"tencent_captcha_ticket"`
 	TencentCaptchaRandstr string `json:"tencent_captcha_randstr"`
-	PromoCode             string `json:"promo_code"`      // 注册优惠码
-	InvitationCode        string `json:"invitation_code"` // 邀请码
-	AffCode               string `json:"aff_code"`        // 邀请返利码
+	GeetestCaptchaFields
+	PromoCode      string `json:"promo_code"`      // 注册优惠码
+	InvitationCode string `json:"invitation_code"` // 邀请码
+	AffCode        string `json:"aff_code"`        // 邀请返利码
 }
 
 // SendVerifyCodeRequest 发送验证码请求
@@ -65,6 +82,7 @@ type SendVerifyCodeRequest struct {
 	TurnstileToken        string `json:"turnstile_token"`
 	TencentCaptchaTicket  string `json:"tencent_captcha_ticket"`
 	TencentCaptchaRandstr string `json:"tencent_captcha_randstr"`
+	GeetestCaptchaFields
 }
 
 // SendVerifyCodeResponse 发送验证码响应
@@ -73,21 +91,30 @@ type SendVerifyCodeResponse struct {
 	Countdown int    `json:"countdown"` // 倒计时秒数
 }
 
-// LoginRequest represents the login request payload
+// LoginRequest represents the login request payload (supports username or email)
 type LoginRequest struct {
-	Email                 string `json:"email" binding:"required,email"`
+	Identifier            string `json:"identifier"`
+	Email                 string `json:"email"`
 	Password              string `json:"password" binding:"required"`
 	TurnstileToken        string `json:"turnstile_token"`
 	TencentCaptchaTicket  string `json:"tencent_captcha_ticket"`
 	TencentCaptchaRandstr string `json:"tencent_captcha_randstr"`
+	GeetestCaptchaFields
 }
 
-func captchaProof(turnstileToken, tencentTicket, tencentRandstr string) service.CaptchaProof {
-	return service.CaptchaProof{
+func captchaProof(turnstileToken, tencentTicket, tencentRandstr string, geetest ...GeetestCaptchaFields) service.CaptchaProof {
+	p := service.CaptchaProof{
 		TurnstileToken: turnstileToken,
 		TencentTicket:  tencentTicket,
 		TencentRandstr: tencentRandstr,
 	}
+	if len(geetest) > 0 {
+		p.GeetestLotNumber = geetest[0].GeetestLotNumber
+		p.GeetestCaptchaOutput = geetest[0].GeetestCaptchaOutput
+		p.GeetestPassToken = geetest[0].GeetestPassToken
+		p.GeetestGenTime = geetest[0].GeetestGenTime
+	}
+	return p
 }
 
 // AuthResponse 认证响应格式（匹配前端期望）
@@ -183,15 +210,30 @@ func (h *AuthHandler) Register(c *gin.Context) {
 		return
 	}
 
-	// 验证当前启用的验证码（邮箱验证码注册场景避免重复校验一次性票据）
-	proof := captchaProof(req.TurnstileToken, req.TencentCaptchaTicket, req.TencentCaptchaRandstr)
+	validUsername, err := service.ValidateRegistrationUsername(req.Username)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	if req.ConfirmPassword != "" && req.ConfirmPassword != req.Password {
+		response.BadRequest(c, "Passwords do not match")
+		return
+	}
+	if err := h.authService.ValidateConfiguredPasswordLength(c.Request.Context(), req.Password); err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+
+	// 验证当前启用的验证码（结合后台 captcha_on_register 开关与邮箱验证码防重放）
+	proof := captchaProof(req.TurnstileToken, req.TencentCaptchaTicket, req.TencentCaptchaRandstr, req.GeetestCaptchaFields)
 	if err := h.authService.VerifyCaptchaForRegister(c.Request.Context(), proof, ip.GetClientIP(c), req.VerifyCode); err != nil {
 		response.ErrorFrom(c, err)
 		return
 	}
 
-	_, user, err := h.authService.RegisterWithVerification(
+	_, user, err := h.authService.RegisterWithUsernameAndVerification(
 		c.Request.Context(),
+		validUsername,
 		req.Email,
 		req.Password,
 		req.VerifyCode,
@@ -216,8 +258,8 @@ func (h *AuthHandler) SendVerifyCode(c *gin.Context) {
 		return
 	}
 
-	proof := captchaProof(req.TurnstileToken, req.TencentCaptchaTicket, req.TencentCaptchaRandstr)
-	if err := h.authService.VerifyCaptcha(c.Request.Context(), proof, ip.GetClientIP(c)); err != nil {
+	proof := captchaProof(req.TurnstileToken, req.TencentCaptchaTicket, req.TencentCaptchaRandstr, req.GeetestCaptchaFields)
+	if err := h.authService.VerifyCaptchaForAction(c.Request.Context(), service.CaptchaActionSendCode, proof, ip.GetClientIP(c)); err != nil {
 		response.ErrorFrom(c, err)
 		return
 	}
@@ -234,7 +276,7 @@ func (h *AuthHandler) SendVerifyCode(c *gin.Context) {
 	})
 }
 
-// Login handles user login
+// Login handles user login (username or email)
 // POST /api/v1/auth/login
 func (h *AuthHandler) Login(c *gin.Context) {
 	var req LoginRequest
@@ -243,13 +285,22 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		return
 	}
 
-	proof := captchaProof(req.TurnstileToken, req.TencentCaptchaTicket, req.TencentCaptchaRandstr)
-	if err := h.authService.VerifyCaptcha(c.Request.Context(), proof, ip.GetClientIP(c)); err != nil {
+	identifier := strings.TrimSpace(req.Identifier)
+	if identifier == "" {
+		identifier = strings.TrimSpace(req.Email)
+	}
+	if identifier == "" || len(identifier) > 255 {
+		response.BadRequest(c, "Invalid request: username or email is required")
+		return
+	}
+
+	proof := captchaProof(req.TurnstileToken, req.TencentCaptchaTicket, req.TencentCaptchaRandstr, req.GeetestCaptchaFields)
+	if err := h.authService.VerifyCaptchaForAction(c.Request.Context(), service.CaptchaActionLogin, proof, ip.GetClientIP(c)); err != nil {
 		response.ErrorFrom(c, err)
 		return
 	}
 
-	token, user, err := h.authService.Login(c.Request.Context(), req.Email, req.Password)
+	token, user, err := h.authService.Login(c.Request.Context(), identifier, req.Password)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
@@ -592,6 +643,7 @@ type ForgotPasswordRequest struct {
 	TurnstileToken        string `json:"turnstile_token"`
 	TencentCaptchaTicket  string `json:"tencent_captcha_ticket"`
 	TencentCaptchaRandstr string `json:"tencent_captcha_randstr"`
+	GeetestCaptchaFields
 }
 
 // ForgotPasswordResponse 忘记密码响应
@@ -608,8 +660,8 @@ func (h *AuthHandler) ForgotPassword(c *gin.Context) {
 		return
 	}
 
-	proof := captchaProof(req.TurnstileToken, req.TencentCaptchaTicket, req.TencentCaptchaRandstr)
-	if err := h.authService.VerifyCaptcha(c.Request.Context(), proof, ip.GetClientIP(c)); err != nil {
+	proof := captchaProof(req.TurnstileToken, req.TencentCaptchaTicket, req.TencentCaptchaRandstr, req.GeetestCaptchaFields)
+	if err := h.authService.VerifyCaptchaForAction(c.Request.Context(), service.CaptchaActionResetPassword, proof, ip.GetClientIP(c)); err != nil {
 		response.ErrorFrom(c, err)
 		return
 	}
@@ -637,7 +689,7 @@ func (h *AuthHandler) ForgotPassword(c *gin.Context) {
 type ResetPasswordRequest struct {
 	Email       string `json:"email" binding:"required,email"`
 	Token       string `json:"token" binding:"required"`
-	NewPassword string `json:"new_password" binding:"required,min=6"`
+	NewPassword string `json:"new_password" binding:"required"`
 }
 
 // ResetPasswordResponse 重置密码响应

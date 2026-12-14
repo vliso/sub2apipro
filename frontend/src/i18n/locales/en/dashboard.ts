@@ -67,7 +67,17 @@ export default {
   // API Keys
   keys: {
     title: 'API Keys',
+    subtitle: 'Manage your API access tokens, group bindings, and spending quotas',
     description: 'Manage your API keys and access tokens',
+    totalKeys: 'Total Keys',
+    usedQuotaTotal: 'Used Quota',
+    currentPageTotal: 'Current list total',
+    nearLimit: 'Near Limit',
+    nearLimitHint: 'Over 80% of quota used',
+    abnormalStatus: 'Abnormal',
+    abnormalHint: 'Disabled / Exhausted / Expired',
+    statusExpired: 'Expired',
+    statusQuotaExhausted: 'Quota Exhausted',
     searchPlaceholder: 'Search name or key...',
     endpoints: {
       title: 'API Endpoints',
@@ -203,13 +213,13 @@ export default {
       },
       grok: {
         description:
-          'Configure Grok CLI, Claude Code, Codex, or OpenCode to send requests through your Sub2API Grok group. Text models use Responses; image/video use Imagine model IDs on media endpoints.',
-        claudeDescription: 'Configure Claude Code to send Messages API traffic through your Sub2API Grok group.',
-        codexDescription: 'Configure Codex to send Responses API traffic through your Sub2API Grok group.',
+          'Configure Grok CLI, Claude Code, Codex, or OpenCode to send requests through your VSVE Grok group. Text models use Responses; image/video use Imagine model IDs on media endpoints.',
+        claudeDescription: 'Configure Claude Code to send Messages API traffic through your VSVE Grok group.',
+        codexDescription: 'Configure Codex to send Responses API traffic through your VSVE Grok group.',
         configTomlHint:
           'Official path: ~/.grok/config.toml (or $GROK_HOME). Fill [endpoints] (models_base_url / models_list_url / xai_api_base_url / cli_chat_proxy_base_url), [auth] preferred_method=api_key, [models], [session], and [features] image/video overrides. Prefer env_key over api_key; every text model needs api_backend=responses. Back up before merge, then run grok inspect.',
         codexConfigTomlHint:
-          'Official Codex: wire_api = "responses" only; prefer env_key over experimental_bearer_token; supports_websockets = false for non-OpenAI gateways (Sub2API can still accept client WS and bridge to HTTP/SSE). Back up ~/.codex/config.toml before merge.',
+          'Official Codex: wire_api = "responses" only; prefer env_key over experimental_bearer_token; supports_websockets = false for non-OpenAI gateways (VSVE can still accept client WS and bridge to HTTP/SSE). Back up ~/.codex/config.toml before merge.',
         note:
           'Export GROK_MODELS_BASE_URL and XAI_API_KEY, save the full config.toml (endpoints/auth/models/session/features) as ~/.grok/config.toml, run grok inspect, then /model grok-4.5 (or grok-build-0.1 for coding).',
         noteWindows:
@@ -217,32 +227,32 @@ export default {
         claudeNote:
           'Choose one method: terminal env for this session, or ~/.claude/settings.json for persistence. Do not commit files that contain your API key.',
         codexNote:
-          'Export SUB2API_API_KEY, save config.toml under ~/.codex (mkdir -p ~/.codex). Prefer env_key auth; do not commit secrets.',
+          'Export VSVE_API_KEY, save config.toml under ~/.codex (mkdir -p ~/.codex). Prefer env_key auth; do not commit secrets.',
         codexNoteWindows:
-          'Set $env:SUB2API_API_KEY, save config.toml under %USERPROFILE%\\.codex. Prefer env_key auth; do not commit secrets.',
+          'Set $env:VSVE_API_KEY, save config.toml under %USERPROFILE%\\.codex. Prefer env_key auth; do not commit secrets.',
       },
       deepseek: {
         description: 'Configure Claude Code, Codex, or OpenCode through the current DeepSeek group.',
         codexDescription: 'Configure Codex with API key authentication through the current DeepSeek group.',
         codexConfigTomlHint: 'Save config.toml and restart Codex to load the remote catalog. In local file mode, also download the catalog to the configured path.',
-        codexNote: 'Export SUB2API_API_KEY before starting Codex. The downloaded catalog contains model metadata only, not your API key.',
+        codexNote: 'Export VSVE_API_KEY before starting Codex. The downloaded catalog contains model metadata only, not your API key.',
       },
       minimax: {
         description: 'Configure Claude Code, Codex, or OpenCode through the current MiniMax group.',
         codexDescription: 'Configure Codex with API key authentication through the current MiniMax group.',
         codexConfigTomlHint: 'Save config.toml and restart Codex to load the remote catalog. In local file mode, also download the catalog to the configured path.',
-        codexNote: 'Export SUB2API_API_KEY before starting Codex. The downloaded catalog contains model metadata only, not your API key.',
+        codexNote: 'Export VSVE_API_KEY before starting Codex. The downloaded catalog contains model metadata only, not your API key.',
       },
       composite: {
         description: 'Configure supported clients through the current Composite routing group.',
         codexDescription: 'Configure Codex with API key authentication and the complete model catalog for this Composite group.',
         codexConfigTomlHint: 'Save config.toml and restart Codex to load the remote catalog. In local file mode, also download the catalog to the configured path.',
-        codexNote: 'Export SUB2API_API_KEY before starting Codex. Model requests are routed by the selected catalog slug.',
+        codexNote: 'Export VSVE_API_KEY before starting Codex. Model requests are routed by the selected catalog slug.',
       },
       routedCodex: {
         description: 'Configure Codex with the complete model catalog for the current routed group.',
         configTomlHint: 'Save config.toml and restart Codex to load the remote catalog. In local file mode, also download the catalog to the configured path.',
-        note: 'Export SUB2API_API_KEY before starting Codex. The downloaded catalog contains model metadata only, not your API key.',
+        note: 'Export VSVE_API_KEY before starting Codex. The downloaded catalog contains model metadata only, not your API key.',
       },
       codexModelCatalog: {
         mode: 'Catalog source',
@@ -337,7 +347,10 @@ export default {
   // Usage
   usage: {
     title: 'Usage Records',
+    subtitle: 'Inspect per-request models, token breakdowns, latency, and billed cost',
     description: 'View and analyze your API usage history',
+    billingCurrencyHint: 'Actual billed amount',
+    avgDurationHint: 'Average end-to-end latency',
     costDetails: 'Cost Breakdown',
     tokenDetails: 'Token Breakdown',
     cacheTtlOverriddenHint: 'Cache TTL Override enabled',
@@ -953,9 +966,11 @@ export default {
     },
     avatar: {
       title: 'Profile Avatar',
-      description: 'Upload an avatar image. Static uploads are compressed to 20KB before saving.',
+      description: 'Choose a built-in avatar or upload a custom image (static uploads are compressed to 20KB).',
       uploadAction: 'Upload image',
-      uploadHint: 'Static uploads are compressed to 20KB when possible. GIF uploads must already be within 20KB.',
+      uploadHint: 'Pick any built-in avatar below or upload a custom image (static uploads auto-compress to 20KB).',
+      builtinTitle: 'Built-in Avatars',
+      randomAction: 'Randomize',
       uploadRequired: 'Upload an avatar image first',
       saveSuccess: 'Avatar updated',
       deleteSuccess: 'Avatar removed',
@@ -1040,12 +1055,23 @@ export default {
   errors: {
     somethingWentWrong: 'Something went wrong',
     pageNotFound: 'Page not found',
+    pageNotFoundDesc: 'The page you are looking for does not exist or has been moved.',
     unauthorized: 'Unauthorized',
     forbidden: 'Forbidden',
+    forbiddenDesc: 'You do not have permission to access this page. Contact an administrator or switch accounts.',
     serverError: 'Server error',
+    serverErrorDesc: 'Something went wrong on the server. Please try again later or return home.',
+    serviceUnavailable: 'Service unavailable',
+    serviceUnavailableDesc: 'The service is temporarily unavailable or under maintenance. Please refresh shortly.',
     networkError: 'Network error',
     timeout: 'Request timeout',
-    tryAgain: 'Please try again'
+    tryAgain: 'Please try again',
+    loadingTitle: 'Loading, please wait…',
+    loadingSubtitle: 'Preparing workspace resources',
+    loadingSlowHint: 'Slow connection detected, still loading resources…',
+    backHome: 'Back to Home',
+    retryLoad: 'Reload',
+    requestedPath: 'Requested path'
   },
 
   // Dates

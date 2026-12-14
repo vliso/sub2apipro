@@ -1,11 +1,11 @@
 <template>
   <div>
-    <label class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300">
+    <label class="mb-2.5 block text-xs font-semibold uppercase tracking-wider text-gray-900 dark:text-white">
       {{ t('payment.paymentMethod') }}
     </label>
     <div
       data-testid="payment-method-grid"
-      class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4"
+      class="grid grid-cols-1 gap-2.5 sm:grid-cols-2"
     >
       <button
         v-for="method in sortedMethods"
@@ -14,28 +14,52 @@
         :title="methodLabel(method)"
         :disabled="!method.available"
         :class="[
-          'relative flex h-[60px] min-w-0 flex-col items-center justify-center rounded-lg border px-3 transition-all',
+          'relative flex min-h-[64px] min-w-0 items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left transition-all',
           !method.available
-            ? 'cursor-not-allowed border-gray-200 bg-gray-50 opacity-50 dark:border-dark-700 dark:bg-dark-800/50'
+            ? 'cursor-not-allowed border-gray-200 bg-gray-50 opacity-50 dark:border-dark-800 dark:bg-dark-900/50'
             : selected === method.type
-              ? methodSelectedClass(method.type)
-              : 'border-gray-300 bg-white text-gray-700 hover:border-gray-400 dark:border-dark-600 dark:bg-dark-800 dark:text-gray-200 dark:hover:border-dark-500',
+              ? 'border-gray-950 bg-gray-50 shadow-[inset_0_0_0_1px_#09090b] dark:border-white dark:bg-dark-800 dark:shadow-[inset_0_0_0_1px_#ffffff]'
+              : 'border-gray-200 bg-white text-gray-700 hover:border-gray-400 dark:border-dark-700 dark:bg-dark-900 dark:text-dark-200 dark:hover:border-dark-500',
         ]"
         @click="method.available && emit('select', method.type)"
       >
-        <span class="flex w-full min-w-0 items-center justify-center gap-2">
-          <img :src="methodIcon(method.type)" :alt="methodLabel(method)" class="h-7 w-7 shrink-0 object-contain" />
-          <span class="flex min-w-0 flex-col items-start leading-none">
-            <span data-testid="payment-method-label" class="block w-full truncate text-base font-semibold">
+        <span class="flex min-w-0 items-center gap-3">
+          <span
+            class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-gray-200/80 bg-white p-1.5 dark:border-dark-700 dark:bg-dark-950"
+          >
+            <img :src="methodIcon(method.type)" :alt="methodLabel(method)" class="h-full w-full object-contain" />
+          </span>
+          <span class="flex min-w-0 flex-col leading-tight">
+            <span data-testid="payment-method-label" class="truncate text-sm font-semibold text-gray-900 dark:text-white">
               {{ methodLabel(method) }}
             </span>
             <span
               v-if="method.fee_rate > 0"
-              class="text-[10px] tracking-wide text-gray-500 dark:text-dark-400"
+              class="mt-0.5 font-mono text-[11px] text-gray-500 dark:text-dark-400"
             >
               {{ t('payment.fee') }} {{ method.fee_rate }}%
             </span>
+            <span
+              v-else
+              class="mt-0.5 text-[11px] text-gray-400 dark:text-dark-500"
+            >
+              0% {{ t('payment.fee') }}
+            </span>
           </span>
+        </span>
+
+        <!-- Selection Indicator Circle -->
+        <span
+          class="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition-colors"
+          :class="
+            selected === method.type
+              ? 'border-gray-950 bg-gray-950 text-white dark:border-white dark:bg-white dark:text-gray-950'
+              : 'border-gray-300 dark:border-dark-600'
+          "
+        >
+          <svg v-if="selected === method.type" class="h-2.5 w-2.5" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M2.5 6.5 5 9l4.5-6" />
+          </svg>
         </span>
       </button>
     </div>
@@ -96,13 +120,5 @@ function methodIcon(type: string): string {
 
 function methodLabel(method: PaymentMethodOption): string {
   return method.display_name || t(`payment.methods.${method.type}`, method.type)
-}
-
-function methodSelectedClass(type: string): string {
-  if (isBuiltInAlipayMethod(type)) return 'border-[#02A9F1] bg-blue-50 text-gray-900 shadow-sm dark:bg-blue-950 dark:text-gray-100'
-  if (isBuiltInWxpayMethod(type)) return 'border-[#09BB07] bg-green-50 text-gray-900 shadow-sm dark:bg-green-950 dark:text-gray-100'
-  if (type === 'stripe') return 'border-[#676BE5] bg-indigo-50 text-gray-900 shadow-sm dark:bg-indigo-950 dark:text-gray-100'
-  if (type === 'airwallex') return 'border-[#FF6B3D] bg-orange-50 text-gray-900 shadow-sm dark:border-[#FF8E3C] dark:bg-orange-950 dark:text-gray-100'
-  return 'border-primary-500 bg-primary-50 text-gray-900 shadow-sm dark:bg-primary-950 dark:text-gray-100'
 }
 </script>

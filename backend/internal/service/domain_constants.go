@@ -283,13 +283,26 @@ const (
 	SettingKeyTencentCaptchaCloudSecretKey = "tencent_captcha_cloud_secret_key"
 	SettingKeyTencentCaptchaRegion         = "tencent_captcha_region" // 站点："cn"|"intl"，决定前端 SDK 脚本与服务端接入点
 
-	// 阿里云验证码 2.0 设置（与 Turnstile、腾讯天御互斥，同一时间仅可启用一家）
+	// 阿里云验证码 2.0 设置（与 Turnstile、腾讯天御、极验 v4 互斥，同一时间仅可启用一家）
 	SettingKeyAliyunCaptchaEnabled         = "aliyun_captcha_enabled"           // 是否启用阿里云验证码
 	SettingKeyAliyunCaptchaAccessKeyID     = "aliyun_captcha_access_key_id"     // 阿里云 AccessKey ID
 	SettingKeyAliyunCaptchaAccessKeySecret = "aliyun_captcha_access_key_secret" // 阿里云 AccessKey Secret
 	SettingKeyAliyunCaptchaSceneID         = "aliyun_captcha_scene_id"          // 验证场景 ID（所有认证流程共用）
 	SettingKeyAliyunCaptchaPrefix          = "aliyun_captcha_prefix"            // 身份标，前端 SDK 初始化用
 	SettingKeyAliyunCaptchaRegion          = "aliyun_captcha_region"            // 地域："cn"|"sgp"，决定前端脚本区域与服务端接入点
+
+	// 极验行为验证第四代（GT4）设置（与 Turnstile、腾讯天御、阿里云互斥，同一时间仅可启用一家）
+	SettingKeyGeetestCaptchaEnabled = "geetest_captcha_enabled" // 是否启用极验行为验证 v4
+	SettingKeyGeetestCaptchaID      = "geetest_captcha_id"      // 极验 Captcha ID（前端公开）
+	SettingKeyGeetestCaptchaKey     = "geetest_captcha_key"     // 极验 Captcha Key（仅后端校验使用）
+	SettingKeyGeetestCaptchaProduct = "geetest_captcha_product" // 展现样式："float"|"popup"|"bind"，默认 float
+
+	// 极验一键认证（OneLogin H5）本机号码一键登录设置
+	SettingKeyGeetestOneLoginEnabled = "geetest_onelogin_enabled"  // 是否启用极验一键认证
+	SettingKeyGeetestOneLoginAppID   = "geetest_onelogin_app_id"   // 极验一键认证 App ID（前端公开）
+	SettingKeyGeetestOneLoginAppKey  = "geetest_onelogin_app_key"  // 极验一键认证 App Key（仅后端签名使用）
+	SettingKeyGeetestOneLoginAppName = "geetest_onelogin_app_name" // 运营商授权页展示的应用名称
+	SettingKeyGeetestOneLoginSDKURL  = "geetest_onelogin_sdk_url"  // 可选自定义 oneloginh5.js 地址
 
 	// API Key IP 访问控制设置
 	SettingKeyAPIKeyACLTrustForwardedIP = "api_key_acl_trust_forwarded_ip" // API Key IP 白/黑名单是否信任转发 IP
@@ -390,9 +403,36 @@ const (
 	SettingKeyGoogleOAuthRedirectURL         = "google_oauth_redirect_url"
 	SettingKeyGoogleOAuthFrontendRedirectURL = "google_oauth_frontend_redirect_url"
 
-	// OEM设置
-	SettingKeySiteName                    = "site_name"                     // 网站名称
-	SettingKeySiteLogo                    = "site_logo"                     // 网站Logo (base64)
+	// OEM 与 VSVE 品牌主题设置
+	DefaultSiteName                  = "VSVE"
+	DefaultSiteLogoLight             = "/brand/vsve-logo-light.png"
+	DefaultSiteLogoDark              = "/brand/vsve-logo-dark.png"
+	DefaultSiteFavicon               = "/favicon.ico"
+	DefaultThemeMode                 = "light" // light | dark | system
+	DefaultSiteCurrency              = "USD"   // 展示币种由 IsSupportedSiteCurrency 校验，底层账本始终按 USD 记账
+	DefaultSiteCurrencyRate          = 7.2     // 1 USD = ? CNY（仅展示换算汇率）
+	DefaultPasswordMinLength         = 8
+	DefaultPasswordMaxLength         = 20
+	DefaultVerifyCodeTTLMinutes      = 10
+	DefaultVerifyCodeCooldownSeconds = 60
+
+	SettingKeySiteName                    = "site_name"                     // 网站名称（默认 VSVE）
+	SettingKeySiteLogo                    = "site_logo"                     // 网站通用Logo (兼容历史配置)
+	SettingKeySiteLogoLight               = "site_logo_light"               // 浅色模式正方形 Logo
+	SettingKeySiteLogoDark                = "site_logo_dark"                // 深色模式正方形 Logo
+	SettingKeySiteFavicon                 = "site_favicon"                  // 浏览器标签页 Favicon 图标
+	SettingKeyDefaultThemeMode            = "default_theme_mode"            // 默认主题模式：light | dark | system
+	SettingKeySiteCurrency                = "site_currency"                 // 全站展示币种，见 IsSupportedSiteCurrency
+	SettingKeySiteCurrencyRate            = "site_currency_rate"            // 全站展示汇率（1 USD = ? CNY）
+	SettingKeyLoginAllowUsername          = "login_allow_username"          // 是否允许用户名或邮箱混合登录
+	SettingKeyPasswordMinLength           = "password_min_length"           // 注册/改密最小密码长度
+	SettingKeyPasswordMaxLength           = "password_max_length"           // 注册/改密最大密码长度
+	SettingKeyVerifyCodeTTLMinutes        = "verify_code_ttl_minutes"       // 邮箱验证码有效时长（分钟）
+	SettingKeyVerifyCodeCooldownSeconds   = "verify_code_cooldown_seconds"  // 获取邮箱验证码冷却时间（秒）
+	SettingKeyCaptchaOnLogin              = "captcha_on_login"              // 登录时是否要求真人验证
+	SettingKeyCaptchaOnSendCode           = "captcha_on_send_code"          // 发送邮箱验证码时是否要求真人验证
+	SettingKeyCaptchaOnRegister           = "captcha_on_register"           // 注册提交时是否要求真人验证
+	SettingKeyCaptchaOnResetPassword      = "captcha_on_reset_password"     // 重置密码时是否要求真人验证
 	SettingKeySiteSubtitle                = "site_subtitle"                 // 网站副标题
 	SettingKeyAPIBaseURL                  = "api_base_url"                  // API端点地址（用于客户端配置和导入）
 	SettingKeyContactInfo                 = "contact_info"                  // 客服联系方式
