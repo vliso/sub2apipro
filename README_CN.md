@@ -1,9 +1,5 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./frontend/public/brand/vsve-logo-dark.png" />
-    <source media="(prefers-color-scheme: light)" srcset="./frontend/public/brand/vsve-logo-light.png" />
-    <img alt="VSVE Logo" src="./frontend/public/brand/vsve-logo-light.png" width="84" />
-  </picture>
+  <img alt="VSVE Logo" src="./frontend/public/brand/vsve-logo-light.png" width="88" />
 </p>
 
 <h1 align="center">VSVE（<code>sub2apipro</code>）</h1>
@@ -58,18 +54,38 @@
 
 ### 方式一：宝塔面板极简单容器部署与一键更新（推荐，零 `.env`、零手工密钥）
 
-镜像内置 **VSVE + PostgreSQL 17 + Redis**，首次启动自动生成并持久化 `JWT_SECRET` / `TOTP_ENCRYPTION_KEY` 到 `/data/app/.secrets`，所有数据集中在一个目录，**迁移只需打包一个文件夹，更新只需在宝塔点一下更新镜像**。
+镜像采用 **All-in-One 智能单容器架构**，内置 **VSVE + PostgreSQL 17 + Redis**，首次启动自动生成并持久化 `JWT_SECRET` / `TOTP_ENCRYPTION_KEY` / `POSTGRES_PASSWORD` 到 `/data/app/.secrets`，所有数据集中在宿主机单个目录，**迁移只需打包一个文件夹，更新只需在宝塔点一下更新镜像**。
 
-1. **在宝塔添加 GitHub 私有镜像仓库认证（仅首次）**
-   - 登录 GitHub → `Settings → Developer settings → Personal access tokens → Tokens (classic)` → 生成勾选 **`read:packages`** 权限的 Token。
-   - 登录宝塔面板 → **Docker → 仓库 → 添加仓库**：
-     - 仓库地址：`ghcr.io`
-     - 仓库名：`sub2apipro`
-     - 用户名：`vliso`（你的 GitHub 用户名）
-     - 密码：上面生成的 GitHub PAT
-     - 命名空间：`vliso`
-2. **在宝塔 UI 直接粘贴 11 行编排并启动（无需上传压缩包、无需 `.env`）**
-   - 进入宝塔 **Docker → 容器编排 → 添加容器编排 → 编辑**，直接粘贴以下内容（只需改管理员邮箱和密码），点确定即可运行：
+#### 第 1 步：生成 GitHub 访问令牌（PAT）
+1. 登录 GitHub，打开令牌创建页：https://github.com/settings/tokens/new （或 `Settings → Developer settings → Personal access tokens → Tokens (classic) → Generate new token (classic)`）。
+2. 权限必须勾选 **`read:packages`（读取：包）**（不勾无法拉取私有镜像）；如需后台检测更新可顺手勾选 **`repo`（仓库）**，生成后立刻复制保存 `ghp_...` 令牌：
+
+![GitHub 生成 Classic PAT 权限勾选示意](./docs/screenshots/baota/01-github-pat-scopes.jpg)
+
+#### 第 2 步：在宝塔添加私有仓库并完成系统 Docker 登录（必看避坑！）
+1. **添加宝塔仓库**：打开宝塔面板 **Docker → 仓库 → 添加仓库**，按下方填写（`命名空间` 填你的 GitHub 小写用户名，如 `vliso`）：
+
+![宝塔 Docker 添加 GHCR 私有仓库界面](./docs/screenshots/baota/02-baota-add-registry.png)
+
+2. **关键必做 — 宝塔终端登录系统 Docker**：
+   > 宝塔 UI 里添加的「仓库」仅存储在宝塔自身配置中，而 **容器编排（Docker Compose）** 读取的是系统 `/root/.docker/config.json`。**如果不执行下面这行命令，容器编排拉取镜像会报 `unauthorized`！**
+
+   打开宝塔左侧 **「终端」**，执行（将 `vliso` 替换为你的 GitHub 用户名）：
+   ```bash
+   docker login ghcr.io -u vliso
+   ```
+   提示 `Password:` 时粘贴真实 `ghp_...` 令牌并回车（Linux 输密码不显示星号属正常现象），看到 **`Login Succeeded`** 即永久生效：
+
+![宝塔终端执行 docker login ghcr.io 登录成功示意](./docs/screenshots/baota/03-baota-terminal-docker-login.png)
+
+3. *（可选验证）* 在宝塔 **Docker → 本地镜像 → 从仓库中拉取** 填 `sub2apipro:latest` 测试拉取（**拉取后勿点右侧「创建容器」，直接走第 3 步容器编排**）：
+
+![宝塔拉取私有镜像弹窗](./docs/screenshots/baota/04-baota-pull-image.png)
+
+![宝塔本地镜像列表确认已拉取成功](./docs/screenshots/baota/05-baota-local-images.png)
+
+#### 第 3 步：在宝塔「容器编排」粘贴模板一键启动（无需上传压缩包、无需 `.env`）
+1. 打开宝塔 **Docker → 容器编排 → 添加容器编排**，编排名称填 `sub2apipro`，**来源选「编辑」**，下方 `.env内容` 留空，粘贴以下模板（仅需修改最后两行邮箱与密码）点 **确定**：
    ```yaml
    services:
      sub2apipro:
@@ -95,24 +111,36 @@
          # 管理员密码（仅首次启动生效；8～72 位，建议英文+数字，勿用中文/空格/$；留空则自动生成）
          - ADMIN_PASSWORD=管理员密码
    ```
-   - **如果留空了账号或密码，怎么查看自动生成的初始账号密码？**
-     打开宝塔左侧 **「终端」**（或 SSH），直接输入这一行命令：
-     ```bash
-     docker logs sub2apipro 2>&1 | grep "Generated admin"
-     ```
-     终端会输出两行，**冒号后面的内容**就是你的管理员账号和密码：
-     ```text
-     Generated admin email (login username): admin-xxxxxx@sub2api.local   <-- 管理员账号
-     Generated admin password (one-time):    xxxxxxxxxxxxxxxxxxxxxxxx     <-- 管理员密码
-     ```
-     > 也可以在宝塔 **Docker → 容器** 找到 `sub2apipro`，点右侧 **「日志」** 直接查看同样两行。
-   - **单目录持久化**：全部数据（应用数据、自动生成的密钥、PostgreSQL、Redis）均保存在 `/www/wwwroot/sub2apipro` 单个目录中。
-   - **外置数据库扩展**：如需连接外部 PostgreSQL / Redis，只需在 `environment` 中补充 `DATABASE_HOST` / `REDIS_HOST`，容器会自动跳过内置库并直连外部集群。
-3. **后续在宝塔 UI 一键更新与极简迁移**
-   - **更新**：推送新版本标签待 GitHub Actions 完成后，在宝塔 **Docker → 容器编排** 点 **「更新 / 拉取最新镜像并重建」**，容器会自动优雅落盘停库并拉起新版本，数据零丢失。
-   - **迁移**：打包 `/www/wwwroot/sub2apipro` 这一个文件夹拷到新服务器，粘贴同样 11 行 YAML 启动即可原样恢复。
-4. **配置宝塔站点 HTTPS 反向代理**
-   - 宝塔 **网站 → 添加站点**（绑定你的域名并申请 Let's Encrypt 证书），添加反向代理至 `http://127.0.0.1:8080`，在反代配置中补充 `proxy_buffering off;` 与 `proxy_read_timeout 600s;`（确保 AI 流式输出不卡顿）。
+2. **如果留空了账号或密码，一行命令查看自动生成的初始账号密码**：
+   打开宝塔左侧 **「终端」**，粘贴执行：
+   ```bash
+   docker logs sub2apipro 2>&1 | grep "Generated admin"
+   ```
+   输出结果里 **冒号后面** 就是你的管理员账号和密码：
+   ```text
+   Generated admin email (login username): admin-xxxxxx@sub2api.local   <-- 管理员账号
+   Generated admin password (one-time):    xxxxxxxxxxxxxxxxxxxxxxxx     <-- 管理员密码
+   ```
+   > 也可在宝塔 **Docker → 容器** 找到 `sub2apipro`，点右侧 **「日志」** 查看同样两行。
+
+#### 第 4 步：宝塔「反代容器」一步绑定域名与 HTTPS
+1. 打开宝塔 **Docker → 网站 → 创建网站 → 反代容器**，填入域名，容器选 **`sub2apipro`**、端口选 **`8080`**，点 **确认** 一步到位：
+
+![宝塔 Docker 网站反代容器一键绑定域名](./docs/screenshots/baota/06-baota-reverse-proxy-container.png)
+
+2. 进该站点 **SSL** 申请 Let's Encrypt 免费证书并开启 **强制 HTTPS**。
+3. 进该站点 **配置文件**，在反代 `location` 块中补充以下 3 行后保存（防止 AI 流式输出卡顿）：
+   ```nginx
+   proxy_buffering off;
+   proxy_read_timeout 600s;
+   client_max_body_size 256m;
+   ```
+
+#### 日常运维：一键更新、极简迁移与外置库扩展
+- **一键更新**：推送新版本标签待 GitHub Actions 完成后，在宝塔 **Docker → 容器编排** 点 **「更新 / 拉取最新镜像并重建」**，容器优雅落盘停库后无缝启动新版本，数据零丢失。
+- **极简迁移**：停止容器 → 打包 `/www/wwwroot/sub2apipro` 这 **1 个目录**拷到新服务器 → 执行一次 `docker login ghcr.io -u <用户名>` → 贴同样 YAML 启动即可原样复活。
+- **外置数据库扩展**：如需连接外部 PostgreSQL / Redis，只需在 `environment` 中补充 `DATABASE_HOST` / `REDIS_HOST`，容器会自动跳过内置库并直连外部集群。
+- **常见报错速查**：详见 **[deploy/MANUAL_DEPLOY.md](./deploy/MANUAL_DEPLOY.md)**。
 
 ---
 

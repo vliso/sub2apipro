@@ -1,12 +1,16 @@
+<p align="center">
+  <img alt="VSVE Logo" src="../frontend/public/brand/vsve-logo-light.png" width="80" />
+</p>
+
 # VSVE (`sub2apipro`) v2.1.0 手动部署与宝塔更新教程 / Manual Deployment Guide
 
-> **独立版本说明**：`sub2apipro` v2.1.0 默认使用独立的容器名（`sub2apipro`）、数据卷（`sub2apipro_*`）、数据库名（`sub2apipro`）与网络（`sub2apipro-network`），与原版或其它实例完全隔离，可安全独立部署与升级。
+> **独立版本说明**：`sub2apipro` v2.1.0 默认采用 **All-in-One 智能单容器架构**（内置 VSVE + PostgreSQL 17 + Redis，零 `.env`、零手工密钥、单目录 `/data` 持久化），同时支持通过 `DATABASE_HOST` / `REDIS_HOST` 自动切换至外部独立数据库与 Redis 集群。
 
 ---
 
 ## 目录 / Table of Contents
-1. [方式一：宝塔 UI 面板 Docker 编排部署与一键更新（推荐）](#1-方式一宝塔-ui-面板-docker-编排部署与一键更新推荐)
-2. [方式二：标准 Docker Compose 命令行部署](#2-方式二标准-docker-compose-命令行部署)
+1. [方式一：宝塔 UI 面板极简单容器部署与一键更新（推荐，含实操截图）](#1-方式一宝塔-ui-面板极简单容器部署与一键更新推荐含实操截图)
+2. [方式二：标准多容器 Docker Compose 命令行部署](#2-方式二标准多容器-docker-compose-命令行部署)
 3. [方式三：Linux 单文件二进制 + Systemd 手动部署](#3-方式三linux-单文件二进制--systemd-手动部署)
 4. [方式四：从源码手动编译与构建私有镜像](#4-方式四从源码手动编译与构建私有镜像)
 5. [必改安全配置清单与备份恢复](#5-必改安全配置清单与备份恢复)
@@ -14,93 +18,123 @@
 
 ---
 
-## 1. 方式一：宝塔 UI 面板 Docker 编排部署与一键更新（推荐）
+## 1. 方式一：宝塔 UI 面板极简单容器部署与一键更新（推荐，含实操截图）
 
-### 步骤 1：在 GitHub 私有仓库发布镜像
-将代码推送到你的 GitHub 私有仓库 `https://github.com/<OWNER>/sub2apipro` 后，推送 `v2.1.0` 标签：
-```bash
-git tag -a v2.1.0 -m "VSVE (sub2apipro) v2.1.0"
-git push origin v2.1.0
-```
-GitHub Actions 会自动编译 `linux/amd64` + `linux/arm64` 双架构镜像并推送至：
-- `ghcr.io/<owner>/sub2apipro:2.1.0`
-- `ghcr.io/<owner>/sub2apipro:latest`
+### 步骤 1：生成 GitHub 访问令牌（PAT，仅首次）
+1. 登录 GitHub，打开令牌创建页：https://github.com/settings/tokens/new
+   （路径：右上角头像 → **Settings → Developer settings → Personal access tokens → Tokens (classic) → Generate new token (classic)**）
+2. 勾选权限：
+   - ✅ **`read:packages`（读取：包）** —— **必选！** 不勾无法拉取 `ghcr.io` 私有镜像
+   - ✅ **`repo`（仓库）** —— 可选，如需在后台开启私有仓库版本更新提示可顺手勾选
+3. 点击底部 **Generate token**，立即复制保存这串以 `ghp_` 开头的令牌（关闭页面后无法再次查看明文）。
 
-### 步骤 2：在宝塔面板配置 GHCR 私有镜像拉取凭据（仅首次）
-1. 在 GitHub 右上角头像 → **Settings → Developer settings → Personal access tokens → Tokens (classic)** → **Generate new token**，勾选 **`read:packages`**，复制生成的 `ghp_...` Token。
-2. 打开宝塔面板 → **Docker → 仓库 → 添加仓库**：
-   - **仓库名称**：`GHCR-sub2apipro`
+![GitHub 生成 Classic PAT 权限勾选示意](../docs/screenshots/baota/01-github-pat-scopes.jpg)
+
+### 步骤 2：在宝塔添加私有仓库并登录系统 Docker（必看避坑！）
+1. **在宝塔 UI 添加仓库**：打开宝塔面板 **Docker → 仓库 → 添加仓库**：
    - **仓库地址**：`ghcr.io`
-   - **用户名**：你的 GitHub 用户名
-   - **密码**：刚才生成的 GitHub PAT
+   - **仓库名**：`sub2apipro`（仅用于列表显示）
+   - **用户**：`vliso`（你的 GitHub 小写用户名）
+   - **密码**：步骤 1 生成的 `ghp_...` 令牌
+   - **命名空间**：`vliso`（你的 GitHub 小写用户名）
+   - **备注**：`GHCR-sub2apipro`
 
-### 步骤 3：上传部署包并填写 `.env`
-1. 在服务器创建独立目录并解压 `sub2apipro_2.1.0_docker_deploy.tar.gz`：
-   ```bash
-   mkdir -p /opt/sub2apipro && cd /opt/sub2apipro
-   tar -xzf sub2apipro_2.1.0_docker_deploy.tar.gz --strip-components=1
-   cp .env.example .env && chmod 600 .env
-   ```
-2. 生成随机高熵密钥：
-   ```bash
-   openssl rand -hex 32   # 用于 JWT_SECRET
-   openssl rand -hex 32   # 用于 TOTP_ENCRYPTION_KEY
-   openssl rand -base64 24 # 用于 POSTGRES_PASSWORD / REDIS_PASSWORD
-   ```
-3. 编辑 `/opt/sub2apipro/.env`，重点修改：
-   ```dotenv
-   IMAGE_REPO=ghcr.io/<你的GitHub小写用户名>/sub2apipro
-   IMAGE_TAG=latest
-   BIND_HOST=127.0.0.1
-   SERVER_PORT=8080
-   POSTGRES_USER=sub2apipro
-   POSTGRES_DB=sub2apipro
-   POSTGRES_PASSWORD=<强密码>
-   REDIS_PASSWORD=<强密码>
-   JWT_SECRET=<64位十六进制密钥>
-   TOTP_ENCRYPTION_KEY=<64位十六进制密钥>
-   ADMIN_EMAIL=admin@yourdomain.com
-   ADMIN_PASSWORD=<管理员强密码>
-   # 可选：后台检查私有仓库新版本提示
-   UPDATE_GITHUB_REPO=<你的GitHub用户名>/sub2apipro
-   UPDATE_GITHUB_TOKEN=<具备私有仓库只读权限的 PAT>
-   ```
+![宝塔 Docker 添加 GHCR 私有仓库界面](../docs/screenshots/baota/02-baota-add-registry.png)
 
-### 步骤 4：在宝塔 UI 启动编排
-1. 打开宝塔面板 → **Docker → 编排 → 添加编排**。
-2. 编排名称填 `sub2apipro`，导入 `/opt/sub2apipro/docker-compose.bt.yml`（宝塔会自动识别同目录 `.env`），点击确定启动。
-3. 验证健康检查：
-   ```bash
-   curl -s http://127.0.0.1:8080/health
-   # 预期返回: {"status":"ok"}
-   ```
+2. **关键必做 — 在宝塔「终端」执行系统 Docker 登录**：
+   > ⚠️ **常见坑提示**：宝塔 UI 里添加的「仓库」仅保存在宝塔自身配置中，而 **「容器编排（Docker Compose）」** 拉取和更新镜像时读取的是系统 `/root/.docker/config.json`。**如果不执行下面命令，容器编排会报 `unauthorized`！**
 
-### 步骤 5：配置宝塔 Nginx 站点 HTTPS 反向代理（关键：关闭流式缓冲）
-1. 宝塔 **网站 → 添加站点**，绑定域名并申请 SSL 证书。
-2. 参考 `baota/http.conf` 和 `baota/site.conf` 合并反向代理配置，确保包含以下核心指令（否则 Playground 和 API 的 SSE 流式响应会卡顿）：
+   打开宝塔左侧 **「终端」**，执行一次（将 `vliso` 替换为你的 GitHub 用户名）：
+   ```bash
+   docker login ghcr.io -u vliso
+   ```
+   提示 `Password:` 时粘贴真实 `ghp_...` 令牌再按回车（Linux 终端输入密码**不显示星号属正常现象**）。看到 **`Login Succeeded`** 即永久生效：
+
+![宝塔终端执行 docker login ghcr.io 登录成功示意](../docs/screenshots/baota/03-baota-terminal-docker-login.png)
+
+3. *（可选验证）* 可在宝塔 **Docker → 本地镜像 → 从仓库中拉取** 填 `sub2apipro:latest` 验证拉取（**拉取后请勿点右侧「创建容器」，直接进入步骤 3 用容器编排启动**）：
+
+![宝塔拉取私有镜像弹窗](../docs/screenshots/baota/04-baota-pull-image.png)
+
+![宝塔本地镜像列表确认已拉取成功](../docs/screenshots/baota/05-baota-local-images.png)
+
+### 步骤 3：在宝塔「容器编排」粘贴极简模板一键启动
+1. 打开宝塔 **Docker → 容器编排 → 添加容器编排**：
+   - **编排名称**：`sub2apipro`
+   - **来源**：选择 **「编辑」**（无需上传任何文件，下方 `.env内容` 保持空白）
+   - **compose内容**：粘贴以下模板，修改最后两行邮箱与密码（或留空自动生成），点击 **确定**：
+
+```yaml
+services:
+  sub2apipro:
+    image: ghcr.io/vliso/sub2apipro:latest
+    container_name: sub2apipro
+    pull_policy: always
+    restart: unless-stopped
+
+    ports:
+      # 默认仅本机监听，供宝塔反代；如需 IP 直连改为 "8080:8080"
+      - "127.0.0.1:8080:8080"
+
+    volumes:
+      # 全部数据（应用/密钥/数据库/Redis）存放在此目录，冒号后 :/data 勿改
+      - /www/wwwroot/sub2apipro:/data
+
+    environment:
+      - TZ=Asia/Shanghai
+
+      # 管理员邮箱（仅首次启动生效；须含 @ 邮箱格式，不可填纯用户名/中文/空格；留空则自动生成）
+      - ADMIN_EMAIL=管理员邮箱
+
+      # 管理员密码（仅首次启动生效；8～72 位，建议英文+数字，勿用中文/空格/$；留空则自动生成）
+      - ADMIN_PASSWORD=管理员密码
+```
+
+2. **如果留空了账号或密码，一行命令查看自动生成的初始账号密码**：
+   打开宝塔左侧 **「终端」**，粘贴执行：
+   ```bash
+   docker logs sub2apipro 2>&1 | grep "Generated admin"
+   ```
+   终端会输出两行，**冒号后面**即为管理员账号和密码：
+   ```text
+   Generated admin email (login username): admin-xxxxxx@sub2api.local   <-- 管理员账号
+   Generated admin password (one-time):    xxxxxxxxxxxxxxxxxxxxxxxx     <-- 管理员密码
+   ```
+   > 也可在宝塔 **Docker → 容器** 找到 `sub2apipro`，点击右侧 **「日志」** 查看同样两行。
+
+### 步骤 4：宝塔「反代容器」一步绑定域名与 HTTPS
+1. 打开宝塔 **Docker → 网站 → 创建网站 → 反代容器**：
+   - **域名**：填入你的业务域名（需提前在 DNS 解析到服务器 IP）
+   - **容器**：选择 **`sub2apipro`**
+   - **端口**：选择 **`8080`**
+   - 点击绿色 **「确认」** 一步完成建站与反代：
+
+![宝塔 Docker 网站反代容器一键绑定域名](../docs/screenshots/baota/06-baota-reverse-proxy-container.png)
+
+2. 进该站点设置 → **SSL** → 申请 Let's Encrypt 免费证书并开启 **强制 HTTPS**。
+3. 进该站点 **配置文件**，在反代 `location` 块中补充以下 3 行后保存（防止 AI 对话 SSE 流式输出卡顿）：
    ```nginx
-   proxy_http_version 1.1;
-   proxy_set_header Host $host;
-   proxy_set_header X-Real-IP $remote_addr;
-   proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-   proxy_set_header X-Forwarded-Proto $scheme;
-   proxy_set_header Upgrade $http_upgrade;
-   proxy_set_header Connection $vsve_connection;
    proxy_buffering off;
-   proxy_cache off;
    proxy_read_timeout 600s;
-   proxy_send_timeout 600s;
+   client_max_body_size 256m;
    ```
 
-### 步骤 6：后续在宝塔 UI 面板直接更新镜像
-以后你每发布一个新版本（例如 `v2.2.0`）：
-1. 推送新标签 `git tag -a v2.2.0 -m "..." && git push origin v2.2.0`，等待 GitHub Actions 构建推送完成。
-2. 在宝塔面板 **Docker → 编排** 中找到 `sub2apipro`，点击 **「更新镜像 / 拉取并重建」**（或在容器列表中点击 **「更新镜像」**）。
-3. 宝塔会自动拉取最新 `ghcr.io/<owner>/sub2apipro:latest` 并平滑重启，`/opt/sub2apipro/data`、`postgres_data`、`redis_data` 数据全部保留且数据库自动执行增量迁移。
+### 步骤 5：日常运维 — 一键更新、单目录迁移与常见报错速查
+- **一键更新镜像**：推送新版本标签待 GitHub Actions 绿灯后，在宝塔 **Docker → 容器编排** 点 `sub2apipro` 右侧 **「更新 / 拉取最新镜像并重建」**。容器会自动优雅关闭应用 → Redis 落盘 → PostgreSQL 停库，再用新镜像秒启，`/www/wwwroot/sub2apipro` 下全部数据与密钥零丢失。
+- **整机极简迁移**：在旧服务器先停止 `sub2apipro` 容器 → 将 `/www/wwwroot/sub2apipro` 这 **1 个目录**打包下载 → 解压到新服务器同路径 → 执行一次 `docker login ghcr.io -u <用户名>` → 贴同样 YAML 启动即可原样恢复。
+- **常见报错速查表**：
+
+| 现象 / 报错信息 | 原因 | 解决方法 |
+| :--- | :--- | :--- |
+| `Head .../manifests/latest: unauthorized` | 仅在宝塔 UI 添加了仓库，未写入系统 Docker 登录态 | 在宝塔「终端」执行一次 `docker login ghcr.io -u <用户名>` 并粘贴真实 PAT |
+| `denied: denied` | 令牌未勾选 `read:packages`，或粘贴了占位文字/多余空格 | 检查令牌权限含 `read:packages`，重新执行 `docker login ghcr.io -u <用户名>` |
+| `invalid admin email` | `ADMIN_EMAIL` 填了不带 `@` 的纯用户名（如 `admin`） | 改成合法邮箱格式（如 `xxx@qq.com`）或直接删掉该行自动生成 |
+| `invalid admin password` | 密码长度不足 8 位或超过 72 字节 | 设置 8～72 位英文+数字密码，避免使用 `$`、中文或空格 |
+| `address already in use` | 宿主机 8080 端口被其他服务占用 | 只修改端口映射冒号左侧的宿主机端口，如 `"127.0.0.1:18080:8080"` |
 
 ---
 
-## 2. 方式二：标准 Docker Compose 命令行部署
+## 2. 方式二：标准多容器 Docker Compose 命令行部署
 
 ```bash
 # 1. 解压部署包

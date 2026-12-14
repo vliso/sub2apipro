@@ -1,9 +1,5 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./frontend/public/brand/vsve-logo-dark.png" />
-    <source media="(prefers-color-scheme: light)" srcset="./frontend/public/brand/vsve-logo-light.png" />
-    <img alt="VSVE Logo" src="./frontend/public/brand/vsve-logo-light.png" width="84" />
-  </picture>
+  <img alt="VSVE Logo" src="./frontend/public/brand/vsve-logo-light.png" width="88" />
 </p>
 
 <h1 align="center">VSVE (<code>sub2apipro</code>)</h1>
@@ -58,14 +54,33 @@ Each release ships complete archives for every deployment scenario plus SHA-256 
 
 ### Method A: All-in-One Single-Container (Recommended — Zero `.env`, Baota Panel 1-Click Update)
 
-The container image bundles **VSVE + embedded PostgreSQL 17 + embedded Redis** and automatically generates & persists `JWT_SECRET` and `TOTP_ENCRYPTION_KEY` in `/data/app/.secrets` on first run. All state lives in one mounted folder (`/data`).
+The container image bundles **VSVE + embedded PostgreSQL 17 + embedded Redis** and automatically generates & persists `JWT_SECRET`, `TOTP_ENCRYPTION_KEY`, and `POSTGRES_PASSWORD` in `/data/app/.secrets` on first run. All state lives in one mounted folder (`/data`).
 
-1. **Add Private GHCR Registry in Baota UI** (first time only):
-   - Open Baota Panel → **Docker → Registry (仓库) → Add Registry**:
-     - Registry URL: `ghcr.io`
-     - Username & Namespace: `vliso` (your GitHub username)
-     - Password: a GitHub Personal Access Token (classic) with `read:packages` scope.
-2. **Paste 11-Line Compose in Baota UI (`Docker → Compose → Edit`)**:
+1. **Create a GitHub Personal Access Token (PAT)** (first time only):
+   - Open https://github.com/settings/tokens/new (`Tokens (classic)`) and check **`read:packages`** (required to pull private GHCR images; optionally check `repo` for private release update checks).
+
+   ![GitHub Classic PAT Scopes](./docs/screenshots/baota/01-github-pat-scopes.jpg)
+
+2. **Add Private GHCR Registry in Baota UI & Login via Terminal**:
+   - Open Baota Panel → **Docker → Registry (仓库) → Add Registry**: set URL `ghcr.io`, Username & Namespace `vliso` (your GitHub username), Password `<your-ghp-token>`.
+
+   ![Baota Add GHCR Registry](./docs/screenshots/baota/02-baota-add-registry.png)
+
+   - **Important (avoids `unauthorized` in Compose)**: Baota's UI registry credentials are not always synced to `/root/.docker/config.json`. Open Baota **Terminal** and run once:
+     ```bash
+     docker login ghcr.io -u vliso
+     ```
+     Paste your `ghp_...` PAT when prompted for `Password:` (input is hidden on Linux) until you see **`Login Succeeded`**:
+
+   ![Baota Terminal Docker Login](./docs/screenshots/baota/03-baota-terminal-docker-login.png)
+
+   - *(Optional)* Test pulling `sub2apipro:latest` in Baota **Local Images → Pull from Registry** (do not click "Create Container" — proceed to Step 3 Compose):
+
+   ![Baota Pull Image Modal](./docs/screenshots/baota/04-baota-pull-image.png)
+
+   ![Baota Local Images List](./docs/screenshots/baota/05-baota-local-images.png)
+
+3. **Paste Compose YAML in Baota UI (`Docker → Compose → Edit`)**:
    ```yaml
    services:
      sub2apipro:
@@ -99,11 +114,16 @@ The container image bundles **VSVE + embedded PostgreSQL 17 + embedded Redis** a
      Generated admin email (login username): admin-xxxxxx@sub2api.local   <-- Admin email
      Generated admin password (one-time):    xxxxxxxxxxxxxxxxxxxxxxxx     <-- Admin password
      ```
+
+4. **Bind Domain & HTTPS via Baota Reverse Proxy Container**:
+   - Open Baota **Docker → Website → Create Site → Reverse Proxy Container (反代容器)**, enter your domain, select container **`sub2apipro`** and port **`8080`**:
+
+   ![Baota Reverse Proxy Container](./docs/screenshots/baota/06-baota-reverse-proxy-container.png)
+
+   - Enable Let's Encrypt **SSL** (Force HTTPS), and add `proxy_buffering off;`, `proxy_read_timeout 600s;`, and `client_max_body_size 256m;` in the site's Nginx config for smooth AI SSE streaming.
    - **Upgrade**: click **Update / Pull & Rebuild** in Baota UI — graceful shutdown flushes Redis & PostgreSQL cleanly with zero data loss.
-   - **Migration**: archive `/www/wwwroot/sub2apipro`, move to any new server, paste the same YAML, done.
+   - **Migration**: archive `/www/wwwroot/sub2apipro`, move to any new server, run `docker login ghcr.io`, paste the same YAML, done.
    - **External DB/Redis**: set `DATABASE_HOST` and/or `REDIS_HOST` to automatically bypass the embedded instances.
-3. **Configure HTTPS Reverse Proxy**:
-   - Create a site in Baota, enable SSL, proxy to `http://127.0.0.1:8080`, and add `proxy_buffering off;` + `proxy_read_timeout 600s;` for SSE streaming.
 
 ### Method B: Standard Docker Compose (CLI)
 
