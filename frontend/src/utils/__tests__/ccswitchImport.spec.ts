@@ -48,8 +48,12 @@ describe('ccswitchImport utils', () => {
     expect(params.get('endpoint')).toBe(endpoint)
     expect(params.get('model')).toBe(OPENAI_CC_SWITCH_CODEX_MODEL)
     expect(atob(params.get('usageScript') || '')).toBe(baseInput.usageScript)
-    const payload = JSON.parse(atob(params.get('config') || '')) as { config: string }
+    const payload = JSON.parse(atob(params.get('config') || '')) as {
+      auth?: { OPENAI_API_KEY?: string }
+      config: string
+    }
     expect(params.get('configFormat')).toBe('json')
+    expect(payload.auth?.OPENAI_API_KEY).toBe('sk-test')
     expect(payload.config).toContain(`base_url = "${endpoint}"`)
     expect(payload.config).toContain(`model = "${OPENAI_CC_SWITCH_CODEX_MODEL}"`)
     expect(payload.config.split('[model_providers.')[0]).toContain('web_search = "live"')
@@ -129,6 +133,101 @@ describe('ccswitchImport utils', () => {
     expect(params.get('endpoint')).toBe(`${baseInput.baseUrl}/antigravity`)
     expect(params.has('model')).toBe(false)
     expect(params.has('config')).toBe(false)
+    expect(params.has('configFormat')).toBe(false)
+  })
+
+  it('strips /v1 from homepage and native endpoints when api_base_url includes /v1', () => {
+    const claudeParams = paramsFromDeeplink(
+      buildCcSwitchImportDeeplink({
+        ...baseInput,
+        baseUrl: 'https://open.vsve.cn/v1',
+        platform: 'anthropic',
+        clientType: 'claude',
+        enabled: true,
+        iconUrl: 'https://open.vsve.cn/brand/vsve-logo-light.png'
+      })
+    )
+    expect(claudeParams.get('app')).toBe('claude')
+    expect(claudeParams.get('homepage')).toBe('https://open.vsve.cn')
+    expect(claudeParams.get('endpoint')).toBe('https://open.vsve.cn')
+    expect(claudeParams.get('enabled')).toBe('true')
+    expect(claudeParams.get('iconUrl')).toBe('https://open.vsve.cn/brand/vsve-logo-light.png')
+    expect(claudeParams.has('configFormat')).toBe(false)
+
+    const geminiParams = paramsFromDeeplink(
+      buildCcSwitchImportDeeplink({
+        ...baseInput,
+        baseUrl: 'https://open.vsve.cn/v1',
+        platform: 'gemini',
+        clientType: 'gemini'
+      })
+    )
+    expect(geminiParams.get('endpoint')).toBe('https://open.vsve.cn')
+
+    const agyParams = paramsFromDeeplink(
+      buildCcSwitchImportDeeplink({
+        ...baseInput,
+        baseUrl: 'https://open.vsve.cn/v1',
+        platform: 'antigravity',
+        clientType: 'claude'
+      })
+    )
+    expect(agyParams.get('endpoint')).toBe('https://open.vsve.cn/antigravity')
+  })
+
+  it('supports DeepSeek imports on both legacy CC Switch (claude) and v4.0.26+ (dsh)', () => {
+    const legacyClaude = paramsFromDeeplink(
+      buildCcSwitchImportDeeplink({
+        ...baseInput,
+        baseUrl: 'https://open.vsve.cn/v1',
+        platform: 'deepseek',
+        clientType: 'claude',
+        providerName: 'VSVE - DeepSeek',
+        enabled: true
+      })
+    )
+    expect(legacyClaude.get('app')).toBe('claude')
+    expect(legacyClaude.get('endpoint')).toBe('https://open.vsve.cn')
+    expect(legacyClaude.get('model')).toBe('deepseek-chat')
+    expect(legacyClaude.get('haikuModel')).toBe('deepseek-chat')
+    expect(legacyClaude.get('sonnetModel')).toBe('deepseek-chat')
+    expect(legacyClaude.get('opusModel')).toBe('deepseek-chat')
+    expect(legacyClaude.get('usageEnabled')).toBe('true')
+
+    const dshNew = paramsFromDeeplink(
+      buildCcSwitchImportDeeplink({
+        ...baseInput,
+        baseUrl: 'https://open.vsve.cn',
+        platform: 'deepseek',
+        clientType: 'dsh',
+        providerName: 'VSVE - DeepSeek',
+        enabled: true
+      })
+    )
+    expect(dshNew.get('app')).toBe('dsh')
+    expect(dshNew.get('endpoint')).toBe('https://open.vsve.cn/v1')
+    expect(dshNew.get('model')).toBe('deepseek-chat')
+    expect(dshNew.get('apiFormat')).toBe('openai_chat')
+    expect(dshNew.get('enabled')).toBe('true')
+  })
+
+  it('omits iconUrl when origin is non-HTTPS, localhost, or IP address', () => {
+    for (const badIcon of [
+      'http://open.vsve.cn/brand/vsve-logo-light.png',
+      'https://localhost/brand/vsve-logo-light.png',
+      'https://127.0.0.1/brand/vsve-logo-light.png',
+      'https://108.186.168.102/brand/vsve-logo-light.png'
+    ]) {
+      const params = paramsFromDeeplink(
+        buildCcSwitchImportDeeplink({
+          ...baseInput,
+          platform: 'anthropic',
+          clientType: 'claude',
+          iconUrl: badIcon
+        })
+      )
+      expect(params.has('iconUrl')).toBe(false)
+    }
   })
 })
 

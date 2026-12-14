@@ -301,10 +301,12 @@ describe('user KeysView column settings', () => {
   })
 
   it.each([
-    { platform: 'openai', choice: 'codexHttp', app: 'codex', webSocket: false },
-    { platform: 'openai', choice: 'codexWebSocket', app: 'codex', webSocket: true },
-    { platform: 'antigravity', choice: 'geminiCli', app: 'gemini', webSocket: undefined },
-  ])('imports a $platform key to CC Switch after choosing $choice', async ({ platform, choice, app, webSocket }) => {
+    { platform: 'openai', clientType: 'codex-http', app: 'codex', webSocket: false },
+    { platform: 'openai', clientType: 'codex-websocket', app: 'codex', webSocket: true },
+    { platform: 'antigravity', clientType: 'gemini', app: 'gemini', webSocket: undefined },
+    { platform: 'deepseek', clientType: 'dsh', app: 'dsh', webSocket: undefined },
+    { platform: 'deepseek', clientType: 'claude', app: 'claude', webSocket: undefined },
+  ])('imports a $platform key to CC Switch after choosing $clientType', async ({ platform, clientType, app, webSocket }) => {
     listKeys.mockResolvedValueOnce({
       items: [{ ...createApiKey(), group_id: 1, group: { id: 1, name: 'Test group', platform } }],
       total: 1,
@@ -324,18 +326,34 @@ describe('user KeysView column settings', () => {
       expect(open).not.toHaveBeenCalled()
 
       await importButton.trigger('click')
-      await getButtonByText(wrapper, `keys.ccsClientSelect.${choice}`).trigger('click')
+      await wrapper.get(`[data-ccs-client="${clientType}"]`).trigger('click')
+      await wrapper.get('[data-test="confirm-ccs-import"]').trigger('click')
       expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
       expect(open).toHaveBeenCalledTimes(1)
       expect(open).toHaveBeenCalledWith(expect.stringMatching(/^ccswitch:\/\/v1\/import\?/), '_self')
       const params = new URL(open.mock.calls[0][0] as string).searchParams
       expect(params.get('app')).toBe(app)
+      expect(params.get('enabled')).toBe('true')
+      expect(params.get('name')).toContain('Test group')
 
-      if (webSocket === undefined) {
+      if (platform === 'antigravity') {
         expect(params.get('endpoint')).toBe(`${window.location.origin}/antigravity`)
         expect(params.has('config')).toBe(false)
+      } else if (platform === 'deepseek') {
+        expect(params.get('model')).toBe('deepseek-chat')
+        if (app === 'dsh') {
+          expect(params.get('endpoint')).toBe(`${window.location.origin}/v1`)
+          expect(params.get('apiFormat')).toBe('openai_chat')
+        } else {
+          expect(params.get('endpoint')).toBe(window.location.origin)
+          expect(params.get('sonnetModel')).toBe('deepseek-chat')
+        }
       } else {
-        const { config } = JSON.parse(atob(params.get('config') || '')) as { config: string }
+        const { auth, config } = JSON.parse(atob(params.get('config') || '')) as {
+          auth?: { OPENAI_API_KEY?: string }
+          config: string
+        }
+        expect(auth?.OPENAI_API_KEY).toBe('sk-test-key')
         const [, provider] = config.split('[model_providers.vsve]\n')
         expect(provider).toContain(`\nsupports_websockets = ${webSocket}\n`)
         expect(provider).toContain(`base_url = "${window.location.origin}"`)
