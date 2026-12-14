@@ -77,23 +77,37 @@
        container_name: sub2apipro
        pull_policy: always
        restart: unless-stopped
+
        ports:
-         # 默认仅监听本机回环，供宝塔 Nginx 反代；如需 IP 直连改为 "8080:8080"
+         # 默认仅本机监听，供宝塔反代；如需 IP 直连改为 "8080:8080"
          - "127.0.0.1:8080:8080"
+
        volumes:
-         # 全部数据（应用、密钥、PostgreSQL、Redis）均在此目录；冒号后 :/data 勿改
+         # 全部数据（应用/密钥/数据库/Redis）存放在此目录，冒号后 :/data 勿改
          - /www/wwwroot/sub2apipro:/data
+
        environment:
          - TZ=Asia/Shanghai
-         # 管理员登录账号（仅首次初始化生效，留空则自动生成并打印到容器日志）
-         # 注意：必须是合法邮箱格式（含 @ 与域名，如 xxx@qq.com），不能填纯用户名（如 admin）、不能含中文或空格
+
+         # 管理员邮箱（仅首次启动生效；须含 @ 邮箱格式，不可填纯用户名/中文/空格；留空则自动生成）
          - ADMIN_EMAIL=管理员邮箱
-         # 管理员登录密码（仅首次初始化生效，留空则自动生成并打印到容器日志）
-         # 注意：长度 8～72 位；建议用英文+数字，不要用中文/空格/#/:，也不要用 $（YAML 中 $ 会触发变量替换）
+
+         # 管理员密码（仅首次启动生效；8～72 位，建议英文+数字，勿用中文/空格/$；留空则自动生成）
          - ADMIN_PASSWORD=管理员密码
    ```
-   - 全部数据（应用数据、自动生成的密钥、PostgreSQL、Redis）均保存在 `/www/wwwroot/sub2apipro` 单个目录中。
-   - 如需外置独立数据库/Redis，只需在 `environment` 中补充 `DATABASE_HOST` / `REDIS_HOST`，容器会自动跳过内置库并直连外部集群。
+   - **如果留空了账号或密码，怎么查看自动生成的初始账号密码？**
+     打开宝塔左侧 **「终端」**（或 SSH），直接输入这一行命令：
+     ```bash
+     docker logs sub2apipro 2>&1 | grep "Generated admin"
+     ```
+     终端会输出两行，**冒号后面的内容**就是你的管理员账号和密码：
+     ```text
+     Generated admin email (login username): admin-xxxxxx@sub2api.local   <-- 管理员账号
+     Generated admin password (one-time):    xxxxxxxxxxxxxxxxxxxxxxxx     <-- 管理员密码
+     ```
+     > 也可以在宝塔 **Docker → 容器** 找到 `sub2apipro`，点右侧 **「日志」** 直接查看同样两行。
+   - **单目录持久化**：全部数据（应用数据、自动生成的密钥、PostgreSQL、Redis）均保存在 `/www/wwwroot/sub2apipro` 单个目录中。
+   - **外置数据库扩展**：如需连接外部 PostgreSQL / Redis，只需在 `environment` 中补充 `DATABASE_HOST` / `REDIS_HOST`，容器会自动跳过内置库并直连外部集群。
 3. **后续在宝塔 UI 一键更新与极简迁移**
    - **更新**：推送新版本标签待 GitHub Actions 完成后，在宝塔 **Docker → 容器编排** 点 **「更新 / 拉取最新镜像并重建」**，容器会自动优雅落盘停库并拉起新版本，数据零丢失。
    - **迁移**：打包 `/www/wwwroot/sub2apipro` 这一个文件夹拷到新服务器，粘贴同样 11 行 YAML 启动即可原样恢复。

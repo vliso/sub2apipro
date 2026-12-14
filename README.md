@@ -73,23 +73,34 @@ The container image bundles **VSVE + embedded PostgreSQL 17 + embedded Redis** a
        container_name: sub2apipro
        pull_policy: always
        restart: unless-stopped
+
        ports:
-         # Loopback only by default for Nginx/Baota reverse proxy; use "8080:8080" for direct IP access
+         # Loopback only for Nginx/Baota reverse proxy; use "8080:8080" for direct IP access
          - "127.0.0.1:8080:8080"
+
        volumes:
-         # Single persistent directory (app + secrets + PostgreSQL + Redis); keep ":/data" unchanged
+         # All persistent data (app, secrets, PostgreSQL, Redis); keep ":/data" unchanged
          - /www/wwwroot/sub2apipro:/data
+
        environment:
          - TZ=Asia/Shanghai
-         # Admin login email (first boot only; omit to auto-generate in container logs)
-         # Rules: valid email format required (e.g. you@example.com); plain usernames like "admin" or spaces are rejected
+
+         # Admin email (first boot only; valid email format required, no spaces; omit to auto-generate)
          - ADMIN_EMAIL=admin@example.com
-         # Admin login password (first boot only; omit to auto-generate in container logs)
-         # Rules: 8-72 bytes; use ASCII letters/digits; avoid spaces, "#", ":", and "$" ("$" triggers Compose variable interpolation)
+
+         # Admin password (first boot only; 8-72 chars, ASCII letters/digits recommended, avoid "$"; omit to auto-generate)
          - ADMIN_PASSWORD=ChangeMe123456
    ```
+   - **Auto-generated credentials**: If you omit `ADMIN_EMAIL` or `ADMIN_PASSWORD`, run this single command to retrieve them:
+     ```bash
+     docker logs sub2apipro 2>&1 | grep "Generated admin"
+     ```
+     ```text
+     Generated admin email (login username): admin-xxxxxx@sub2api.local   <-- Admin email
+     Generated admin password (one-time):    xxxxxxxxxxxxxxxxxxxxxxxx     <-- Admin password
+     ```
    - **Upgrade**: click **Update / Pull & Rebuild** in Baota UI — graceful shutdown flushes Redis & PostgreSQL cleanly with zero data loss.
-   - **Migration**: archive `/www/wwwroot/sub2apipro`, move to any new server, paste the same 11 lines, done.
+   - **Migration**: archive `/www/wwwroot/sub2apipro`, move to any new server, paste the same YAML, done.
    - **External DB/Redis**: set `DATABASE_HOST` and/or `REDIS_HOST` to automatically bypass the embedded instances.
 3. **Configure HTTPS Reverse Proxy**:
    - Create a site in Baota, enable SSL, proxy to `http://127.0.0.1:8080`, and add `proxy_buffering off;` + `proxy_read_timeout 600s;` for SSE streaming.
