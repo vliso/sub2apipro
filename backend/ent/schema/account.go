@@ -107,6 +107,11 @@ func (Account) Fields() []ent.Field {
 		field.Int("priority").
 			Default(50),
 
+		// sort_order: 账号列表展示排序（与主键 id 和调度优先级 priority 独立）
+		// 数值 > 0 时按升序排在前面，0 表示尚未手动排序并追加在末尾
+		field.Int("sort_order").
+			Default(0),
+
 		// rate_multiplier: 账号计费倍率（>=0，允许 0 表示该账号计费为 0）
 		// 仅影响账号维度计费口径，不影响用户/API Key 扣费（分组倍率）
 		field.Float("rate_multiplier").
@@ -239,6 +244,7 @@ func (Account) Indexes() []ent.Index {
 		index.Fields("status"),              // 按状态筛选
 		index.Fields("proxy_id"),            // 按代理筛选
 		index.Fields("priority"),            // 按优先级排序
+		index.Fields("sort_order"),          // 按展示顺序排序
 		index.Fields("last_used_at"),        // 按最后使用时间排序
 		index.Fields("schedulable"),         // 筛选可调度账户
 		index.Fields("rate_limited_at"),     // 筛选速率限制账户

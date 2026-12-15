@@ -306,6 +306,7 @@ describe('user KeysView column settings', () => {
     { platform: 'antigravity', clientType: 'gemini', app: 'gemini', webSocket: undefined },
     { platform: 'deepseek', clientType: 'dsh', app: 'dsh', webSocket: undefined },
     { platform: 'deepseek', clientType: 'claude', app: 'claude', webSocket: undefined },
+    { platform: 'deepseek', clientType: 'claude-desktop', app: 'claude-desktop', webSocket: undefined },
   ])('imports a $platform key to CC Switch after choosing $clientType', async ({ platform, clientType, app, webSocket }) => {
     listKeys.mockResolvedValueOnce({
       items: [{ ...createApiKey(), group_id: 1, group: { id: 1, name: 'Test group', platform } }],
@@ -315,7 +316,10 @@ describe('user KeysView column settings', () => {
       pages: 1,
     })
     const wrapper = await mountView()
-    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    const launchedLinks: string[] = []
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      launchedLinks.push(this.href)
+    })
 
     try {
       const importButton = getButtonByText(wrapper, 'keys.importToCcSwitch')
@@ -323,17 +327,22 @@ describe('user KeysView column settings', () => {
       expect(wrapper.find('[role="dialog"]').exists()).toBe(true)
       await wrapper.get('[data-test="close-dialog"]').trigger('click')
       expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
-      expect(open).not.toHaveBeenCalled()
+      expect(launchedLinks).toHaveLength(0)
 
       await importButton.trigger('click')
       await wrapper.get(`[data-ccs-client="${clientType}"]`).trigger('click')
       await wrapper.get('[data-test="confirm-ccs-import"]').trigger('click')
-      expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
-      expect(open).toHaveBeenCalledTimes(1)
-      expect(open).toHaveBeenCalledWith(expect.stringMatching(/^ccswitch:\/\/v1\/import\?/), '_self')
-      const params = new URL(open.mock.calls[0][0] as string).searchParams
+      // Modal remains open with target-tab confirmation banner so user can verify tab or retry
+      expect(wrapper.find('[role="dialog"]').exists()).toBe(true)
+      expect(wrapper.find('[data-test="ccs-sent-banner"]').exists()).toBe(true)
+      expect(launchedLinks).toHaveLength(1)
+      expect(launchedLinks[0]).toMatch(/^ccswitch:\/\/v1\/import\?/)
+      expect(launchedLinks[0]).not.toContain('+-+')
+
+      const params = new URL(launchedLinks[0]).searchParams
       expect(params.get('app')).toBe(app)
-      expect(params.get('enabled')).toBe('true')
+      // Default omits `enabled` per CC Switch site integration guide (avoids Claude Desktop proxy switch crash)
+      expect(params.has('enabled')).toBe(false)
       expect(params.get('name')).toContain('Test group')
 
       if (platform === 'antigravity') {
@@ -359,8 +368,11 @@ describe('user KeysView column settings', () => {
         expect(provider).toContain(`base_url = "${window.location.origin}"`)
         expect(provider).toContain('experimental_bearer_token = "sk-test-key"')
       }
+
+      await wrapper.get('[data-test="close-dialog"]').trigger('click')
+      expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
     } finally {
-      open.mockRestore()
+      clickSpy.mockRestore()
       wrapper.unmount()
     }
   })

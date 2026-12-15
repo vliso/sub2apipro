@@ -1130,133 +1130,14 @@
       @close="closeUseKeyModal"
     />
 
-    <!-- CC Switch import modal (supports both legacy v3.x and v4.x apps) -->
-    <BaseDialog
+    <!-- CC Switch Import Modal (Windows & macOS, legacy v3.x + latest v4.x) -->
+    <CcSwitchImportModal
       :show="pendingCcsRow !== null"
-      :title="t('keys.ccsClientSelect.title')"
-      width="normal"
+      :api-key="pendingCcsRow"
+      :base-url="publicSettings?.api_base_url || ''"
+      :site-name="publicSettings?.site_name || 'VSVE'"
       @close="closeCcsClientSelect"
-    >
-      <div class="space-y-4">
-        <p class="text-sm text-gray-600 dark:text-dark-300">
-          {{ t('keys.ccsClientSelect.description') }}
-        </p>
-
-        <!-- Client selection grid -->
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          <button
-            v-for="option in ccsClientOptions"
-            :key="option.clientType"
-            type="button"
-            :data-ccs-client="option.clientType"
-            @click="selectCcsClientOption(option.clientType)"
-            :class="[
-              'flex flex-col items-start gap-1 rounded-xl border p-3 text-left transition-all',
-              ccsSelectedClient === option.clientType
-                ? 'border-gray-950 bg-gray-950/[0.04] ring-1 ring-gray-950 dark:border-white dark:bg-white/[0.06] dark:ring-white'
-                : 'border-gray-200 hover:border-gray-400 hover:bg-gray-50 dark:border-dark-600 dark:hover:border-dark-400 dark:hover:bg-dark-800/70'
-            ]"
-          >
-            <div class="flex w-full items-center justify-between gap-2">
-              <span class="text-sm font-semibold text-gray-900 dark:text-white">
-                {{ t(`keys.ccsClientSelect.${option.labelKey}`) }}
-              </span>
-              <span
-                :class="[
-                  'shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium',
-                  option.minVersion
-                    ? 'bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300'
-                    : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
-                ]"
-              >
-                {{ option.minVersion || t('keys.ccsClientSelect.compatAll') }}
-              </span>
-            </div>
-            <span class="text-xs text-gray-500 dark:text-dark-400">
-              {{ t(`keys.ccsClientSelect.${option.labelKey}Desc`) }}
-            </span>
-          </button>
-        </div>
-
-        <!-- Provider name & optional/required default model -->
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-          <div>
-            <label class="mb-1 block text-xs font-medium text-gray-700 dark:text-dark-300">
-              {{ t('keys.ccsClientSelect.providerNameLabel') }}
-            </label>
-            <input
-              v-model="ccsProviderName"
-              type="text"
-              class="input w-full text-sm"
-              :placeholder="t('keys.ccsClientSelect.providerNamePlaceholder')"
-            />
-          </div>
-          <div>
-            <label class="mb-1 block text-xs font-medium text-gray-700 dark:text-dark-300">
-              {{
-                selectedCcsClientMeta?.requiresModel
-                  ? t('keys.ccsClientSelect.modelRequiredLabel')
-                  : t('keys.ccsClientSelect.modelLabel')
-              }}
-            </label>
-            <input
-              v-model="ccsModel"
-              type="text"
-              class="input w-full font-mono text-sm"
-              :placeholder="t('keys.ccsClientSelect.modelPlaceholder')"
-            />
-          </div>
-        </div>
-
-        <!-- Activate immediately toggle -->
-        <label class="flex items-start gap-2.5 rounded-xl border border-gray-200 bg-gray-50/70 p-3 cursor-pointer dark:border-dark-700 dark:bg-dark-800/50">
-          <input
-            v-model="ccsActivateImmediately"
-            type="checkbox"
-            class="mt-0.5 h-4 w-4 rounded border-gray-300 text-gray-900 focus:ring-gray-900 dark:border-dark-600 dark:bg-dark-900"
-          />
-          <span class="flex flex-col">
-            <span class="text-xs font-medium text-gray-900 dark:text-white">
-              {{ t('keys.ccsClientSelect.activateAfterImport') }}
-            </span>
-            <span class="text-[11px] text-gray-500 dark:text-dark-400">
-              {{ t('keys.ccsClientSelect.activateAfterImportHint') }}
-            </span>
-          </span>
-        </label>
-
-        <!-- Helpful tab hint -->
-        <p class="text-xs text-gray-500 dark:text-dark-400">
-          {{ t('keys.ccsClientSelect.targetTabHint') }}
-        </p>
-      </div>
-      <template #footer>
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <button
-            type="button"
-            @click="copyCcsDeeplink"
-            class="btn btn-secondary text-xs"
-            data-test="copy-ccs-deeplink"
-          >
-            <Icon name="copy" size="xs" class="mr-1" />
-            {{ t('keys.ccsClientSelect.copyDeeplink') }}
-          </button>
-          <div class="flex items-center gap-2">
-            <button type="button" @click="closeCcsClientSelect" class="btn btn-secondary">
-              {{ t('common.cancel') }}
-            </button>
-            <button
-              type="button"
-              @click="confirmCcsImport"
-              class="btn btn-primary"
-              data-test="confirm-ccs-import"
-            >
-              {{ t('keys.ccsClientSelect.openCcSwitch') }}
-            </button>
-          </div>
-        </div>
-      </template>
-    </BaseDialog>
+    />
 
     <!-- Group Selector Dropdown (Teleported to body to avoid overflow clipping) -->
     <Teleport to="body">
@@ -1354,6 +1235,7 @@ import BulkEditKeysModal from '@/components/keys/BulkEditKeysModal.vue'
 	import SearchInput from '@/components/common/SearchInput.vue'
 	import Icon from '@/components/icons/Icon.vue'
 	import UseKeyModal from '@/components/keys/UseKeyModal.vue'
+	import CcSwitchImportModal from '@/components/keys/CcSwitchImportModal.vue'
 	import EndpointPopover from '@/components/keys/EndpointPopover.vue'
 	import GroupBadge from '@/components/common/GroupBadge.vue'
 	import GroupOptionItem from '@/components/common/GroupOptionItem.vue'
@@ -1366,13 +1248,6 @@ import { maskApiKey } from '@/utils/maskApiKey'
 import PlatformIcon from '@/components/common/PlatformIcon.vue'
 import { platformBadgeLightClass } from '@/utils/platformColors'
 import { KEY_GROUP_PROVIDERS, KEY_GROUP_PROVIDER_ICONS, getKeyGroupProvider, type KeyGroupProvider } from '@/utils/keyGroupProviders'
-import {
-  CC_SWITCH_USAGE_SCRIPT,
-  buildCcSwitchImportDeeplink,
-  getCcSwitchClientOptionsForPlatform,
-  getDefaultCcSwitchModel,
-  type CcSwitchClientType
-} from '@/utils/ccswitchImport'
 
 // Helper to format date for datetime-local input
 const formatDateTimeLocal = (isoDate: string): string => {
@@ -1542,16 +1417,6 @@ const showResetRateLimitDialog = ref(false)
 const showUseKeyModal = ref(false)
 const showColumnDropdown = ref(false)
 const pendingCcsRow = ref<ApiKey | null>(null)
-const ccsSelectedClient = ref<CcSwitchClientType>('claude')
-const ccsProviderName = ref('')
-const ccsModel = ref('')
-const ccsActivateImmediately = ref(true)
-const ccsClientOptions = computed(() =>
-  getCcSwitchClientOptionsForPlatform(pendingCcsRow.value?.group?.platform || 'anthropic')
-)
-const selectedCcsClientMeta = computed(() =>
-  ccsClientOptions.value.find((option) => option.clientType === ccsSelectedClient.value) || null
-)
 const selectedKey = ref<ApiKey | null>(null)
 const copiedKeyId = ref<number | null>(null)
 const groupSelectorKeyId = ref<number | null>(null)
@@ -2224,77 +2089,8 @@ const resetRateLimitUsage = async () => {
   }
 }
 
-const buildDefaultCcsProviderName = (row: ApiKey): string => {
-  const siteName = (publicSettings.value?.site_name || 'VSVE').trim() || 'VSVE'
-  const suffix = (row.group?.name || row.name || '').trim()
-  if (!suffix || suffix.toLowerCase() === siteName.toLowerCase()) {
-    return siteName
-  }
-  return `${siteName} - ${suffix}`
-}
-
-const buildCcsDeeplinkForCurrentSelection = (row: ApiKey): string => {
-  const baseUrl = publicSettings.value?.api_base_url || window.location.origin
-  const platform = row.group?.platform || 'anthropic'
-  const siteName = (publicSettings.value?.site_name || 'VSVE').trim() || 'VSVE'
-  const providerName = ccsProviderName.value.trim() || buildDefaultCcsProviderName(row) || siteName
-  const origin = window.location.origin
-  const iconUrl = `${origin.replace(/\/+$/, '')}/brand/vsve-logo-light.png`
-
-  return buildCcSwitchImportDeeplink({
-    baseUrl,
-    platform,
-    clientType: ccsSelectedClient.value,
-    providerName,
-    apiKey: row.key,
-    usageScript: CC_SWITCH_USAGE_SCRIPT,
-    model: ccsModel.value.trim(),
-    enabled: ccsActivateImmediately.value,
-    iconUrl
-  })
-}
-
 const importToCcswitch = (row: ApiKey) => {
-  const platform = row.group?.platform || 'anthropic'
-  const options = getCcSwitchClientOptionsForPlatform(platform)
-  const initialClient = options[0]?.clientType || 'claude'
   pendingCcsRow.value = row
-  ccsSelectedClient.value = initialClient
-  ccsProviderName.value = buildDefaultCcsProviderName(row)
-  ccsModel.value = getDefaultCcSwitchModel(platform, initialClient)
-  ccsActivateImmediately.value = true
-}
-
-const selectCcsClientOption = (clientType: CcSwitchClientType) => {
-  ccsSelectedClient.value = clientType
-  const platform = pendingCcsRow.value?.group?.platform || 'anthropic'
-  ccsModel.value = getDefaultCcSwitchModel(platform, clientType)
-}
-
-const confirmCcsImport = () => {
-  const row = pendingCcsRow.value
-  if (!row) return
-
-  const deeplink = buildCcsDeeplinkForCurrentSelection(row)
-  const appLabel = selectedCcsClientMeta.value
-    ? t(`keys.ccsClientSelect.${selectedCcsClientMeta.value.labelKey}`)
-    : ccsSelectedClient.value
-
-  closeCcsClientSelect()
-
-  try {
-    window.open(deeplink, '_self')
-    appStore.showSuccess(t('keys.ccsClientSelect.launchedHint', { app: appLabel }))
-  } catch (error) {
-    appStore.showError(t('keys.ccSwitchNotInstalled'))
-  }
-}
-
-const copyCcsDeeplink = async () => {
-  const row = pendingCcsRow.value
-  if (!row) return
-  const deeplink = buildCcsDeeplinkForCurrentSelection(row)
-  await clipboardCopy(deeplink, t('keys.ccsClientSelect.deeplinkCopied'))
 }
 
 const closeCcsClientSelect = () => {

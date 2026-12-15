@@ -14,6 +14,8 @@ type stubAdminService struct {
 	apiKeys                             []service.APIKey
 	groups                              []service.Group
 	accounts                            []service.Account
+	lastAccountSortUpdates              []service.AccountSortOrderUpdate
+	updateAccountSortOrdersErr          error
 	accountSchedulerScoreFilterAccounts []service.Account
 	openAISchedulerScorePoolAccounts    []service.Account
 	schedulerScoreFilterCalls           int
@@ -770,6 +772,11 @@ func (s *stubAdminService) GetUserBalanceHistory(ctx context.Context, userID int
 
 func (s *stubAdminService) UpdateGroupSortOrders(ctx context.Context, updates []service.GroupSortOrderUpdate) error {
 	return nil
+}
+
+func (s *stubAdminService) UpdateAccountSortOrders(ctx context.Context, updates []service.AccountSortOrderUpdate) error {
+	s.lastAccountSortUpdates = append([]service.AccountSortOrderUpdate(nil), updates...)
+	return s.updateAccountSortOrdersErr
 }
 
 func (s *stubAdminService) AdminUpdateAPIKeyGroupID(ctx context.Context, keyID int64, groupID *int64) (*service.AdminUpdateAPIKeyGroupIDResult, error) {

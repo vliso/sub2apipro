@@ -77,7 +77,7 @@
               {{ column.label }}
             </span>
             <div class="min-w-0 max-w-full [overflow-wrap:anywhere] text-right text-sm text-gray-900 dark:text-gray-100">
-              <slot :name="`cell-${column.key}`" :row="row" :value="row[column.key]" :expanded="actionsExpanded">
+              <slot :name="`cell-${column.key}`" :row="row" :value="row[column.key]" :index="index" :expanded="actionsExpanded">
                 {{ column.formatter ? column.formatter(row[column.key], row) : row[column.key] }}
               </slot>
             </div>
@@ -213,11 +213,23 @@
             :data-row-id="resolveRowKey(item.row, item.index)"
             :data-index="item.index"
             :ref="item.measure ? measureElement : undefined"
-            class="hover:bg-gray-50 dark:hover:bg-dark-800"
+            :draggable="rowDraggable"
+            class="transition-[background-color,opacity,box-shadow] duration-150 hover:bg-gray-50 dark:hover:bg-dark-800"
             :class="{
               'cursor-pointer': clickableRows,
-              'bg-primary-50/40 dark:bg-primary-900/10': selectable && isRowSelected(item.row, item.index)
+              'bg-primary-50/40 dark:bg-primary-900/10': selectable && isRowSelected(item.row, item.index),
+              'opacity-45 bg-[var(--vsve-kumo-recessed)]': draggingIndex === item.index,
+              'shadow-[inset_0_2px_0_0_#09090b] dark:shadow-[inset_0_2px_0_0_#ffffff]':
+                dragOverIndex === item.index && dragOverPosition === 'before' && draggingIndex !== item.index,
+              'shadow-[inset_0_-2px_0_0_#09090b] dark:shadow-[inset_0_-2px_0_0_#ffffff]':
+                dragOverIndex === item.index && dragOverPosition === 'after' && draggingIndex !== item.index
             }"
+            @mousedown="onRowPointerDown($event, item.index)"
+            @mouseup="onRowPointerUp"
+            @dragstart="onRowDragStart($event, item.index)"
+            @dragover="onRowDragOver($event, item.index)"
+            @drop="onRowDrop($event, item.index)"
+            @dragend="resetDragState"
             @click="clickableRows && emit('rowClick', item.row)"
           >
             <td v-if="selectable" class="w-11 min-w-11 px-3 py-4 text-center">
@@ -244,6 +256,7 @@
               <slot :name="`cell-${column.key}`"
                     :row="item.row"
                     :value="item.row[column.key]"
+                    :index="item.index"
                     :expanded="actionsExpanded">
                 {{ column.formatter
                    ? column.formatter(item.row[column.key], item.row)
@@ -279,6 +292,7 @@ const isDesktopViewport = ref(
 const emit = defineEmits<{
   sort: [key: string, order: 'asc' | 'desc']
   rowClick: [row: any]
+  reorder: [payload: { oldIndex: number; newIndex: number }]
   'update:selectedKeys': [keys: Array<string | number>]
   selectionChange: [keys: Array<string | number>]
 }>()
@@ -471,6 +485,10 @@ interface Props {
   selectedKeys?: Array<string | number>
   /** Accessible label for a row selection checkbox. */
   selectionLabel?: string | ((row: any) => string)
+  /** Enable drag-and-drop row reordering initiated from dragHandleSelector. */
+  rowDraggable?: boolean
+  /** CSS selector for the drag handle element inside a row. */
+  dragHandleSelector?: string
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -481,8 +499,76 @@ const props = withDefaults(defineProps<Props>(), {
   defaultSortOrder: 'asc',
   serverSideSort: false,
   selectable: false,
-  selectedKeys: () => []
+  selectedKeys: () => [],
+  rowDraggable: false,
+  dragHandleSelector: '.dt-drag-handle'
 })
+
+const dragPointerArmedIndex = ref<number | null>(null)
+const draggingIndex = ref<number | null>(null)
+const dragOverIndex = ref<number | null>(null)
+const dragOverPosition = ref<'before' | 'after' | null>(null)
+
+const resetDragState = () => {
+  dragPointerArmedIndex.value = null
+  draggingIndex.value = null
+  dragOverIndex.value = null
+  dragOverPosition.value = null
+}
+
+const onRowPointerDown = (event: MouseEvent, index: number) => {
+  if (!props.rowDraggable) {
+    dragPointerArmedIndex.value = null
+    return
+  }
+  const target = event.target as HTMLElement | null
+  dragPointerArmedIndex.value = target?.closest(props.dragHandleSelector) ? index : null
+}
+
+const onRowPointerUp = () => {
+  if (draggingIndex.value === null) {
+    dragPointerArmedIndex.value = null
+  }
+}
+
+const onRowDragStart = (event: DragEvent, index: number) => {
+  if (!props.rowDraggable || dragPointerArmedIndex.value !== index) {
+    event.preventDefault()
+    return
+  }
+  draggingIndex.value = index
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.setData('text/plain', String(index))
+  }
+}
+
+const onRowDragOver = (event: DragEvent, index: number) => {
+  if (!props.rowDraggable || draggingIndex.value === null) return
+  event.preventDefault()
+  if (event.dataTransfer) {
+    event.dataTransfer.dropEffect = 'move'
+  }
+  const rowEl = event.currentTarget as HTMLElement | null
+  if (!rowEl) return
+  const rect = rowEl.getBoundingClientRect()
+  const position: 'before' | 'after' = event.clientY < rect.top + rect.height / 2 ? 'before' : 'after'
+  dragOverIndex.value = index
+  dragOverPosition.value = position
+}
+
+const onRowDrop = (event: DragEvent, index: number) => {
+  if (!props.rowDraggable || draggingIndex.value === null) return
+  event.preventDefault()
+  const oldIndex = draggingIndex.value
+  const position = dragOverPosition.value || 'after'
+  const rawTarget = position === 'after' ? index + 1 : index
+  const newIndex = oldIndex < rawTarget ? rawTarget - 1 : rawTarget
+  resetDragState()
+  if (newIndex !== oldIndex && newIndex >= 0 && newIndex < sortedData.value.length) {
+    emit('reorder', { oldIndex, newIndex })
+  }
+}
 
 const sortKey = ref<string>('')
 const sortOrder = ref<'asc' | 'desc'>('asc')

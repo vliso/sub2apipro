@@ -100,8 +100,15 @@ export default {
         editHint: '点击直接输入；数值越小越优先',
         failed: '更新优先级失败'
       },
+      dragSort: {
+        handleTitle: '按住上下拖拽排序（不影响调度与账单）',
+        disabledTitle: '切回「序号」升序并清空筛选/搜索后可拖拽排序',
+        updated: '账号排序已保存',
+        failed: '保存账号排序失败'
+      },
       groupCountTotal: '共 {count} 个分组',
       columns: {
+        order: '序号',
         name: '名称',
         id: '账号ID',
         platformType: '平台/类型',

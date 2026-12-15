@@ -198,9 +198,11 @@
           :data="accounts"
           :loading="loading && accounts.length === 0"
           row-key="id"
+          :row-draggable="canDragSort"
+          @reorder="handleAccountReorder"
           :server-side-sort="true"
           @sort="handleSort"
-          default-sort-key="name"
+          default-sort-key="sort_order"
           default-sort-order="asc"
           :sort-storage-key="ACCOUNT_SORT_STORAGE_KEY"
           :estimate-row-height="156"
@@ -218,6 +220,37 @@
           </template>
           <template #cell-select="{ row }">
             <input type="checkbox" :checked="isSelected(row.id)" @change="toggleSel(row.id)" class="rounded border-gray-300 text-primary-600 focus:ring-primary-500" />
+          </template>
+          <template #cell-sort_order="{ index }">
+            <div class="inline-flex items-center gap-1.5 select-none">
+              <span
+                :class="[
+                  'inline-flex h-6 w-5 items-center justify-center rounded transition-colors',
+                  canDragSort
+                    ? 'dt-drag-handle cursor-grab text-gray-400 hover:bg-gray-100 hover:text-gray-950 active:cursor-grabbing dark:text-dark-400 dark:hover:bg-dark-800 dark:hover:text-white'
+                    : 'cursor-not-allowed text-gray-300 opacity-50 dark:text-dark-600'
+                ]"
+                :title="canDragSort ? t('admin.accounts.dragSort.handleTitle') : t('admin.accounts.dragSort.disabledTitle')"
+                :aria-label="canDragSort ? t('admin.accounts.dragSort.handleTitle') : t('admin.accounts.dragSort.disabledTitle')"
+                data-test="account-drag-handle"
+                @click.stop
+              >
+                <svg class="h-3.5 w-3.5" viewBox="0 0 12 16" fill="currentColor" aria-hidden="true">
+                  <circle cx="3.5" cy="3" r="1.2" />
+                  <circle cx="8.5" cy="3" r="1.2" />
+                  <circle cx="3.5" cy="8" r="1.2" />
+                  <circle cx="8.5" cy="8" r="1.2" />
+                  <circle cx="3.5" cy="13" r="1.2" />
+                  <circle cx="8.5" cy="13" r="1.2" />
+                </svg>
+              </span>
+              <span
+                class="min-w-[1.25rem] font-mono text-xs tabular-nums text-gray-500 dark:text-dark-400"
+                data-test="account-seq-number"
+              >
+                {{ (pagination.page - 1) * pagination.page_size + index + 1 }}
+              </span>
+            </div>
           </template>
           <template #cell-id="{ value }">
             <span class="font-mono text-xs text-gray-500 dark:text-gray-400">#{{ value }}</span>
@@ -699,11 +732,11 @@ const accountToolsDropdownStyle = computed(() => ({
   width: `${accountToolsDropdownPosition.width}px`
 }))
 const hiddenColumns = reactive<Set<string>>(new Set())
-const DEFAULT_HIDDEN_COLUMNS = ['today_stats', 'proxy', 'notes', 'scheduler_score', 'rate_multiplier']
+const DEFAULT_HIDDEN_COLUMNS = ['id', 'today_stats', 'proxy', 'notes', 'scheduler_score', 'rate_multiplier']
 const HIDDEN_COLUMNS_KEY = 'account-hidden-columns'
-// One-time migration: hide scheduler score for existing admins too, because showing it opt-ins to heavy backend scoring.
+// One-time migration: hide raw DB `id` (replaced by continuous drag-order sequence) and scheduler_score by default.
 const HIDDEN_COLUMNS_VERSION_KEY = 'account-hidden-columns-version'
-const HIDDEN_COLUMNS_CURRENT_VERSION = 'scheduler-score-hidden-by-default'
+const HIDDEN_COLUMNS_CURRENT_VERSION = 'account-id-and-scheduler-score-hidden-v2'
 
 // Account filter settings
 const ACCOUNT_FILTER_STORAGE_KEY = 'account-filter-values'
@@ -730,14 +763,15 @@ const loadInitialAccountFilterValues = (): AccountFilterValues => {
   }
 }
 
-// Sorting settings
-const ACCOUNT_SORT_STORAGE_KEY = 'account-table-sort'
+// Sorting settings (v2 defaults to drag-and-drop `sort_order` asc)
+const ACCOUNT_SORT_STORAGE_KEY = 'account-table-sort-v2'
 type AccountSortOrder = 'asc' | 'desc'
 type AccountSortState = {
   sort_by: string
   sort_order: AccountSortOrder
 }
 const ACCOUNT_SORTABLE_KEYS = new Set([
+  'sort_order',
   'id',
   'name',
   'status',
@@ -750,7 +784,7 @@ const ACCOUNT_SORTABLE_KEYS = new Set([
   'expires_at'
 ])
 const loadInitialAccountSortState = (): AccountSortState => {
-  const fallback: AccountSortState = { sort_by: 'name', sort_order: 'asc' }
+  const fallback: AccountSortState = { sort_by: 'sort_order', sort_order: 'asc' }
   try {
     const raw = localStorage.getItem(ACCOUNT_SORT_STORAGE_KEY)
     if (!raw) return fallback
@@ -1036,9 +1070,10 @@ const loadSavedColumns = () => {
       parsed.forEach(key => {
         hiddenColumns.add(key)
       })
-      // Older saved column layouts may have scheduler_score visible; migrate them to the new safe default once.
+      // Migrate older saved column layouts once so raw DB `id` and heavy `scheduler_score` default to hidden.
       if (localStorage.getItem(HIDDEN_COLUMNS_VERSION_KEY) !== HIDDEN_COLUMNS_CURRENT_VERSION) {
         hiddenColumns.add('scheduler_score')
+        hiddenColumns.add('id')
         localStorage.setItem(HIDDEN_COLUMNS_KEY, JSON.stringify([...hiddenColumns]))
         localStorage.setItem(HIDDEN_COLUMNS_VERSION_KEY, HIDDEN_COLUMNS_CURRENT_VERSION)
       }
@@ -1418,6 +1453,64 @@ const handleSort = (key: string, order: AccountSortOrder) => {
   resetAutoRefreshCache()
   pendingTodayStatsRefresh.value = true
   load()
+}
+
+const reorderingAccounts = ref(false)
+const canDragSort = computed(() => {
+  const p = params as Record<string, unknown>
+  const hasFilter = Boolean(
+    (typeof p.platform === 'string' && p.platform.trim()) ||
+    (typeof p.type === 'string' && p.type.trim()) ||
+    (typeof p.status === 'string' && p.status.trim()) ||
+    (typeof p.group === 'string' && p.group.trim()) ||
+    (typeof p.privacy_mode === 'string' && p.privacy_mode.trim()) ||
+    (typeof p.search === 'string' && p.search.trim())
+  )
+  return (
+    !loading.value &&
+    !reorderingAccounts.value &&
+    accounts.value.length > 1 &&
+    sortState.sort_by === 'sort_order' &&
+    sortState.sort_order === 'asc' &&
+    !hasFilter
+  )
+})
+
+const handleAccountReorder = async ({ oldIndex, newIndex }: { oldIndex: number; newIndex: number }) => {
+  if (!canDragSort.value) return
+  if (oldIndex === newIndex || oldIndex < 0 || newIndex < 0) return
+  if (oldIndex >= accounts.value.length || newIndex >= accounts.value.length) return
+
+  const previous = [...accounts.value]
+  const next = [...accounts.value]
+  const [moved] = next.splice(oldIndex, 1)
+  if (!moved) return
+  next.splice(newIndex, 0, moved)
+
+  const baseOffset = (pagination.page - 1) * pagination.page_size
+  const updates = next.map((account, idx) => ({
+    id: account.id,
+    sort_order: baseOffset + idx + 1
+  }))
+
+  accounts.value = next.map((account, idx) => ({
+    ...account,
+    sort_order: baseOffset + idx + 1
+  }))
+
+  reorderingAccounts.value = true
+  autoRefreshSilentUntil.value = Date.now() + AUTO_REFRESH_SILENT_WINDOW_MS
+  try {
+    await adminAPI.accounts.updateSortOrder(updates)
+    resetAutoRefreshCache()
+    appStore.showSuccess(t('admin.accounts.dragSort.updated'))
+  } catch (error) {
+    console.error('Failed to update account sort order:', error)
+    accounts.value = previous
+    appStore.showError(extractApiErrorMessage(error, t('admin.accounts.dragSort.failed')))
+  } finally {
+    reorderingAccounts.value = false
+  }
 }
 
 watch(loading, (isLoading, wasLoading) => {
@@ -1876,6 +1969,7 @@ function getAntigravityTierClass(row: any): string {
 const allColumns = computed(() => {
   const c = [
     { key: 'select', label: '', sortable: false },
+    { key: 'sort_order', label: t('admin.accounts.columns.order'), sortable: true },
     { key: 'name', label: t('admin.accounts.columns.name'), sortable: true },
     { key: 'id', label: t('admin.accounts.columns.id'), sortable: true },
     { key: 'platform_type', label: t('admin.accounts.columns.platformType'), sortable: false },

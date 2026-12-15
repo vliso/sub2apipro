@@ -1973,6 +1973,10 @@ func (s *stubAccountRepo) UpdateWithAccountBillingSettings(
 	return errors.New("not implemented")
 }
 
+func (s *stubAccountRepo) UpdateSortOrders(ctx context.Context, updates []service.AccountSortOrderUpdate) error {
+	return nil
+}
+
 func (s *stubAccountRepo) Delete(ctx context.Context, id int64) error {
 	return errors.New("not implemented")
 }

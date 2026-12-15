@@ -25,6 +25,10 @@ type accountBillingSettingsAdminRepo struct {
 	updateCalls      int
 }
 
+func (r *accountBillingSettingsAdminRepo) UpdateSortOrders(context.Context, []AccountSortOrderUpdate) error {
+	return nil
+}
+
 func (r *accountBillingSettingsAdminRepo) UpdateWithAccountBillingSettings(
 	_ context.Context,
 	account *Account,

@@ -153,6 +153,7 @@ func createAccountRecord(ctx context.Context, client *dbent.Client, account *ser
 		SetExtra(normalizeJSONMap(account.Extra)).
 		SetConcurrency(account.Concurrency).
 		SetPriority(account.Priority).
+		SetSortOrder(account.SortOrder).
 		SetStatus(account.Status).
 		SetErrorMessage(account.ErrorMessage).
 		SetSchedulable(account.Schedulable).
@@ -1213,6 +1214,21 @@ func accountListOrder(params pagination.PaginationParams) []func(*entsql.Selecto
 			expression := upstreamBillingRateSortExpression(extra)
 			s.OrderExpr(entsql.Expr(expression + " " + direction + " NULLS LAST"))
 			s.OrderBy(tieOrder(s.C(dbaccount.FieldID)))
+		}}
+	}
+
+	if sortBy == "sort_order" {
+		if sortOrder == pagination.SortOrderDesc {
+			return []func(*entsql.Selector){func(s *entsql.Selector) {
+				col := s.C(dbaccount.FieldSortOrder)
+				s.OrderExpr(entsql.Expr("CASE WHEN " + col + " > 0 THEN 0 ELSE 1 END DESC"))
+				s.OrderBy(entsql.Desc(col), entsql.Desc(s.C(dbaccount.FieldID)))
+			}}
+		}
+		return []func(*entsql.Selector){func(s *entsql.Selector) {
+			col := s.C(dbaccount.FieldSortOrder)
+			s.OrderExpr(entsql.Expr("CASE WHEN " + col + " > 0 THEN 0 ELSE 1 END ASC"))
+			s.OrderBy(entsql.Asc(col), entsql.Asc(s.C(dbaccount.FieldID)))
 		}}
 	}
 
@@ -3162,6 +3178,68 @@ func ollamaCloudUsageSnapshotClearRequested(extra map[string]any) bool {
 	return ok && value == nil
 }
 
+func (r *accountRepository) UpdateSortOrders(ctx context.Context, updates []service.AccountSortOrderUpdate) error {
+	if len(updates) == 0 {
+		return nil
+	}
+
+	sortOrderByID := make(map[int64]int, len(updates))
+	accountIDs := make([]int64, 0, len(updates))
+	for _, u := range updates {
+		if u.ID <= 0 {
+			continue
+		}
+		if _, exists := sortOrderByID[u.ID]; !exists {
+			accountIDs = append(accountIDs, u.ID)
+		}
+		sortOrderByID[u.ID] = u.SortOrder
+	}
+	if len(accountIDs) == 0 {
+		return nil
+	}
+
+	var existingCount int
+	if err := scanSingleRow(
+		ctx,
+		r.sql,
+		`SELECT COUNT(*) FROM accounts WHERE deleted_at IS NULL AND id = ANY($1)`,
+		[]any{pq.Array(accountIDs)},
+		&existingCount,
+	); err != nil {
+		return err
+	}
+	if existingCount != len(accountIDs) {
+		return service.ErrAccountNotFound
+	}
+
+	args := make([]any, 0, len(accountIDs)*2+1)
+	caseClauses := make([]string, 0, len(accountIDs))
+	placeholder := 1
+	for _, id := range accountIDs {
+		caseClauses = append(caseClauses, "WHEN $"+itoa(placeholder)+" THEN $"+itoa(placeholder+1))
+		args = append(args, id, sortOrderByID[id])
+		placeholder += 2
+	}
+	args = append(args, pq.Array(accountIDs))
+
+	query := "UPDATE accounts SET sort_order = CASE id " +
+		strings.Join(caseClauses, " ") +
+		" ELSE sort_order END WHERE deleted_at IS NULL AND id = ANY($" + itoa(placeholder) + ")"
+
+	result, err := r.sql.ExecContext(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected != int64(len(accountIDs)) {
+		return service.ErrAccountNotFound
+	}
+	return nil
+}
+
 func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates service.AccountBulkUpdate) (int64, error) {
 	if len(ids) == 0 {
 		return 0, nil
@@ -3803,6 +3881,7 @@ func accountEntityToService(m *dbent.Account) *service.Account {
 		ProxyFallbackOriginID:   m.ProxyFallbackOriginID,
 		Concurrency:             m.Concurrency,
 		Priority:                m.Priority,
+		SortOrder:               m.SortOrder,
 		RateMultiplier:          &rateMultiplier,
 		LoadFactor:              m.LoadFactor,
 		Status:                  m.Status,

@@ -599,6 +599,19 @@ export async function setSchedulable(id: number, schedulable: boolean): Promise<
 }
 
 /**
+ * Update account display sort orders (independent of immutable account ID & scheduling priority)
+ * @param updates - Array of { id, sort_order } objects
+ */
+export async function updateSortOrder(
+  updates: Array<{ id: number; sort_order: number }>
+): Promise<{ message: string }> {
+  const { data } = await apiClient.put<{ message: string }>('/admin/accounts/sort-order', {
+    updates
+  })
+  return data
+}
+
+/**
  * Get available models for an account
  * @param id - Account ID
  * @returns List of available models for this account
@@ -1188,6 +1201,7 @@ export const accountsAPI = {
   batchCreate,
   batchUpdateCredentials,
   bulkUpdate,
+  updateSortOrder,
   previewFromCrs,
   syncFromCrs,
   exportData,

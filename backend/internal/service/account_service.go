@@ -148,12 +148,23 @@ type AccountBillingSettingsRepository interface {
 	UpdateWithAccountBillingSettings(context.Context, *Account, AccountBillingSettingsUpdate) error
 }
 
+// AccountSortOrderUpdate describes a single account's new display sort order.
+type AccountSortOrderUpdate struct {
+	ID        int64
+	SortOrder int
+}
+
+type AccountSortOrderRepository interface {
+	UpdateSortOrders(ctx context.Context, updates []AccountSortOrderUpdate) error
+}
+
 // AdminAccountRepository makes the account-duplication write capability an explicit
 // construction dependency without forcing read-only gateway test doubles to implement it.
 type AdminAccountRepository interface {
 	AccountRepository
 	AccountDuplicateRepository
 	AccountBillingSettingsRepository
+	AccountSortOrderRepository
 }
 
 // AccountBulkUpdate describes the fields that can be updated in a bulk operation.

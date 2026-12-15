@@ -1652,6 +1652,17 @@ func (s *adminServiceImpl) SetAccountSchedulable(ctx context.Context, id int64, 
 	return updated, nil
 }
 
+func (s *adminServiceImpl) UpdateAccountSortOrders(ctx context.Context, updates []AccountSortOrderUpdate) error {
+	updater := s.accountSortOrderRepo
+	if updater == nil {
+		updater, _ = s.accountRepo.(AccountSortOrderRepository)
+	}
+	if updater == nil {
+		return infraerrors.New(http.StatusNotImplemented, "ACCOUNT_SORT_ORDER_UNAVAILABLE", "account sort order repository not configured")
+	}
+	return updater.UpdateSortOrders(ctx, updates)
+}
+
 func (s *adminServiceImpl) RevertAccountProxyFallback(ctx context.Context, id int64) error {
 	if err := s.accountRepo.RevertProxyFallback(ctx, id); err != nil {
 		return err

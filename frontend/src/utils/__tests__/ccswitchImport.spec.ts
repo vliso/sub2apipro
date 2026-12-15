@@ -1,9 +1,12 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   CC_SWITCH_USAGE_SCRIPT,
   GROK_CC_SWITCH_MODEL,
   OPENAI_CC_SWITCH_CODEX_MODEL,
-  buildCcSwitchImportDeeplink
+  buildCcSwitchImportDeeplink,
+  claudeDesktopRequiresRouting,
+  getCcSwitchClientOptionsForPlatform,
+  launchCcSwitchDeeplink
 } from '@/utils/ccswitchImport'
 import type { GroupPlatform } from '@/types'
 
@@ -227,6 +230,109 @@ describe('ccswitchImport utils', () => {
         })
       )
       expect(params.has('iconUrl')).toBe(false)
+    }
+  })
+
+  it('uses RFC 3986 %20 space encoding and keeps all platform URLs safely below Windows 2048-char protocol limits', () => {
+    const platforms: GroupPlatform[] = ['anthropic', 'openai', 'deepseek', 'gemini', 'grok', 'kimi', 'minimax', 'antigravity']
+    for (const platform of platforms) {
+      for (const option of getCcSwitchClientOptionsForPlatform(platform)) {
+        const deeplink = buildCcSwitchImportDeeplink({
+          baseUrl: 'https://open.vsve.cn/v1',
+          platform,
+          clientType: option.clientType,
+          providerName: 'VSVE - DeepSeek 0.5x',
+          apiKey: 'sk-test-1234567890abcdef1234567890abcdef',
+          usageScript: CC_SWITCH_USAGE_SCRIPT,
+          iconUrl: 'https://open.vsve.cn/brand/vsve-logo-light.png'
+        })
+        expect(deeplink).toContain('name=VSVE%20-%20DeepSeek%200.5x')
+        expect(deeplink).not.toContain('VSVE+-+DeepSeek')
+        expect(deeplink.length).toBeLessThan(2048)
+      }
+    }
+  })
+
+  it('omits enabled by default and never enables direct switch on Claude Desktop proxy cards', () => {
+    const defaultClaude = paramsFromDeeplink(
+      buildCcSwitchImportDeeplink({
+        ...baseInput,
+        baseUrl: 'https://open.vsve.cn/v1',
+        platform: 'deepseek',
+        clientType: 'claude'
+      })
+    )
+    expect(defaultClaude.has('enabled')).toBe(false)
+
+    // Non-Claude model on Claude Desktop requires local routing, so enabled=true must be suppressed
+    expect(claudeDesktopRequiresRouting('claude-desktop', 'deepseek-chat')).toBe(true)
+    expect(claudeDesktopRequiresRouting('claude-desktop', 'claude-sonnet-4-5')).toBe(false)
+    const desktopDeepseek = paramsFromDeeplink(
+      buildCcSwitchImportDeeplink({
+        ...baseInput,
+        baseUrl: 'https://open.vsve.cn/v1',
+        platform: 'deepseek',
+        clientType: 'claude-desktop',
+        enabled: true
+      })
+    )
+    expect(desktopDeepseek.get('app')).toBe('claude-desktop')
+    expect(desktopDeepseek.has('enabled')).toBe(false)
+
+    const desktopNative = paramsFromDeeplink(
+      buildCcSwitchImportDeeplink({
+        ...baseInput,
+        baseUrl: 'https://open.vsve.cn/v1',
+        platform: 'anthropic',
+        clientType: 'claude-desktop',
+        enabled: true
+      })
+    )
+    expect(desktopNative.get('enabled')).toBe('true')
+  })
+
+  it('selects matching apiFormat and endpoint for OpenCode across platforms', () => {
+    const anthropicOc = paramsFromDeeplink(
+      buildCcSwitchImportDeeplink({ ...baseInput, baseUrl: 'https://open.vsve.cn', platform: 'anthropic', clientType: 'opencode' })
+    )
+    expect(anthropicOc.get('apiFormat')).toBe('anthropic')
+    expect(anthropicOc.get('endpoint')).toBe('https://open.vsve.cn/v1')
+
+    const openaiOc = paramsFromDeeplink(
+      buildCcSwitchImportDeeplink({ ...baseInput, baseUrl: 'https://open.vsve.cn', platform: 'openai', clientType: 'opencode' })
+    )
+    expect(openaiOc.get('apiFormat')).toBe('openai_responses')
+    expect(openaiOc.get('endpoint')).toBe('https://open.vsve.cn/v1')
+
+    const geminiOc = paramsFromDeeplink(
+      buildCcSwitchImportDeeplink({ ...baseInput, baseUrl: 'https://open.vsve.cn/v1', platform: 'gemini', clientType: 'opencode' })
+    )
+    expect(geminiOc.get('apiFormat')).toBe('gemini_native')
+    expect(geminiOc.get('endpoint')).toBe('https://open.vsve.cn/v1beta')
+
+    const deepseekOc = paramsFromDeeplink(
+      buildCcSwitchImportDeeplink({ ...baseInput, baseUrl: 'https://open.vsve.cn', platform: 'deepseek', clientType: 'opencode' })
+    )
+    expect(deepseekOc.get('apiFormat')).toBe('openai_chat')
+    expect(deepseekOc.get('endpoint')).toBe('https://open.vsve.cn/v1')
+  })
+
+  it('launches ccswitch:// deeplinks via temporary anchor click and cleans up DOM', () => {
+    let capturedHref = ''
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      capturedHref = this.href
+    })
+    try {
+      expect(launchCcSwitchDeeplink('https://example.com')).toBe(false)
+      expect(clickSpy).not.toHaveBeenCalled()
+
+      const link = 'ccswitch://v1/import?resource=provider&app=claude&name=VSVE'
+      expect(launchCcSwitchDeeplink(link)).toBe(true)
+      expect(clickSpy).toHaveBeenCalledTimes(1)
+      expect(capturedHref).toBe(link)
+      expect(document.querySelectorAll('a[href^="ccswitch://"]')).toHaveLength(0)
+    } finally {
+      clickSpy.mockRestore()
     }
   })
 })

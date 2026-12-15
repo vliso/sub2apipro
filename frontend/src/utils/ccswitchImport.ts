@@ -39,11 +39,17 @@ export type CcSwitchApiFormat =
   | 'openai_responses'
   | 'gemini_native'
 
+export type ClientOperatingSystem = 'macos' | 'windows' | 'linux' | 'other'
+
 export interface CcSwitchClientOption {
   clientType: CcSwitchClientType
   app: CcSwitchAppId
   labelKey: string
-  minVersion?: 'v3.18+' | 'v4.0.26+'
+  /** Exact top-bar tab name in CC Switch where the imported provider appears. */
+  ccSwitchTab: string
+  /** Whether CC Switch treats this app as additive (writes directly to live config). */
+  additive?: boolean
+  minVersion?: 'v3.12+' | 'v3.18+' | 'v4.0.26+'
   requiresModel?: boolean
 }
 
@@ -70,49 +76,14 @@ export interface CcSwitchImportDeeplinkInput {
 }
 
 /**
- * Balance query CC Switch runs against the imported provider (aligned with
- * farion1231/cc-switch official Sub2API integration guide).
+ * Minified balance query CC Switch runs against the imported provider
+ * (aligned with farion1231/cc-switch official Sub2API integration guide).
  *
- * Strips trailing slashes and any existing `/v1` before appending `/v1/usage`
- * so it works identically whether the stored provider endpoint ends with `/v1`
- * or not, and populates `planName`, `remaining`, `used`, `total`, and `unit`.
+ * Kept compact (~684 raw bytes / ~912 Base64 chars) so every generated
+ * `ccswitch://` deeplink stays well below Windows ShellExecute / browser
+ * custom-protocol URL length limits (~2,048 chars).
  */
-export const CC_SWITCH_USAGE_SCRIPT = `({
-    request: {
-      url: "{{baseUrl}}".replace(/\\/+$/, "").replace(/\\/v1$/i, "") + "/v1/usage",
-      method: "GET",
-      headers: {
-        "Authorization": "Bearer {{apiKey}}",
-        "User-Agent": "cc-switch/1.0"
-      }
-    },
-    extractor: function(response) {
-      var quota = response && response.quota ? response.quota : {};
-      var remaining = response && response.remaining !== undefined
-        ? response.remaining
-        : (quota.remaining !== undefined ? quota.remaining : (response ? response.balance : undefined));
-      var unit = (response && response.unit) || quota.unit || "USD";
-      var isValid = response && response.is_active !== undefined
-        ? response.is_active
-        : (response && response.isValid !== undefined ? response.isValid : true);
-      var result = {
-        isValid: isValid !== false,
-        remaining: remaining,
-        unit: unit
-      };
-      if (response && typeof response.planName === "string") {
-        result.planName = response.planName;
-      }
-      if (typeof quota.limit === "number" && quota.limit > 0) {
-        result.used = quota.used;
-        result.total = quota.limit;
-      }
-      if (!result.isValid) {
-        result.invalidMessage = response && response.status ? String(response.status) : "Query failed";
-      }
-      return result;
-    }
-  })`
+export const CC_SWITCH_USAGE_SCRIPT = `({request:{url:"{{baseUrl}}".replace(/\\/+$/,"").replace(/\\/v1$/i,"")+"/v1/usage",method:"GET",headers:{Authorization:"Bearer {{apiKey}}","User-Agent":"cc-switch/1.0"}},extractor:function(r){var q=r&&r.quota?r.quota:{},m=r&&r.remaining!==undefined?r.remaining:q.remaining!==undefined?q.remaining:r?r.balance:undefined,u=(r&&r.unit)||q.unit||"USD",ok=r&&r.is_active!==undefined?r.is_active:r&&r.isValid!==undefined?r.isValid:true,o={isValid:ok!==false,remaining:m,unit:u};if(r&&typeof r.planName==="string")o.planName=r.planName;if(typeof q.limit==="number"&&q.limit>0){o.used=q.used;o.total=q.limit}if(!o.isValid)o.invalidMessage=r&&r.status?String(r.status):"Query failed";return o}})`
 
 const MODEL_REQUIRED_APPS = new Set<CcSwitchAppId>(['dsh', 'kimi', 'mcode'])
 
@@ -135,6 +106,17 @@ function encodeBase64Utf8(text: string): string {
   return btoa(binary)
 }
 
+/**
+ * Pure RFC 3986 percent-encoding (`%20` instead of `+` for spaces).
+ * Avoids Windows ShellExecute / registry `%1` argv quirks and matches
+ * CC Switch's Rust `url::Url` parser across macOS, Windows, and Linux.
+ */
+function encodeQueryEntries(entries: [string, string][]): string {
+  return entries
+    .map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(value)}`)
+    .join('&')
+}
+
 function withoutTrailingSlashes(baseUrl: string): string {
   return baseUrl.trim().replace(/\/+$/, '')
 }
@@ -147,12 +129,54 @@ function withV1Endpoint(baseUrl: string): string {
   return `${stripV1Suffix(baseUrl)}/v1`
 }
 
+function withV1BetaEndpoint(baseUrl: string): string {
+  const root = stripV1Suffix(baseUrl).replace(/\/v1beta$/i, '')
+  return `${root}/v1beta`
+}
+
 function normalizeHomepage(baseUrl: string): string {
   const trimmed = baseUrl.trim()
   if (/\/v1\/?$/i.test(trimmed)) {
     return stripV1Suffix(trimmed)
   }
   return trimmed
+}
+
+export function detectClientOs(): ClientOperatingSystem {
+  if (typeof navigator === 'undefined') return 'other'
+  const ua = `${navigator.userAgent || ''} ${(navigator as { platform?: string }).platform || ''}`.toLowerCase()
+  if (ua.includes('mac') || ua.includes('darwin')) return 'macos'
+  if (ua.includes('win')) return 'windows'
+  if (ua.includes('linux')) return 'linux'
+  return 'other'
+}
+
+/**
+ * Dispatches a `ccswitch://` custom protocol URL synchronously inside a user
+ * click gesture. Uses a temporary `<a href="ccswitch://...">` click which is
+ * reliable on both macOS (Safari, Chrome, Arc, Firefox) and Windows (Edge,
+ * Chrome, Firefox) without triggering popup blockers or unloading the SPA.
+ */
+export function launchCcSwitchDeeplink(deeplink: string): boolean {
+  if (!deeplink.startsWith('ccswitch://')) return false
+  if (typeof document !== 'undefined' && document.body) {
+    const anchor = document.createElement('a')
+    anchor.href = deeplink
+    anchor.rel = 'noopener noreferrer'
+    anchor.style.display = 'none'
+    document.body.appendChild(anchor)
+    try {
+      anchor.click()
+      return true
+    } finally {
+      anchor.remove()
+    }
+  }
+  if (typeof window !== 'undefined') {
+    window.location.href = deeplink
+    return true
+  }
+  return false
 }
 
 export function isValidCcSwitchIconUrl(url: string | undefined): boolean {
@@ -170,6 +194,25 @@ export function isValidCcSwitchIconUrl(url: string | undefined): boolean {
   } catch {
     return false
   }
+}
+
+/**
+ * Mirrors CC Switch's `claude_desktop_config::is_claude_safe_model_id`:
+ * Claude Desktop direct mode only accepts empty or `claude-*` model IDs.
+ * Any other model (e.g. `deepseek-chat`) creates a Proxy-routed card that
+ * rejects direct `enabled=true` switching (`desktop_needs_routing_error`).
+ */
+export function isClaudeDesktopDirectModel(model: string | undefined): boolean {
+  const trimmed = (model || '').trim()
+  if (!trimmed) return true
+  return /^claude-/i.test(trimmed)
+}
+
+export function claudeDesktopRequiresRouting(
+  clientType: CcSwitchClientType,
+  model: string | undefined
+): boolean {
+  return clientType === 'claude-desktop' && !isClaudeDesktopDirectModel(model)
 }
 
 export function getDefaultCcSwitchModel(
@@ -207,25 +250,81 @@ export function getDefaultCcSwitchModel(
 }
 
 const CLIENT_OPTION_CATALOG: Record<CcSwitchClientType, CcSwitchClientOption> = {
-  claude: { clientType: 'claude', app: 'claude', labelKey: 'claudeCode' },
-  'codex-http': { clientType: 'codex-http', app: 'codex', labelKey: 'codexHttp' },
-  'codex-websocket': { clientType: 'codex-websocket', app: 'codex', labelKey: 'codexWebSocket' },
-  gemini: { clientType: 'gemini', app: 'gemini', labelKey: 'geminiCli' },
-  grokbuild: { clientType: 'grokbuild', app: 'grokbuild', labelKey: 'grokBuild', minVersion: 'v3.18+' },
-  opencode: { clientType: 'opencode', app: 'opencode', labelKey: 'openCode', minVersion: 'v3.18+' },
-  openclaw: { clientType: 'openclaw', app: 'openclaw', labelKey: 'openClaw', minVersion: 'v3.18+' },
-  hermes: { clientType: 'hermes', app: 'hermes', labelKey: 'hermes', minVersion: 'v3.18+' },
+  claude: {
+    clientType: 'claude',
+    app: 'claude',
+    labelKey: 'claudeCode',
+    ccSwitchTab: 'Claude'
+  },
+  'codex-http': {
+    clientType: 'codex-http',
+    app: 'codex',
+    labelKey: 'codexHttp',
+    ccSwitchTab: 'Codex'
+  },
+  'codex-websocket': {
+    clientType: 'codex-websocket',
+    app: 'codex',
+    labelKey: 'codexWebSocket',
+    ccSwitchTab: 'Codex'
+  },
+  gemini: {
+    clientType: 'gemini',
+    app: 'gemini',
+    labelKey: 'geminiCli',
+    ccSwitchTab: 'Gemini'
+  },
+  opencode: {
+    clientType: 'opencode',
+    app: 'opencode',
+    labelKey: 'openCode',
+    ccSwitchTab: 'OpenCode',
+    additive: true,
+    minVersion: 'v3.12+'
+  },
+  openclaw: {
+    clientType: 'openclaw',
+    app: 'openclaw',
+    labelKey: 'openClaw',
+    ccSwitchTab: 'OpenClaw',
+    additive: true,
+    minVersion: 'v3.12+'
+  },
+  grokbuild: {
+    clientType: 'grokbuild',
+    app: 'grokbuild',
+    labelKey: 'grokBuild',
+    ccSwitchTab: 'Grok Build',
+    minVersion: 'v3.18+'
+  },
+  hermes: {
+    clientType: 'hermes',
+    app: 'hermes',
+    labelKey: 'hermes',
+    ccSwitchTab: 'Hermes',
+    additive: true,
+    minVersion: 'v3.18+'
+  },
   'claude-desktop': {
     clientType: 'claude-desktop',
     app: 'claude-desktop',
     labelKey: 'claudeDesktop',
+    ccSwitchTab: 'Claude Desktop',
     minVersion: 'v4.0.26+'
   },
-  agy: { clientType: 'agy', app: 'agy', labelKey: 'antigravityCli', minVersion: 'v4.0.26+' },
+  agy: {
+    clientType: 'agy',
+    app: 'agy',
+    labelKey: 'antigravityCli',
+    ccSwitchTab: 'Antigravity',
+    minVersion: 'v4.0.26+'
+  },
   dsh: {
     clientType: 'dsh',
     app: 'dsh',
     labelKey: 'deepseekHarness',
+    ccSwitchTab: 'DeepSeek Harness',
+    additive: true,
     minVersion: 'v4.0.26+',
     requiresModel: true
   },
@@ -233,6 +332,8 @@ const CLIENT_OPTION_CATALOG: Record<CcSwitchClientType, CcSwitchClientOption> = 
     clientType: 'kimi',
     app: 'kimi',
     labelKey: 'kimiCode',
+    ccSwitchTab: 'Kimi Code',
+    additive: true,
     minVersion: 'v4.0.26+',
     requiresModel: true
   },
@@ -240,6 +341,8 @@ const CLIENT_OPTION_CATALOG: Record<CcSwitchClientType, CcSwitchClientOption> = 
     clientType: 'mcode',
     app: 'mcode',
     labelKey: 'minimaxCode',
+    ccSwitchTab: 'MiniMax Code',
+    additive: true,
     minVersion: 'v4.0.26+',
     requiresModel: true
   }
@@ -247,7 +350,7 @@ const CLIENT_OPTION_CATALOG: Record<CcSwitchClientType, CcSwitchClientOption> = 
 
 /**
  * Returns ordered CC Switch target client options for a given VSVE group platform.
- * Universal v3.7+ options are always available alongside newer v3.18+/v4.0.26+
+ * Universal v3.7+ options are always available alongside newer v3.12+/v4.0.26+
  * targets so both legacy and latest CC Switch installations can import smoothly.
  */
 export function getCcSwitchClientOptionsForPlatform(
@@ -310,7 +413,7 @@ export function resolveCcSwitchImportConfig(
   }
 
   // Legacy call signature compatibility: platform === 'openai' with clientType 'claude'
-  // (used by existing tests / callers) still routes to Codex unless user picked an explicit non-claude app
+  // (used by existing callers) still routes to Codex unless an explicit model param is passed
   if (
     clientType === 'codex-http' ||
     clientType === 'codex-websocket' ||
@@ -325,7 +428,10 @@ export function resolveCcSwitchImportConfig(
     }
   }
 
-  if (clientType === 'grokbuild' || (effectivePlatform === 'grok' && clientType === 'claude' && customModel === undefined)) {
+  if (
+    clientType === 'grokbuild' ||
+    (effectivePlatform === 'grok' && clientType === 'claude' && customModel === undefined)
+  ) {
     return {
       app: 'grokbuild',
       endpoint: withV1Endpoint(baseUrl),
@@ -352,8 +458,28 @@ export function resolveCcSwitchImportConfig(
     }
   }
 
+  if (clientType === 'opencode') {
+    let apiFormat: CcSwitchApiFormat = 'openai_chat'
+    let endpoint = withV1Endpoint(baseUrl)
+    if (effectivePlatform === 'anthropic') {
+      apiFormat = 'anthropic'
+    } else if (effectivePlatform === 'openai') {
+      apiFormat = 'openai_responses'
+    } else if (effectivePlatform === 'gemini') {
+      apiFormat = 'gemini_native'
+      endpoint = withV1BetaEndpoint(baseUrl)
+    }
+    const resolvedModel = explicitModel || getDefaultCcSwitchModel(effectivePlatform, 'opencode')
+    return {
+      app: 'opencode',
+      endpoint,
+      homepage,
+      apiFormat,
+      ...(resolvedModel ? { model: resolvedModel } : {})
+    }
+  }
+
   if (
-    clientType === 'opencode' ||
     clientType === 'openclaw' ||
     clientType === 'hermes' ||
     clientType === 'dsh' ||
@@ -423,8 +549,12 @@ export function buildCcSwitchImportDeeplink(input: CcSwitchImportDeeplinkInput):
     entries.push(['apiFormat', config.apiFormat])
   }
 
-  if (input.enabled !== undefined) {
-    entries.push(['enabled', String(input.enabled)])
+  // Guard against `desktop_needs_routing_error` on Claude Desktop proxy cards,
+  // and omit `enabled` unless explicitly requested (per CC Switch site integration guide).
+  const canAutoActivate =
+    input.enabled === true && !claudeDesktopRequiresRouting(input.clientType, config.model)
+  if (canAutoActivate) {
+    entries.push(['enabled', 'true'])
   }
 
   if (input.notes?.trim()) {
@@ -461,5 +591,5 @@ ${transport}${buildCodexApiKeyAuthConfig(input.apiKey)}
     entries.push(['config', encodeBase64Utf8(payload)])
   }
 
-  return `ccswitch://v1/import?${new URLSearchParams(entries).toString()}`
+  return `ccswitch://v1/import?${encodeQueryEntries(entries)}`
 }

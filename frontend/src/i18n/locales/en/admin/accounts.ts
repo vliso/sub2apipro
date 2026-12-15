@@ -102,6 +102,12 @@ export default {
         editHint: 'Click to type a value; lower is used first',
         failed: 'Failed to update priority'
       },
+      dragSort: {
+        handleTitle: 'Drag to reorder (display only, does not affect routing or billing)',
+        disabledTitle: 'Sort by "#" ascending with no active filters to drag and reorder',
+        updated: 'Account order saved',
+        failed: 'Failed to save account order'
+      },
       groupCountTotal: '{count} groups total',
       platforms: {
         anthropic: 'Anthropic',
@@ -258,6 +264,7 @@ export default {
         tempUnschedulableUntil: 'Resumes {time}'
       },
       columns: {
+        order: '#',
         name: 'Name',
         id: 'Account ID',
         platformType: 'Platform/Type',
