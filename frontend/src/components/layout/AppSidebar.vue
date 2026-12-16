@@ -8,7 +8,7 @@
   >
     <!-- Navigation -->
     <nav ref="sidebarNavRef" class="sidebar-nav scrollbar-hide">
-      <!-- Admin View: 4 Semantic LLMoxy Groups + Personal Group -->
+      <!-- Admin View: 4 Semantic Groups + Personal Group -->
       <template v-if="isAdmin">
         <div
           v-for="section in adminNavSections"
@@ -113,7 +113,7 @@
         </div>
       </template>
 
-      <!-- Regular User View (LLMoxy 3-group architecture: Chat + Console + Personal) -->
+      <!-- Regular User View -->
       <template v-else-if="!appStore.backendModeEnabled">
         <!-- Group 1: Chat / Playground -->
         <div class="sidebar-section">
@@ -684,6 +684,7 @@ function buildSelfConsoleItems(withDashboard: boolean): NavItem[] {
     items.push({ path: '/dashboard', label: t('nav.dashboardOverview'), icon: DashboardIcon })
   }
   items.push(
+    { path: '/pricing?embedded=1', label: t('portal.nav.models'), icon: PriceTagIcon, featureFlag: makeSidebarFlag(FeatureFlags.modelPlaza) },
     { path: '/keys', label: t('nav.apiKeysManage'), icon: KeyIcon },
     { path: '/usage', label: t('nav.usageLogs'), icon: ChartIcon, hideInSimpleMode: true },
     { path: '/batch-image', label: t('nav.batchImage'), icon: BatchImageIcon, hideInSimpleMode: true, featureFlag: flagBatchImageAccess },
@@ -714,7 +715,7 @@ function finalizeNav(items: NavItem[]): NavItem[] {
   return authStore.isSimpleMode ? visible.filter(item => !item.hideInSimpleMode) : visible
 }
 
-// User console & personal navigation groups (LLMoxy-style concise IA)
+// User console & personal navigation groups
 const userConsoleNavItems = computed((): NavItem[] => finalizeNav(buildSelfConsoleItems(true)))
 const userPersonalNavItems = computed((): NavItem[] => finalizeNav(buildSelfPersonalItems()))
 
@@ -747,7 +748,7 @@ interface NavSection {
   items: NavItem[]
 }
 
-// Admin semantic navigation sections (LLMoxy 4-group IA)
+// Admin semantic navigation sections
 const adminNavSections = computed((): NavSection[] => {
   const overviewItems: NavItem[] = [
     { path: '/admin/dashboard', label: t('nav.dashboard'), icon: DashboardIcon },
@@ -873,6 +874,7 @@ function handleMenuItemClick(itemPath: string) {
 }
 
 function isActive(path: string): boolean {
+  if (path === '/pricing?embedded=1') return route.path === '/pricing' && route.query.embedded === '1'
   if (path === '/wallet') {
     return (
       route.path === '/wallet' ||

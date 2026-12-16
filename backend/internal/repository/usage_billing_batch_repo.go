@@ -348,14 +348,8 @@ func applyUsageBillingBatchBalance(ctx context.Context, tx *sql.Tx, userID int64
 		return nil
 	}
 
-	var newBalance decimal.Decimal
-	err := tx.QueryRowContext(ctx, `
-		UPDATE users
-		SET balance = balance - $1,
-			updated_at = NOW()
-		WHERE id = $2 AND deleted_at IS NULL
-		RETURNING balance
-	`, group.sum, userID).Scan(&newBalance)
+	var running, after decimal.Decimal
+	err := tx.QueryRowContext(ctx, debitUsageSQL, group.sum, userID).Scan(&running, &after)
 	if errors.Is(err, sql.ErrNoRows) {
 		return service.ErrUserNotFound
 	}
@@ -363,11 +357,12 @@ func applyUsageBillingBatchBalance(ctx context.Context, tx *sql.Tx, userID int64
 		return err
 	}
 
-	running := newBalance.Add(group.sum)
 	for _, i := range group.indexes {
 		cost := usageBillingAmount(cmds[i].BalanceCost)
 		sufficient := running.GreaterThanOrEqual(cost)
-		running = running.Sub(cost)
+		charged := decimal.Min(cost, decimal.Max(running, decimal.Zero))
+		running = running.Sub(charged)
+		outcomes[i].Result.BalanceCharged = charged.InexactFloat64()
 		balance := running.InexactFloat64()
 		outcomes[i].Result.NewBalance = &balance
 		outcomes[i].Result.BalanceOverdrafted = !sufficient

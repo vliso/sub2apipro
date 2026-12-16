@@ -65,6 +65,8 @@ class ReleaseMatrixTest(unittest.TestCase):
         self.assertEqual(leaf['builds'][0]['goarch'], ['arm64'])
         self.assertEqual(leaf['builds'][0]['ignore'], [])
         self.assertEqual(leaf['archives'], original['archives'])
+        self.assertIn('deploy/MANUAL_DEPLOY.md', leaf['archives'][0]['files'])
+        self.assertIn('docs/screenshots/baota/*', leaf['archives'][0]['files'])
         self.assertEqual(leaf['release'], original['release'])
         self.assertFalse(leaf['dockers'])
         self.assertIn('{{ .Env.RELEASE_DATE }}', '\n'.join(leaf['builds'][0]['ldflags']))

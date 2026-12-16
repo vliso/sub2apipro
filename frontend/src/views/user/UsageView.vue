@@ -1,7 +1,7 @@
 <template>
   <AppLayout hide-page-header>
     <div class="space-y-6">
-      <!-- LLMoxy-Style Page Header + Quick Timeframe Switcher -->
+      <!-- Page Header + Quick Timeframe Switcher -->
       <VsvePageHeader
         :title="t('nav.usageLogs')"
         :badge="`${pagination.total || 0}`"

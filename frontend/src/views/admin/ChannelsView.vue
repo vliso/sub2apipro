@@ -49,14 +49,24 @@
 
       <template #table>
         <DataTable
-          :columns="columns"
+          :columns="[orderColumn, ...columns]"
+          :row-draggable="canDrag"
+          @reorder="reorder"
+          row-key="id"
           :data="channels"
           :loading="loading"
           :server-side-sort="true"
-          default-sort-key="created_at"
-          default-sort-order="desc"
+          default-sort-key="sort_order"
+          default-sort-order="asc"
           @sort="handleSort"
         >
+          <template #cell-sort_order>
+            <span
+              class="inline-flex h-7 w-6 select-none items-center justify-center rounded text-lg"
+              :class="canDrag ? 'dt-drag-handle cursor-grab text-gray-500 hover:bg-gray-100 dark:hover:bg-dark-700' : 'cursor-not-allowed text-gray-300'"
+              :title="t(canDrag ? 'common.orderDrag' : 'common.orderDisabled')"
+            >⠿</span>
+          </template>
           <template #cell-name="{ value }">
             <span class="font-medium text-gray-900 dark:text-white">{{ value }}</span>
           </template>
@@ -644,6 +654,7 @@
 </template>
 
 <script setup lang="ts">
+import { useDisplayOrder } from '@/composables/useDisplayOrder'
 import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
@@ -762,8 +773,8 @@ const pagination = reactive({
   total: 0
 })
 const sortState = reactive({
-  sort_by: 'created_at',
-  sort_order: 'desc' as 'asc' | 'desc'
+  sort_by: 'sort_order',
+  sort_order: 'asc' as 'asc' | 'desc'
 })
 
 // Dialog state
@@ -1737,6 +1748,11 @@ onUnmounted(() => {
   ruleAccountSearchRunner.clearAll()
   clearAllRuleAccountSearchState()
 })
+const { canDrag, orderColumn, reorder } = useDisplayOrder(
+  'channels', channels,
+  () => !loading.value && sortState.sort_by === 'sort_order' && sortState.sort_order === 'asc',
+  loadChannels
+)
 </script>
 
 <style scoped>

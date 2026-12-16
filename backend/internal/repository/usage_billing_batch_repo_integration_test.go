@@ -151,7 +151,7 @@ func TestUsageBillingRepositoryApplyBatch_MatchesSequentialApply(t *testing.T) {
 	client := testEntClient(t)
 	repo := NewUsageBillingRepository(client, integrationDB)
 
-	// 余额 10：第 6 条起透支；Key A 额度 5 在第 5 条耗尽；账号 P 日额度 4 在第 5 条、总额度 6 在第 6 条越线；
+	// 余额 10：第 5 条耗尽余额；Key A 额度 5 在第 5 条耗尽；账号 P 日额度 4 在第 5 条、总额度 6 在第 6 条越线；
 	// 账号 Q 周额度 3 在第 3 条恰好达到；第 4 条走订阅。
 	steps := []batchBillingStep{
 		{key: 'A', account: 'P', balance: 1.5, keyQuota: 1.5, keyRate: 1.5, accountQuota: 1.5},
@@ -464,4 +464,33 @@ func TestAccountRepositoryBatchUpdateLastUsed_DoesNotBlockForeignKeyShareLocks(t
 	var lastUsed sql.NullTime
 	require.NoError(t, integrationDB.QueryRowContext(ctx, "SELECT last_used_at FROM accounts WHERE id = $1", acc.ID).Scan(&lastUsed))
 	require.True(t, lastUsed.Valid)
+}
+
+func TestUsageBillingConcurrentPartialDebit(t *testing.T) {
+	ctx := context.Background()
+	client := testEntClient(t)
+	repo := NewUsageBillingRepository(client, integrationDB)
+	f := newBatchBillingFixture(t, client, 1)
+	steps := make([]batchBillingStep, 16)
+	for i := range steps {
+		steps[i] = batchBillingStep{key: 'B', account: 'P', balance: 0.3}
+	}
+	cmds := f.commands("cap-"+uuid.NewString(), steps)
+	var wg sync.WaitGroup
+	results := make([]*service.UsageBillingApplyResult, len(cmds))
+	errs := make([]error, len(cmds))
+	for i, cmd := range cmds {
+		wg.Add(1)
+		go func() { defer wg.Done(); results[i], errs[i] = repo.Apply(ctx, cmd) }()
+	}
+	wg.Wait()
+	var total float64
+	for i, r := range results {
+		require.NoError(t, errs[i])
+		require.True(t, r.Applied)
+		require.GreaterOrEqual(t, *r.NewBalance, 0.0)
+		total += r.BalanceCharged
+	}
+	require.InDelta(t, 1.0, total, 1e-9)
+	require.Equal(t, "0.00000000", readBatchBillingState(t, ctx, f).balance)
 }

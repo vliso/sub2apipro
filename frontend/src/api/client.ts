@@ -255,8 +255,8 @@ apiClient.interceptors.response.use(
         if ((hasToken || sentAuth) && !isAuthEndpoint) {
           sessionStorage.setItem('auth_expired', '1')
         }
-        // Only redirect if not already on login page
-        if (!window.location.pathname.includes('/login')) {
+        // A failed login must keep the modal mounted to display its error.
+        if (!isAuthEndpoint && !window.location.pathname.includes('/login')) {
           window.location.href = '/login'
         }
       }

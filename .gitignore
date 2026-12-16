@@ -136,6 +136,7 @@ deploy/docker-compose.override.yml
 .gocache/
 docs/*
 !docs/README.md
+!docs/ONLINE_FEEDBACK_REVIEW_CN.md
 !docs/RELEASE_REVIEW_CN.md
 !docs/BAOTA_RELEASE_CHECK_CN.md
 !docs/agent-resource-safety.md

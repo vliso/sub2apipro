@@ -1,12 +1,10 @@
-<p align="center">
-  <img alt="VSVE Logo" src="../frontend/public/brand/vsve-logo-light.png" width="80" />
-</p>
+# VSVE (`sub2apipro`) 手动部署与宝塔更新教程 / Manual Deployment Guide
 
-# VSVE (`sub2apipro`) v2.1.0 手动部署与宝塔更新教程 / Manual Deployment Guide
-
-> **独立版本说明**：`sub2apipro` v2.1.0 默认采用 **All-in-One 智能单容器架构**（内置 VSVE + PostgreSQL 17 + Redis，零 `.env`、零手工密钥、单目录 `/data` 持久化），同时支持通过 `DATABASE_HOST` / `REDIS_HOST` 自动切换至外部独立数据库与 Redis 集群。
+> **独立版本说明**：`sub2apipro` 默认采用 **All-in-One 智能单容器架构**（内置 VSVE + PostgreSQL 17 + Redis，零 `.env`、零手工密钥、单目录 `/data` 持久化），同时支持通过 `DATABASE_HOST` / `REDIS_HOST` 自动切换至外部独立数据库与 Redis 集群。
 
 ---
+
+以下命令中的 VERSION 指已下载发布包的版本号，不带 v 前缀。请先执行 read -r VERSION 并输入版本号。源码构建时从 backend/cmd/server/VERSION 读取。
 
 ## 目录 / Table of Contents
 1. [方式一：宝塔 UI 面板极简单容器部署与一键更新（推荐，含实操截图）](#1-方式一宝塔-ui-面板极简单容器部署与一键更新推荐含实操截图)
@@ -120,8 +118,8 @@ services:
    ```
 
 ### 步骤 5：日常运维 — 一键更新、单目录迁移与常见报错速查
-- **一键更新镜像**：推送新版本标签待 GitHub Actions 绿灯后，在宝塔 **Docker → 容器编排** 点 `sub2apipro` 右侧 **「更新 / 拉取最新镜像并重建」**。容器会自动优雅关闭应用 → Redis 落盘 → PostgreSQL 停库，再用新镜像秒启，`/www/wwwroot/sub2apipro` 下全部数据与密钥零丢失。
-- **整机极简迁移**：在旧服务器先停止 `sub2apipro` 容器 → 将 `/www/wwwroot/sub2apipro` 这 **1 个目录**打包下载 → 解压到新服务器同路径 → 执行一次 `docker login ghcr.io -u <用户名>` → 贴同样 YAML 启动即可原样恢复。
+- 更新前保存镜像摘要与编排参数，按第 5 节验证备份。安排停机窗口，重建后检查 /health、登录、价格及业务数据。
+- 单容器迁移应在停机后复制完整挂载目录，保留权限和隐藏文件。先以相同版本在隔离环境恢复。外置数据库和 Redis 需另行迁移。
 - **常见报错速查表**：
 
 | 现象 / 报错信息 | 原因 | 解决方法 |
@@ -138,10 +136,10 @@ services:
 
 ```bash
 # 1. 解压部署包
-tar -xzf sub2apipro_2.1.0_docker_deploy.tar.gz
-cd sub2apipro_2.1.0_docker_deploy
+tar -xzf sub2apipro_${VERSION}_docker_deploy.tar.gz
+cd sub2apipro_${VERSION}_docker_deploy
 cp .env.example .env && chmod 600 .env
-nano .env   # 填好 IMAGE_REPO / 密码 / JWT_SECRET / TOTP_ENCRYPTION_KEY
+nano .env   # 核对 IMAGE_REPO 和 IMAGE_TAG，配置密码、JWT_SECRET 和 TOTP_ENCRYPTION_KEY
 
 # 2. 登录私有 GHCR
 echo "<GITHUB_PAT>" | docker login ghcr.io -u <你的GitHub用户名> --password-stdin
@@ -155,7 +153,7 @@ docker compose up -d
 docker compose logs -f sub2apipro
 curl -s http://127.0.0.1:8080/health
 
-# 5. 后续升级
+# 5. 后续升级前先备份，在原 .env 中将 IMAGE_TAG 改为已发布的目标版本号，保留原密钥
 docker compose pull sub2apipro && docker compose up -d sub2apipro
 ```
 
@@ -168,7 +166,7 @@ docker compose pull sub2apipro && docker compose up -d sub2apipro
 ```bash
 # 1. 创建独立目录与专用非 root 用户
 sudo mkdir -p /opt/sub2apipro/data
-sudo tar -xzf sub2apipro_2.1.0_linux_amd64.tar.gz -C /opt/sub2apipro
+sudo tar -xzf sub2apipro_${VERSION}_linux_amd64.tar.gz -C /opt/sub2apipro
 sudo useradd -r -s /sbin/nologin sub2apipro || true
 sudo chown -R sub2apipro:sub2apipro /opt/sub2apipro
 sudo chmod 0755 /opt/sub2apipro/sub2apipro
@@ -194,9 +192,10 @@ sudo systemctl enable --now sub2apipro
 环境要求：**Go 1.27+**、**Node.js 20+**、**pnpm 9+**。
 
 ```bash
-tar -xzf sub2apipro_2.1.0_source.tar.gz
-cd sub2apipro-2.1.0-src
+tar -xzf sub2apipro_${VERSION}_source.tar.gz
+cd sub2apipro-${VERSION}-src
 
+VERSION=$(cat backend/cmd/server/VERSION)
 # 1. 编译前端（自动执行中英文 i18n 完整性校验 + TypeScript 类型检查 + Vite 打包）
 pnpm --dir frontend install --frozen-lockfile
 pnpm --dir frontend run build
@@ -205,16 +204,16 @@ pnpm --dir frontend run build
 cd backend
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build \
   -tags embed -trimpath \
-  -ldflags="-s -w -X main.Version=2.1.0 -X main.BuildType=release -X main.UpdateRepo=<owner>/sub2apipro" \
+  -ldflags="-s -w -X main.Version=${VERSION} -X main.BuildType=release -X main.UpdateRepo=vliso/sub2apipro" \
   -o bin/sub2apipro ./cmd/server
 
 # 3. 可选：在有 Docker 的机器上直接构建并推送多架构镜像
 cd ..
 docker buildx build --platform linux/amd64,linux/arm64 \
-  --build-arg VERSION=2.1.0 \
-  --build-arg UPDATE_REPO=<owner>/sub2apipro \
-  -t ghcr.io/<owner>/sub2apipro:2.1.0 \
-  -t ghcr.io/<owner>/sub2apipro:latest \
+  --build-arg VERSION=${VERSION} \
+  --build-arg UPDATE_REPO=vliso/sub2apipro \
+  -t ghcr.io/vliso/sub2apipro:${VERSION} \
+  -t ghcr.io/vliso/sub2apipro:latest \
   --push .
 ```
 
@@ -222,28 +221,11 @@ docker buildx build --platform linux/amd64,linux/arm64 \
 
 ## 5. 必改安全配置清单与备份恢复
 
-1. **务必固定 `JWT_SECRET` 与 `TOTP_ENCRYPTION_KEY`**：留空会导致容器每次重启重新随机生成密钥，造成用户登录态与已绑定 2FA 全部失效。
-2. **禁止公网直连 PostgreSQL / Redis**：生产环境仅保留容器内网通信或绑定 `127.0.0.1`。
-3. **在线更新检测（私有仓库）**：配置 `UPDATE_GITHUB_REPO=<owner>/sub2apipro` 与只读 `UPDATE_GITHUB_TOKEN` 后，后台可检测新版本；Docker 部署建议统一在宝塔面板拉取镜像升级。
-4. **一键备份 PostgreSQL 与数据目录**：
-   ```bash
-   # 备份数据库
-   docker exec sub2apipro-postgres pg_dump -U sub2apipro -Fc sub2apipro > backup_$(date +%F).dump
-   # 备份配置与数据目录
-   tar -czf sub2apipro_data_$(date +%F).tar.gz /opt/sub2apipro/data /opt/sub2apipro/.env
-   ```
-
----
+1. 单容器会在 /data/app/.secrets 保存自动生成的密钥。备份整个 /data，并单独保管编排中显式设置的密钥。标准 Compose 请固定 .env 中的 JWT_SECRET 和 TOTP_ENCRYPTION_KEY。
+2. 将数据库和 Redis 保留在内网。备份文件和运行配置应存放在网站无法访问的位置。
+3. 单容器使用内置服务时，先停止容器并确认数据库已停止，再完整备份宿主机挂载目录。多容器或外置服务需分别备份应用卷、PostgreSQL 和 Redis。备份工具应匹配数据库版本。
+4. 在隔离环境用原版本恢复，核对 /health、账号、账单和价格，再试升级。若涉及数据库迁移，回退时需使用原版本兼容的数据快照。
 
 ## 6. English Quick Reference
 
-1. **Baota Panel (Docker UI + 1-Click Update)**:
-   - Add private registry `ghcr.io` in Baota (`Docker → Registry`) using your GitHub username and a PAT with `read:packages`.
-   - Extract `sub2apipro_2.1.0_docker_deploy.tar.gz` to `/opt/sub2apipro`, copy `.env.example` to `.env`, set `IMAGE_REPO=ghcr.io/<owner>/sub2apipro`, `IMAGE_TAG=latest`, strong `POSTGRES_PASSWORD`, `JWT_SECRET`, and `TOTP_ENCRYPTION_KEY`.
-   - Import `docker-compose.bt.yml` in Baota (`Docker → Compose`) and start. On future releases, click **Update Image / Pull & Recreate** directly in Baota UI.
-2. **Standard Docker Compose**:
-   - `docker login ghcr.io -u <owner>`, configure `.env`, then `docker compose up -d`. Upgrade via `docker compose pull sub2apipro && docker compose up -d sub2apipro`.
-3. **Linux Standalone Binary**:
-   - Extract `sub2apipro_2.1.0_linux_amd64.tar.gz` (or `arm64`) to `/opt/sub2apipro`, install `deploy/sub2apipro.service` to `/etc/systemd/system/`, and start with `systemctl enable --now sub2apipro`.
-4. **Build from Source**:
-   - Extract `sub2apipro_2.1.0_source.tar.gz`, run `pnpm --dir frontend install --frozen-lockfile && pnpm --dir frontend run build`, then `(cd backend && CGO_ENABLED=0 go build -tags embed -trimpath -o bin/sub2apipro ./cmd/server)`.
+Use docker-compose.bt.yml for Baota. Replace the initial admin placeholders, persist /data and proxy HTTPS to 127.0.0.1:8080. Standard Compose uses separate database and Redis services. Native Linux bundles include deploy/sub2apipro.service. Keep the exact image digest and test a full restore before upgrading.

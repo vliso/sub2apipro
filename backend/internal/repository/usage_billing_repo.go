@@ -179,12 +179,17 @@ func (r *usageBillingRepository) applyUsageBillingEffects(ctx context.Context, t
 	}
 
 	if cmd.BalanceCost > 0 {
-		newBalance, sufficient, err := deductUsageBillingBalance(ctx, tx, cmd.UserID, cmd.BalanceCost)
+		before, newBalance, err := deductUsageBillingBalance(ctx, tx, cmd.UserID, cmd.BalanceCost)
 		if err != nil {
 			return err
 		}
 		result.NewBalance = &newBalance
-		result.BalanceOverdrafted = !sufficient
+		result.BalanceOverdrafted = before < cmd.BalanceCost
+		if result.BalanceOverdrafted {
+			result.BalanceCharged = max(before, 0)
+		} else {
+			result.BalanceCharged = cmd.BalanceCost
+		}
 	}
 
 	// Key 已不存在时跳过其自身的额度/限速计数，其余结算项不受影响。
@@ -242,36 +247,25 @@ func incrementUsageBillingSubscription(ctx context.Context, tx *sql.Tx, subscrip
 	return service.ErrSubscriptionNotFound
 }
 
-func deductUsageBillingBalance(ctx context.Context, tx *sql.Tx, userID int64, amount float64) (float64, bool, error) {
-	var newBalance float64
-	err := tx.QueryRowContext(ctx, `
-		UPDATE users
-		SET balance = balance - $1,
-			updated_at = NOW()
-		WHERE id = $2 AND deleted_at IS NULL AND balance >= $1
-		RETURNING balance
-	`, amount, userID).Scan(&newBalance)
-	if err == nil {
-		return newBalance, true, nil
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return 0, false, err
-	}
+// Lock before computing the debit. A concurrent settlement must see the
+// remaining funds, including a partial final charge. Preserve historical debt.
+const debitUsageSQL = `
+ WITH wallet AS (
+ SELECT id, balance FROM users WHERE id = $2 AND deleted_at IS NULL FOR UPDATE
+ )
+ UPDATE users AS u
+ SET balance = wallet.balance - LEAST($1::numeric, GREATEST(wallet.balance, 0)), updated_at = NOW()
+ FROM wallet WHERE u.id = wallet.id
+ RETURNING wallet.balance, u.balance
+`
 
-	err = tx.QueryRowContext(ctx, `
-		UPDATE users
-		SET balance = balance - $1,
-			updated_at = NOW()
-		WHERE id = $2 AND deleted_at IS NULL
-		RETURNING balance
-	`, amount, userID).Scan(&newBalance)
+func deductUsageBillingBalance(ctx context.Context, tx *sql.Tx, userID int64, amount float64) (float64, float64, error) {
+	var before, after float64
+	err := tx.QueryRowContext(ctx, debitUsageSQL, amount, userID).Scan(&before, &after)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, false, service.ErrUserNotFound
+		return 0, 0, service.ErrUserNotFound
 	}
-	if err != nil {
-		return 0, false, err
-	}
-	return newBalance, false, nil
+	return before, after, err
 }
 
 func reserveUsageBillingBatchImageBalance(ctx context.Context, tx *sql.Tx, cmd *service.BatchImageBalanceHoldCommand) (*service.BatchImageBalanceHoldResult, error) {
@@ -313,7 +307,7 @@ func captureUsageBillingBatchImageBalance(ctx context.Context, tx *sql.Tx, cmd *
 		UPDATE users
 		SET balance = balance
 				+ CASE WHEN $1 > $2 THEN $1 - $2 ELSE 0 END
-				- CASE WHEN $2 > $1 THEN $2 - $1 ELSE 0 END,
+				- LEAST(GREATEST(balance, 0), GREATEST($2 - $1, 0)),
 			frozen_balance = COALESCE(frozen_balance, 0) - $1,
 			updated_at = NOW()
 		WHERE id = $3 AND deleted_at IS NULL AND COALESCE(frozen_balance, 0) >= $1

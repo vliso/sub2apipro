@@ -35,8 +35,9 @@
         background: #ffffff;
         color: #09090b;
         font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'PingFang SC', 'Helvetica Neue', sans-serif;
-        opacity: 0;
-        animation: vsveBootFade 280ms ease-out 120ms forwards;
+        z-index: 9999;
+        pointer-events: none;
+        transition: opacity 160ms ease-out;
       }
       html.dark #vsve-boot-loader {
         background: #09090b;
@@ -72,9 +73,7 @@
       html.dark #vsve-boot-loader .vsve-boot-sub {
         color: #a1a1aa;
       }
-      @keyframes vsveBootFade {
-        to { opacity: 1; }
-      }
+      #vsve-boot-loader.ready { opacity: 0; }
       @keyframes vsveOrbit1 {
         0%, 100% { transform: translate(-44px, -16px) scale(0.95); }
         50% { transform: translate(38px, 14px) scale(1.06); }
@@ -96,6 +95,7 @@
         50% { transform: translate(-28px, 22px) scale(1.02); }
       }
       @media (prefers-reduced-motion: reduce) {
+        #vsve-boot-loader { transition: none; }
         #vsve-boot-loader .vsve-b1,
         #vsve-boot-loader .vsve-b2,
         #vsve-boot-loader .vsve-b3,
@@ -107,7 +107,7 @@
     </style>
   </head>
   <body>
-    <div id="app">
+    <div id="app"></div>
       <div id="vsve-boot-loader" role="status" aria-live="polite">
         <svg class="vsve-boot-svg" viewBox="0 0 260 150" aria-hidden="true">
           <defs>
@@ -133,7 +133,6 @@
         <p class="vsve-boot-title">加载中，请稍候…</p>
         <p class="vsve-boot-sub">正在连接 VSVE 服务资源</p>
       </div>
-    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

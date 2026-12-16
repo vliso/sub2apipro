@@ -90,14 +90,24 @@
       <template #table>
         <div ref="proxyTableRef" class="flex min-h-0 flex-1 flex-col overflow-hidden">
         <DataTable
-          :columns="columns"
+          :columns="[orderColumn, ...columns]"
+          :row-draggable="canDrag"
+          @reorder="reorder"
+          row-key="id"
           :data="proxies"
           :loading="loading"
           :server-side-sort="true"
-          default-sort-key="id"
-          default-sort-order="desc"
+          default-sort-key="sort_order"
+          default-sort-order="asc"
           @sort="handleSort"
         >
+          <template #cell-sort_order>
+            <span
+              class="inline-flex h-7 w-6 select-none items-center justify-center rounded text-lg"
+              :class="canDrag ? 'dt-drag-handle cursor-grab text-gray-500 hover:bg-gray-100 dark:hover:bg-dark-700' : 'cursor-not-allowed text-gray-300'"
+              :title="t(canDrag ? 'common.orderDrag' : 'common.orderDisabled')"
+            >⠿</span>
+          </template>
           <template #header-select>
             <input
               type="checkbox"
@@ -973,6 +983,7 @@
 </template>
 
 <script setup lang="ts">
+import { useDisplayOrder } from '@/composables/useDisplayOrder'
 import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
@@ -1061,8 +1072,8 @@ const pagination = reactive({
   pages: 0
 })
 const sortState = reactive({
-  sort_by: 'id',
-  sort_order: 'desc' as 'asc' | 'desc'
+  sort_by: 'sort_order',
+  sort_order: 'asc' as 'asc' | 'desc'
 })
 
 const showCreateModal = ref(false)
@@ -2088,4 +2099,9 @@ onUnmounted(() => {
   abortController?.abort()
   document.removeEventListener('click', closeCopyMenu)
 })
+const { canDrag, orderColumn, reorder } = useDisplayOrder(
+  'proxies', proxies,
+  () => !loading.value && sortState.sort_by === 'sort_order' && sortState.sort_order === 'asc',
+  loadProxies
+)
 </script>

@@ -36,7 +36,7 @@
       </div>
 
       <template v-else-if="stats">
-        <!-- 1. 4-Column Hairline KPI Strip (LLMoxy /console signature) -->
+        <!-- 1. 4-Column Hairline KPI Strip -->
         <VsveMetricStrip :items="kpiMetrics" :cols="4" />
 
         <!-- 2. Middle 2:1 Grid: Token Usage Trend + Account Summary (stacks cleanly below xl when sidebar is docked) -->
@@ -144,7 +144,7 @@
           </div>
         </div>
 
-        <!-- 3. Model Ranking Table (LLMoxy /console signature with brand SVGs + % bars) -->
+        <!-- 3. Model Ranking Table -->
         <VsveLayerCard
           :title="isZh ? '模型排行' : 'Model Ranking'"
           :description="isZh ? '按请求数或实付消耗汇总的模型使用占比' : 'Per-model request volume, billed spend, and share'"
@@ -233,7 +233,7 @@
           </div>
         </VsveLayerCard>
 
-        <!-- 4. 7x24 Weekday x Hour Traffic Heatmap (LLMoxy signature visual) -->
+        <!-- 4. 7x24 Weekday x Hour Traffic Heatmap -->
         <VsveLayerCard
           :title="isZh ? '流量与活跃时段' : 'Traffic Heatmap'"
           :description="isZh ? '按星期 × 小时分布的近期请求热力图' : 'Request distribution across weekday × hour slots'"

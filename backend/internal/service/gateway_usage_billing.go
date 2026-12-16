@@ -400,6 +400,13 @@ func applyUsageBilling(ctx context.Context, requestID string, usageLog *UsageLog
 		}
 	}
 
+	if result.BalanceOverdrafted && result.NewBalance != nil && !p.IsSubscriptionBill {
+		// Keep raw usage and upstream costs, but report only the amount collected.
+		if usageLog != nil {
+			usageLog.ActualCost = result.BalanceCharged
+		}
+		slog.Warn("usage cost capped at available balance", "user_id", cmd.UserID, "cost", cmd.BalanceCost, "charged", result.BalanceCharged)
+	}
 	finalizePostUsageBilling(billingCtx, p, deps, result)
 	return true, nil
 }
@@ -524,6 +531,13 @@ func notifyBalanceLow(ctx context.Context, p *postUsageBillingParams, deps *bill
 		return
 	}
 
+	charged := p.Cost.ActualCost
+	if result != nil && result.BalanceOverdrafted {
+		charged = result.BalanceCharged
+	}
+	if charged <= 0 {
+		return
+	}
 	oldBalance := resolveOldBalance(p, result)
 	slog.Debug("notifyBalanceLow: calling CheckBalanceAfterDeduction",
 		"user_id", p.User.ID,
@@ -533,13 +547,16 @@ func notifyBalanceLow(ctx context.Context, p *postUsageBillingParams, deps *bill
 		"threshold", p.User.BalanceNotifyThreshold,
 		"result_has_new_balance", result != nil && result.NewBalance != nil,
 	)
-	deps.balanceNotifyService.CheckBalanceAfterDeductionWithKey(ctx, p.User, oldBalance, p.Cost.ActualCost, p.DeductionKey)
+	deps.balanceNotifyService.CheckBalanceAfterDeductionWithKey(ctx, p.User, oldBalance, charged, p.DeductionKey)
 }
 
 // resolveOldBalance returns the pre-deduction balance.
 // Prefers the DB transaction result (newBalance + cost) over snapshot.
 func resolveOldBalance(p *postUsageBillingParams, result *UsageBillingApplyResult) float64 {
 	if result != nil && result.NewBalance != nil {
+		if result.BalanceOverdrafted {
+			return *result.NewBalance + result.BalanceCharged
+		}
 		return *result.NewBalance + p.Cost.ActualCost
 	}
 	// Legacy fallback: snapshot balance from request context

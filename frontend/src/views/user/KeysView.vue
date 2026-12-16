@@ -1,7 +1,7 @@
 <template>
   <AppLayout hide-page-header>
     <div class="space-y-5">
-      <!-- LLMoxy-Style Page Header + 4-Col Hairline KPI Strip + Underlined Status Tabs -->
+      <!-- Page Header + 4-Col Hairline KPI Strip + Underlined Status Tabs -->
       <VsvePageHeader
         :title="t('nav.apiKeysManage')"
         :subtitle="t('keys.subtitle', '为不同环境、项目或团队成员签发独立密钥，按需限制预算与模型范围。')"

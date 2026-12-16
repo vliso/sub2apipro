@@ -7,6 +7,7 @@ import { useAppStore } from '@/stores/app'
 import { bootstrapThemeEngine } from '@/composables/useThemeMode'
 import { updateFavicon } from '@/utils/branding'
 import { isIOSDevice } from '@/utils/device'
+import { refreshDisplayRates } from '@/composables/useSiteCurrency'
 import './style.css'
 
 function initIOSViewportZoomFix() {
@@ -43,6 +44,15 @@ async function bootstrap() {
 
   await router.isReady()
   app.mount('#app')
+  void refreshDisplayRates()
+  window.setInterval(refreshDisplayRates, 6 * 60 * 60 * 1000)
+  const loader = document.getElementById('vsve-boot-loader')
+  if (loader) {
+    requestAnimationFrame(() => {
+      loader.classList.add('ready')
+      window.setTimeout(() => loader.remove(), 200)
+    })
+  }
 }
 
 bootstrap()

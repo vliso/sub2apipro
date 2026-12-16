@@ -1,7 +1,7 @@
 <template>
   <AppLayout hide-page-header>
     <div class="space-y-6">
-      <!-- LLMoxy-Style Page Header + Quick Timeframe + Refresh -->
+      <!-- Page Header + Quick Timeframe + Refresh -->
       <VsvePageHeader
         :title="t('nav.dashboard')"
         :subtitle="`${startDate} – ${endDate}`"

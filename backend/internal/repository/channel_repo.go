@@ -287,6 +287,8 @@ func channelListOrderBy(params pagination.PaginationParams) string {
 
 	var column string
 	switch sortBy {
+	case "sort_order":
+		column = "COALESCE(c.display_order,-c.id)"
 	case "":
 		column = "c.id"
 		sortOrder = "ASC"

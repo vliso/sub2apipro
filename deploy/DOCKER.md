@@ -1,31 +1,7 @@
-# VSVE (`sub2apipro`) Docker Image
+# VSVE Docker
 
-Multi-architecture (`linux/amd64`, `linux/arm64`) production container image for **VSVE (`sub2apipro`)** — Unified AI Model API Gateway.
+See [the deployment guide](MANUAL_DEPLOY.md). The default Baota image is ghcr.io/vliso/sub2apipro:latest. For private packages, sign in with docker login ghcr.io and a read-only package token. Verify the published tag or digest before pinning IMAGE_TAG in a standard Compose deployment.
 
-## Quick Pull (GHCR Private Registry)
-
-```bash
-# Authenticate once with a GitHub PAT (read:packages)
-echo "<GITHUB_PAT>" | docker login ghcr.io -u <your-github-username> --password-stdin
-
-# Pull release tag or latest
-docker pull ghcr.io/<your-github-username>/sub2apipro:2.1.0
-docker pull ghcr.io/<your-github-username>/sub2apipro:latest
-```
-
-## Available Tags
-
-- `2.1.0` — Pinned release version
-- `2.1` — Latest patch within 2.1.x
-- `2` — Latest minor within 2.x
-- `latest` — Latest stable release (recommended for Baota Panel 1-click image updates)
-
-## Health Check & Ports
-
-- Default HTTP port: `8080` (configurable via `SERVER_PORT`)
-- Health endpoint: `GET /health` → `{"status":"ok"}`
-- Persistent data volume: `/app/data` (stores `config.yaml`, pricing cache, overrides)
-
-## Full Deployment Guide
-
-See `deploy/MANUAL_DEPLOY.md` and `deploy/docker-compose.bt.yml` (Baota Panel) / `deploy/docker-compose.yml`.
+- Baota uses docker-compose.bt.yml, with /data for application files, PostgreSQL and Redis.
+- Standard Compose mounts the application directory at /app/data and uses separate database and Redis services.
+- The default HTTP port is 8080. Check GET /health after startup.

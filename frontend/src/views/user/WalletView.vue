@@ -94,7 +94,7 @@
         </div>
       </section>
 
-      <!-- 4 Underlined Sub-Tabs (LLMoxy Wallet IA) -->
+      <!-- 4 Underlined Sub-Tabs -->
       <VsveUnderlineTabs v-model="activeTab" :tabs="walletTabs" />
 
       <!-- Active Tab Pane (Apple cross-dissolve) -->
@@ -197,7 +197,7 @@ const total30dSpend = computed(() => dailyCosts.value.reduce((acc, v) => acc + v
 const dailyAvgSpend = computed(() => (dailyCosts.value.length > 0 ? total30dSpend.value / dailyCosts.value.length : 0))
 const estimatedRunwayLabel = computed(() => {
   if (dailyAvgSpend.value <= 0.0001) return '—'
-  const days = Math.floor(availableBalance.value / dailyAvgSpend.value)
+  const days = Math.floor(Math.max(0, availableBalance.value) / dailyAvgSpend.value)
   if (days >= 365) return isZh.value ? '> 365 天' : '> 365d'
   return isZh.value ? `${days} 天` : `${days}d`
 })

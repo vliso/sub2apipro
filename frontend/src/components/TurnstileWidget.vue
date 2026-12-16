@@ -60,6 +60,13 @@ const loading = ref(true)
 const containerRef = ref<HTMLElement | null>(null)
 const widgetId = ref<string | null>(null)
 const scriptLoaded = ref(false)
+let observer: ResizeObserver | undefined
+let renderedSize: TurnstileRenderOptions['size']
+
+function widgetSize() {
+  const width = containerRef.value?.clientWidth ?? 0
+  return width > 0 && width < 300 ? 'compact' : props.size
+}
 
 const loadScript = (): Promise<void> => {
   return new Promise((resolve, reject) => {
@@ -110,11 +117,13 @@ const renderWidget = () => {
       // Ignore errors when removing
     }
     widgetId.value = null
+    emit('expire')
   }
 
   // Clear container
   containerRef.value.innerHTML = ''
 
+  renderedSize = widgetSize()
   widgetId.value = window.turnstile.render(containerRef.value, {
     sitekey: props.siteKey,
     callback: (token: string) => {
@@ -127,7 +136,7 @@ const renderWidget = () => {
       emit('error')
     },
     theme: props.theme,
-    size: props.size
+    size: renderedSize
   })
 }
 
@@ -147,7 +156,14 @@ onMounted(async () => {
 
   try {
     await loadScript()
+    if (!containerRef.value) return
     renderWidget()
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(() => {
+        if (containerRef.value?.clientWidth && widgetSize() !== renderedSize) renderWidget()
+      })
+      observer.observe(containerRef.value)
+    }
   } catch (error) {
     console.error('Failed to initialize Turnstile:', error)
     emit('error')
@@ -157,6 +173,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  observer?.disconnect()
   if (window.turnstile && widgetId.value) {
     try {
       window.turnstile.remove(widgetId.value)
@@ -179,16 +196,14 @@ watch(
 
 <style scoped>
 .turnstile-wrapper {
+  min-width: 0;
   width: 100%;
 }
 
 .turnstile-container {
   width: 100%;
   min-height: 65px;
-}
-
-/* Make the Turnstile iframe fill the container width */
-.turnstile-container :deep(iframe) {
-  width: 100% !important;
+  display: flex;
+  justify-content: center;
 }
 </style>

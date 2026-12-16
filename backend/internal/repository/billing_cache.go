@@ -78,7 +78,9 @@ var (
 		if current == false then
 			return 0
 		end
-		local newVal = tonumber(current) - tonumber(ARGV[1])
+		local balance = tonumber(current)
+		if balance <= 0 then return 0 end
+		local newVal = math.max(0, balance - tonumber(ARGV[1]))
 		redis.call('SET', KEYS[1], newVal)
 		redis.call('EXPIRE', KEYS[1], ARGV[2])
 		return 1

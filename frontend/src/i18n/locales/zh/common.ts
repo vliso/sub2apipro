@@ -1,5 +1,8 @@
 export default {
   common: {
+    orderDrag: '拖拽调整顺序',
+    orderDisabled: '请按 # 升序排列后拖动',
+    orderFailed: '排序保存失败，将重新加载列表',
     loading: '加载中...',
     submitting: '提交中...',
     justNow: '刚刚',

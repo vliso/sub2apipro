@@ -92,6 +92,24 @@ function readInitialServerConfig(): { currency: SiteCurrencyCode; rate: number }
   }
 }
 
+export interface DisplayRates {
+  date: string
+  rates: Partial<Record<SiteCurrencyCode, number>>
+}
+
+const liveRates = ref<DisplayRates | null>(null)
+export const rateDate = computed(() => liveRates.value?.date)
+
+export async function refreshDisplayRates(): Promise<void> {
+  try {
+    const { apiClient } = await import('@/api/client')
+    const { data } = await apiClient.get<DisplayRates>('/settings/exchange-rates', { timeout: 7000 })
+    if (data?.date && data.rates) liveRates.value = data
+  } catch {
+    // Offline clients retain the last snapshot and display its source date.
+  }
+}
+
 const initial = readInitialServerConfig()
 const serverDefaultCurrencyRef = ref<SiteCurrencyCode>(initial.currency)
 const serverCnyRateRef = ref<number>(initial.rate)
@@ -145,7 +163,8 @@ export function getCurrencyOption(code: SiteCurrencyCode): SiteCurrencyOption {
 export function getRateForCurrency(code: SiteCurrencyCode, cnyRate = serverCnyRateRef.value): number {
   if (code === 'USD') return 1
   if (code === 'CNY') return normalizeSiteCurrencyRate(cnyRate)
-  return getCurrencyOption(code).defaultRateFromUsd
+  const rate = liveRates.value?.rates[code]
+  return rate && rate > 0 && Number.isFinite(rate) ? rate : getCurrencyOption(code).defaultRateFromUsd
 }
 
 export function getActiveSiteCurrencyCode(): SiteCurrencyCode {

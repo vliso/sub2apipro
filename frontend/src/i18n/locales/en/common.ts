@@ -1,5 +1,8 @@
 export default {
   common: {
+    orderDrag: 'Drag to reorder',
+    orderDisabled: 'Sort by # ascending to reorder',
+    orderFailed: 'Order not saved. The list will refresh.',
     loading: 'Loading...',
     submitting: 'Submitting...',
     justNow: 'just now',

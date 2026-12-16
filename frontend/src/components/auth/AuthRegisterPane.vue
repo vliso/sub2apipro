@@ -29,7 +29,7 @@
         @onelogin="handleGeetestOneLogin"
       />
 
-      <!-- 5-Field Registration Form (benchmark: llmoxy.com/?auth=register) -->
+      <!-- 5-Field Registration Form -->
       <form class="space-y-3.5" @submit.prevent="handleRegister">
         <!-- 1. Username -->
         <div>

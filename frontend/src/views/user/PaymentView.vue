@@ -43,7 +43,7 @@
           <div v-if="tabs.length === 0" class="card py-16 text-center">
             <p class="text-gray-500 dark:text-gray-400">{{ t('payment.billingUnavailable') }}</p>
           </div>
-          <!-- Top-up Tab (LLMoxy 2-Column High-Conversion Checkout Layout) -->
+          <!-- Top-up Tab -->
           <template v-else-if="activeTab === 'recharge'">
             <div v-if="enabledMethods.length === 0" class="card py-14 text-center">
               <p class="text-sm font-medium text-gray-700 dark:text-dark-200">{{ t('payment.notAvailable') }}</p>
@@ -145,12 +145,12 @@
 
                     <div v-if="validAmount > 0 && showBonusRow" class="flex items-center justify-between" data-testid="recharge-bonus-row">
                       <span class="text-gray-500 dark:text-dark-400">{{ t('payment.rechargeBonus.amountLabelWithPercent', { percent: formatRechargeBonusNumber(bonusQuote.percent) }) }}</span>
-                      <span class="vsve-mono-num font-mono font-medium text-emerald-600 dark:text-emerald-400">+${{ bonusQuote.bonus.toFixed(2) }}</span>
+                      <span class="vsve-mono-num font-mono font-medium text-emerald-600 dark:text-emerald-400">+{{ formatSiteMoney(bonusQuote.bonus, 2) }}</span>
                     </div>
 
                     <div v-if="validAmount > 0 && showCreditedBalance" class="flex items-center justify-between border-t border-[var(--vsve-kumo-hairline)] pt-2.5" data-testid="recharge-credited-row">
                       <span class="text-gray-500 dark:text-dark-400">{{ t('payment.creditedBalance') }}</span>
-                      <span class="vsve-mono-num font-mono font-semibold text-gray-900 dark:text-white">${{ creditedAmount.toFixed(2) }}</span>
+                      <span class="vsve-mono-num font-mono font-semibold text-gray-900 dark:text-white">{{ formatSiteMoney(creditedAmount, 2) }}</span>
                     </div>
 
                     <div class="flex items-baseline justify-between border-t border-[var(--vsve-kumo-hairline)] pt-3">
@@ -224,15 +224,15 @@
                   </div>
                   <div v-if="selectedPlan.daily_limit_usd != null">
                     <span class="text-xs text-gray-400 dark:text-gray-500">{{ t('payment.planCard.dailyLimit') }}</span>
-                    <div class="text-lg font-semibold text-gray-800 dark:text-gray-200">${{ selectedPlan.daily_limit_usd }}</div>
+                    <div class="text-lg font-semibold text-gray-800 dark:text-gray-200">{{ formatSiteMoney(selectedPlan.daily_limit_usd) }}</div>
                   </div>
                   <div v-if="selectedPlan.weekly_limit_usd != null">
                     <span class="text-xs text-gray-400 dark:text-gray-500">{{ t('payment.planCard.weeklyLimit') }}</span>
-                    <div class="text-lg font-semibold text-gray-800 dark:text-gray-200">${{ selectedPlan.weekly_limit_usd }}</div>
+                    <div class="text-lg font-semibold text-gray-800 dark:text-gray-200">{{ formatSiteMoney(selectedPlan.weekly_limit_usd) }}</div>
                   </div>
                   <div v-if="selectedPlan.monthly_limit_usd != null">
                     <span class="text-xs text-gray-400 dark:text-gray-500">{{ t('payment.planCard.monthlyLimit') }}</span>
-                    <div class="text-lg font-semibold text-gray-800 dark:text-gray-200">${{ selectedPlan.monthly_limit_usd }}</div>
+                    <div class="text-lg font-semibold text-gray-800 dark:text-gray-200">{{ formatSiteMoney(selectedPlan.monthly_limit_usd) }}</div>
                   </div>
                   <div v-if="selectedPlan.daily_limit_usd == null && selectedPlan.weekly_limit_usd == null && selectedPlan.monthly_limit_usd == null">
                     <span class="text-xs text-gray-400 dark:text-gray-500">{{ t('payment.planCard.quota') }}</span>

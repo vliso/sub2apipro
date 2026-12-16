@@ -523,7 +523,7 @@ describe('admin UsersView', () => {
     await wrapper.get('[data-test="usage-sort-trigger-usage"]').trigger('click')
     await wrapper.get('[data-test="usage-sort-usage-today"]').trigger('click')
     await flushPromises()
-    expect(listUsers).toHaveBeenLastCalledWith(1, 20, expect.objectContaining({ sort_by: 'created_at', sort_order: 'desc' }), expect.any(Object))
+    expect(listUsers).toHaveBeenLastCalledWith(1, 20, expect.objectContaining({ sort_by: 'sort_order', sort_order: 'asc' }), expect.any(Object))
     expect(localStorage.getItem('admin-users-usage-sort')).toBeNull()
     wrapper.unmount()
   })

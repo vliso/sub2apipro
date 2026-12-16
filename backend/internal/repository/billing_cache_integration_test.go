@@ -95,6 +95,18 @@ func (s *BillingCacheSuite) TestUserBalance() {
 			},
 		},
 		{
+			name: "deduct_caps_at_zero",
+			fn: func(ctx context.Context, _ *redis.Client, cache service.BillingCache) {
+				require.NoError(s.T(), cache.SetUserBalance(ctx, 104, 0.01))
+				for range 2 {
+					require.NoError(s.T(), cache.DeductUserBalance(ctx, 104, 1.0))
+					got, err := cache.GetUserBalance(ctx, 104)
+					require.NoError(s.T(), err)
+					require.Zero(s.T(), got)
+				}
+			},
+		},
+		{
 			name: "deduct_refreshes_ttl",
 			fn: func(ctx context.Context, rdb *redis.Client, cache service.BillingCache) {
 				userID := int64(103)

@@ -1,6 +1,6 @@
 <template>
   <div v-if="visibleProviders.length > 0" class="space-y-4">
-    <!-- Centered minimalist square OAuth icon row (llmoxy.com style) -->
+    <!-- Centered minimalist square OAuth icon row -->
     <div class="flex flex-wrap items-center justify-center gap-2.5">
       <button
         v-for="item in visibleProviders"

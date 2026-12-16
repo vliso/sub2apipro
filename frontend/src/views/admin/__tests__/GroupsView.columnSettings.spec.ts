@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 
+import { setUserDisplayCurrency, clearUserDisplayCurrencyOverride, syncServerSiteCurrency } from '@/composables/useSiteCurrency'
 import type { AdminGroup } from '@/types'
 import GroupsView from '../GroupsView.vue'
 
@@ -291,6 +292,7 @@ describe('admin GroupsView column settings', () => {
     const wrapper = await mountView()
 
     expect(columnKeys(wrapper)).toEqual([
+      'sort_order',
       'name',
       'platform',
       'billing_type',
@@ -316,6 +318,7 @@ describe('admin GroupsView column settings', () => {
     const wrapper = await mountView()
 
     expect(columnKeys(wrapper)).toEqual([
+      'sort_order',
       'name',
       'id',
       'platform',
@@ -335,6 +338,7 @@ describe('admin GroupsView column settings', () => {
     const wrapper = await mountView()
 
     expect(columnKeys(wrapper)).toEqual([
+      'sort_order',
       'name',
       'platform',
       'billing_type',
@@ -358,6 +362,7 @@ describe('admin GroupsView column settings', () => {
     await clickColumnToggle(wrapper, 'Usage')
 
     expect(columnKeys(wrapper)).toEqual([
+      'sort_order',
       'name',
       'platform',
       'billing_type',
@@ -380,6 +385,7 @@ describe('admin GroupsView column settings', () => {
     await clickColumnToggle(wrapper, 'ID')
 
     expect(columnKeys(wrapper)).toEqual([
+      'sort_order',
       'name',
       'id',
       'platform',
@@ -430,5 +436,17 @@ describe('admin GroupsView column settings', () => {
     expect(text).toContain('Total$9.75')
     expect(text.indexOf('Today')).toBeLessThan(text.indexOf('Yesterday'))
     expect(text.indexOf('Yesterday')).toBeLessThan(text.indexOf('Total'))
+    try {
+      syncServerSiteCurrency('USD', 7.2)
+      setUserDisplayCurrency('CNY')
+      await flushPromises()
+      const converted = wrapper.get('[data-test="usage-cell"]').text()
+      expect(converted).toContain('Today¥9.00')
+      expect(converted).toContain('Yesterday¥18.00')
+      expect(converted).toContain('Total¥70.20')
+      expect(converted).not.toContain('$')
+    } finally {
+      clearUserDisplayCurrencyOverride()
+    }
   })
 })

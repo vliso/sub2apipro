@@ -68,7 +68,7 @@
             class="h-4 w-4 animate-spin rounded-full border-2 border-primary-500 border-t-transparent"
           ></span>
           <span v-else class="font-semibold text-gray-900 dark:text-white" data-test="withdraw-available-quota">
-            ${{ formatPreciseAmount(availableQuota) }}
+            {{ formatPreciseAmount(availableQuota) }}
           </span>
         </div>
         <p class="mt-1 text-xs text-gray-500 dark:text-dark-400">{{ t('admin.affiliates.withdraw.frozenHint') }}</p>
@@ -134,6 +134,7 @@
 </template>
 
 <script setup lang="ts">
+import { formatSiteMoney } from '@/composables/useSiteCurrency'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
@@ -200,8 +201,7 @@ const canSubmit = computed(() => {
 })
 
 function formatPreciseAmount(value: number): string {
-  const [intPart, fraction = ''] = Number(value || 0).toFixed(8).replace(/0+$/, '').split('.')
-  return `${intPart}.${fraction.padEnd(2, '0')}`
+  return formatSiteMoney(value, 8).replace(/(\.\d{2,}?)0+$/, '$1')
 }
 
 function showError(error: unknown) {
@@ -323,8 +323,8 @@ async function submit() {
     pendingOperation.value = null
     appStore.showSuccess(
       t(replayed ? 'admin.affiliates.withdraw.replayed' : 'admin.affiliates.withdraw.success', {
-        amount: `$${formatPreciseAmount(result.amount)}`,
-        remaining: `$${formatPreciseAmount(result.available_quota_after)}`,
+        amount: formatPreciseAmount(result.amount),
+        remaining: formatPreciseAmount(result.available_quota_after),
       }),
     )
     emit('success', result)

@@ -666,7 +666,11 @@ func replacePricingFile(path string, data []byte) error {
 		return err
 	}
 	name := f.Name()
-	defer os.Remove(name)
+	defer func() {
+		if removeErr := os.Remove(name); removeErr != nil && !os.IsNotExist(removeErr) {
+			logger.LegacyPrintf("service.pricing", "[Pricing] Failed to remove temporary file %s: %v", name, removeErr)
+		}
+	}()
 	_, err = f.Write(data)
 	if err == nil {
 		err = f.Sync()

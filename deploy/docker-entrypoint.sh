@@ -9,7 +9,7 @@ export PATH="/usr/libexec/postgresql17:/usr/local/bin:/usr/bin:/bin:${PATH}"
 # Default mode (zero-config, magpie-style):
 #   - Single mounted volume: /data (stores app data, secrets, PostgreSQL, Redis)
 #   - Auto-generates & persists JWT_SECRET, TOTP_ENCRYPTION_KEY, POSTGRES_PASSWORD
-#     in /data/app/.secrets on first run (never lost across restarts/updates)
+#     in /data/app/.secrets on first run (back up the mounted volume)
 #   - Starts embedded PostgreSQL 17 & Redis on 127.0.0.1 automatically
 #   - Gracefully shuts down app -> Redis -> PostgreSQL on SIGTERM/SIGINT
 #
@@ -54,10 +54,12 @@ REDIS_DATA_DIR="${DATA_ROOT}/redis"
 
 mkdir -p "${APP_DATA_DIR}" "${PG_DATA_DIR}" "${REDIS_DATA_DIR}" /run/postgresql
 
-# Keep /app/data synced to /data/app unless the user explicitly bind-mounted /app/data
-if [ ! -L /app/data ]; then
-    if [ -d /app/data ] && [ -z "$(ls -A /app/data 2>/dev/null)" ]; then
-        rm -rf /app/data
+# Preserve the legacy external-DB Compose volume, including an empty mount.
+if [ -d /app/data ] && [ ! -L /app/data ]; then
+    if grep -q ' /app/data ' /proc/self/mountinfo || [ -n "$(ls -A /app/data)" ]; then
+        APP_DATA_DIR=/app/data
+    else
+        rmdir /app/data
         ln -s "${APP_DATA_DIR}" /app/data
     fi
 fi

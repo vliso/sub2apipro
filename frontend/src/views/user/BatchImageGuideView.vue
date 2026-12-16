@@ -752,6 +752,7 @@
 </template>
 
 <script setup lang="ts">
+import { formatSiteMoney } from '@/composables/useSiteCurrency'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppLayout from '@/components/layout/AppLayout.vue'
@@ -2384,10 +2385,7 @@ function friendlyItemError(error: BatchImageItem['error']) {
   return error.message || error.code || '-'
 }
 
-function formatMoney(value: number | null | undefined) {
-  if (value === null || value === undefined || Number.isNaN(Number(value))) return '$0.00'
-  return `$${Number(value).toFixed(2)}`
-}
+const formatMoney = formatSiteMoney
 
 function terminalZeroCost(job: Pick<BatchImageJob, 'status' | 'actual_cost'>) {
   return job.actual_cost === null && (job.status === 'failed' || job.status === 'cancelled')

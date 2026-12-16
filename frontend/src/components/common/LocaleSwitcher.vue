@@ -19,7 +19,7 @@
     <transition name="dropdown">
       <div
         v-if="isOpen"
-        class="vsve-glass-popover absolute right-0 z-50 mt-2 w-36 overflow-hidden rounded-xl border border-gray-200/85 py-1 shadow-xl shadow-black/10 dark:border-dark-700/90 dark:shadow-black/45"
+        class="vsve-glass-popover absolute right-0 z-50 mt-2 max-h-[65dvh] w-44 overflow-y-auto rounded-xl border border-gray-200/85 py-1 shadow-xl shadow-black/10 dark:border-dark-700/90 dark:shadow-black/45"
       >
         <button
           v-for="locale in availableLocales"

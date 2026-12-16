@@ -22,6 +22,7 @@ afterEach(() => {
   delete window.onTurnstileLoad
   document.querySelectorAll(scriptSelector).forEach((script) => script.remove())
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
 })
 
 describe('TurnstileWidget', () => {
@@ -52,6 +53,32 @@ describe('TurnstileWidget', () => {
 
     render.mock.calls[0]![1].callback('verified-token')
     expect(wrapper.emitted('verify')).toEqual([['verified-token']])
+  })
+
+  it('switches to compact on narrow containers without duplicate resets', async () => {
+    const render = installSDK()
+    let resize = () => {}
+    const disconnect = vi.fn()
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback: () => void) { resize = callback }
+      observe() {}
+      disconnect = disconnect
+    })
+    wrapper = mount(TurnstileWidget, { props: { siteKey: 'site-key' } })
+    const element = wrapper.get('.turnstile-container').element
+    let width = 264
+    Object.defineProperty(element, 'clientWidth', { get: () => width })
+    await flushPromises()
+    expect(render.mock.calls[0][1].size).toBe('compact')
+    resize()
+    expect(render).toHaveBeenCalledOnce()
+    width = 320
+    resize()
+    expect(render.mock.calls[1][1].size).toBe('flexible')
+    expect(wrapper.emitted('expire')).toHaveLength(1)
+    wrapper.unmount()
+    wrapper = undefined
+    expect(disconnect).toHaveBeenCalledOnce()
   })
 
   it('ends loading and reports a script load failure', async () => {

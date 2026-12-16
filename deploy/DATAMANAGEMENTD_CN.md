@@ -8,10 +8,12 @@
 - 仅当该 Unix Socket 可连通且 `Health` 成功时，后台“数据管理”才会启用
 - `datamanagementd` 使用 SQLite 持久化元数据，不依赖主库
 
-## 2. 宿主机构建与运行
+## 2. 外部服务的宿主机构建与运行
+
+本仓库不含 datamanagementd 源码。以下步骤只适用于单独取得该服务的兼容源码或二进制的环境。请按实际安装路径调整。
 
 ```bash
-cd /opt/sub2api-src/datamanagement
+cd "${DATAMANAGEMENT_SRC:?请指定外部服务源码目录}"
 go build -o /opt/sub2api/datamanagementd ./cmd/datamanagementd
 
 mkdir -p /var/lib/sub2api/datamanagement

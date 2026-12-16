@@ -8,7 +8,7 @@ set -euo pipefail
 # checksums for local release or GitHub Actions publication.
 #
 # Usage:
-#   bash scripts/package-release.sh [--version 2.1.0] [--output ./release/v2.1.0] [--only-bundles] [--skip-frontend]
+#   bash scripts/package-release.sh [--version VERSION] [--output DIR] [--only-bundles] [--skip-frontend]
 # =============================================================================
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -103,8 +103,10 @@ if [[ "${ONLY_BUNDLES}" != true ]]; then
       chmod 0755 "${pkg_dir}/${bin_name}"
     fi
 
-    cp "${ROOT_DIR}/LICENSE" "${ROOT_DIR}/README.md" "${ROOT_DIR}/README_CN.md" "${pkg_dir}/"
+    cp "${ROOT_DIR}/LICENSE" "${pkg_dir}/"
     cp "${ROOT_DIR}/deploy/config.example.yaml" "${ROOT_DIR}/deploy/sub2apipro.service" "${ROOT_DIR}/deploy/MANUAL_DEPLOY.md" "${pkg_dir}/deploy/"
+    mkdir -p "${pkg_dir}/docs/screenshots"
+    cp -R "${ROOT_DIR}/docs/screenshots/baota" "${pkg_dir}/docs/screenshots/"
     cp -R "${ROOT_DIR}/deploy/baota/." "${pkg_dir}/deploy/baota/"
     cp -R "${ROOT_DIR}/backend/resources/model-pricing/." "${pkg_dir}/resources/model-pricing/"
 
@@ -129,7 +131,6 @@ cp "${ROOT_DIR}/deploy/docker-compose.yml" \
    "${ROOT_DIR}/deploy/docker-compose.bt.yml" \
    "${ROOT_DIR}/deploy/docker-compose.local.yml" \
    "${ROOT_DIR}/deploy/docker-compose.standalone.yml" \
-   "${ROOT_DIR}/deploy/.env.example" \
    "${ROOT_DIR}/deploy/Caddyfile" \
    "${ROOT_DIR}/deploy/Dockerfile" \
    "${ROOT_DIR}/deploy/docker-entrypoint.sh" \
@@ -137,10 +138,14 @@ cp "${ROOT_DIR}/deploy/docker-compose.yml" \
    "${ROOT_DIR}/deploy/DOCKER.md" \
    "${ROOT_DIR}/deploy/MANUAL_DEPLOY.md" \
    "${ROOT_DIR}/LICENSE" \
-   "${ROOT_DIR}/README.md" \
-   "${ROOT_DIR}/README_CN.md" \
    "${docker_stage}/"
+# Pin new standard Compose installs to the packaged version. Existing .env files stay untouched.
+awk -v version="${VERSION}" '/^IMAGE_TAG=/ { $0 = "IMAGE_TAG=" version } { print }' \
+  "${ROOT_DIR}/deploy/.env.example" > "${docker_stage}/.env.example"
 cp -R "${ROOT_DIR}/deploy/baota/." "${docker_stage}/baota/"
+mkdir -p "${docker_stage}/docs/screenshots"
+cp -R "${ROOT_DIR}/docs/screenshots/baota" "${docker_stage}/docs/screenshots/"
+sed 's|[.][.]/docs/screenshots/|docs/screenshots/|g' "${ROOT_DIR}/deploy/MANUAL_DEPLOY.md" > "${docker_stage}/MANUAL_DEPLOY.md"
 chmod +x "${docker_stage}/docker-entrypoint.sh"
 
 COPYFILE_DISABLE=1 tar -czf "${OUTPUT_DIR}/${PROJECT}_${VERSION}_docker_deploy.tar.gz" -C "${STAGE_ROOT}" "${PROJECT}_${VERSION}_docker_deploy"

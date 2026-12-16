@@ -1,6 +1,6 @@
 # VSVE 开发与架构指南 (DEV_GUIDE)
 
-> 本文档说明 VSVE 的目录、构建与开发约定。最近一次本地验证的范围、逐项修复和未验证事项见[上线前评审记录](./docs/RELEASE_REVIEW_CN.md)及[宝塔预发布验收记录](./docs/BAOTA_RELEASE_CHECK_CN.md)。每次发布以待发布版本的复跑结果为准。
+> 本文档说明 VSVE 的目录、构建与开发约定。v2.1.3 的修复范围、本地验证结果和待验证事项见[上线反馈评审与回归记录](./docs/ONLINE_FEEDBACK_REVIEW_CN.md)。历史记录见[文档索引](./docs/README.md)。每次发布以待发布版本的复跑结果为准。
 
 ---
 
@@ -94,7 +94,7 @@ pnpm --dir frontend run check:i18n
 cd backend
 
 # 编译内嵌前端的单文件服务端（需先完成前端 build）
-CGO_ENABLED=0 go build -tags embed -o bin/sub2api ./cmd/server
+CGO_ENABLED=0 go build -tags embed -o bin/sub2apipro ./cmd/server
 
 # 全量单元测试和集成测试，标准集成测试需要 Docker
 go test -count=1 -tags=unit ./...
@@ -130,4 +130,4 @@ go run github.com/google/wire/cmd/wire ./cmd/server
 5. **支付与测试兼容性**
    - 修改 `PaymentView.vue`、`SettingsView.vue`、`KeysView.vue`、`ProfileInfoCard.vue` 等核心页面后，务必执行 `make test-frontend-critical` 确认全部关键测试通过。
 6. **避免提交临时构建产物**
-   - 服务端二进制统一输出到 `backend/bin/sub2api`，勿在 `backend/` 根目录遗留临时编译文件（如 `backend/server`）。
+   - 服务端二进制统一输出到 `backend/bin/sub2apipro`，勿在 `backend/` 根目录遗留临时编译文件（如 `backend/server`）。

@@ -8,7 +8,7 @@
 
 建议使用以下环境：
 
-- Go 1.21 或更高版本；
+- 宿主 Go 版本按 backend/go.mod 安装；
 - Node.js（仅在插件 UI 使用 JavaScript 时需要）；
 - Git；
 - 与目标部署环境一致的构建工具链。
@@ -190,9 +190,9 @@ unzip -t dist/*.s2plugin
 回到 Sub2API 仓库根目录后，再使用真实构建包运行宿主集成测试：
 
 ```bash
-cd ../..
-SUB2API_TEST_PLUGIN_PACKAGE=plugins/my-openai-plugin/dist/my-openai-plugin.s2plugin \
-  go test ./backend/internal/service -run '^TestPluginRuntimeIntegration$' -count=1
+cd ../../backend
+SUB2API_TEST_PLUGIN_PACKAGE="$PWD/../plugins/my-openai-plugin/dist/my-openai-plugin.s2plugin" \
+  go test ./internal/service -run '^TestPluginRuntimeIntegration$' -count=1
 ```
 
 最低测试集应覆盖配置默认值和边界值、插件身份、请求和响应分块、流式响应、上下文取消、插件退出、代理开关、包哈希、签名、路径安全、目标平台运行时以及 UI Bridge 的加载、保存、测试、错误和超时。

@@ -48,6 +48,7 @@ archives:
       - deploy/sub2apipro.service
       - deploy/baota/*
       - deploy/MANUAL_DEPLOY.md
+      - docs/screenshots/baota/*
       - backend/resources/model-pricing/*
 
 checksum:

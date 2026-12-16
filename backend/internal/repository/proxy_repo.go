@@ -410,6 +410,16 @@ func (r *proxyRepository) buildProxyWithAccountCountResult(ctx context.Context, 
 }
 
 func proxyListOrder(params pagination.PaginationParams) []func(*entsql.Selector) {
+	if params.SortBy == "sort_order" {
+		return []func(*entsql.Selector){func(s *entsql.Selector) {
+			dir := " ASC"
+			if params.NormalizedSortOrder(pagination.SortOrderAsc) == pagination.SortOrderDesc {
+				dir = " DESC"
+			}
+			s.OrderExpr(entsql.Expr("COALESCE(" + s.C("display_order") + ",-" + s.C("id") + ")" + dir))
+			s.OrderExpr(entsql.Expr(s.C("id") + dir))
+		}}
+	}
 	sortBy := strings.ToLower(strings.TrimSpace(params.SortBy))
 	sortOrder := params.NormalizedSortOrder(pagination.SortOrderDesc)
 

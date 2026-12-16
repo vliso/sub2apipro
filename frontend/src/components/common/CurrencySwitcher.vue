@@ -23,7 +23,7 @@
         :aria-label="triggerTitle"
         class="vsve-glass-popover absolute right-0 z-[70] mt-2 w-52 overflow-hidden rounded-2xl border border-gray-200/85 py-1.5 shadow-xl shadow-black/10 dark:border-dark-700/90 dark:shadow-black/45"
       >
-        <div class="max-h-[440px] overflow-y-auto px-1.5">
+        <div class="max-h-[min(440px,60dvh)] overflow-y-auto px-1.5">
           <button
             v-for="item in currencies"
             :key="item.code"
@@ -51,6 +51,10 @@
             </span>
           </button>
         </div>
+        <p class="px-4 py-2 text-xs text-gray-500">
+          {{ isZh ? '人民币按站点设置，其他外币参考汇率' : 'CNY set by site. Other FX rates' }}
+          {{ rateDate || (isZh ? '（离线估算）' : '(offline estimate)') }}
+        </p>
       </div>
     </transition>
   </div>
@@ -59,7 +63,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useSiteCurrency, type SiteCurrencyCode } from '@/composables/useSiteCurrency'
+import { rateDate, useSiteCurrency, type SiteCurrencyCode } from '@/composables/useSiteCurrency'
 
 const { locale } = useI18n()
 const { currencies, activeCurrency, activeOption, setUserCurrency } = useSiteCurrency()

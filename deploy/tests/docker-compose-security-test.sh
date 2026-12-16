@@ -6,14 +6,21 @@ cd "$repo_root"
 
 check_application_security_opt() {
   file=$1
+  case "$file" in
+    deploy/docker-compose.dev.yml) service=sub2api ;;
+    *) service=sub2apipro ;;
+  esac
   count=$(
-    awk '
-      $0 == "  sub2api:" {
+    awk -v service="$service" '
+      $0 == "  " service ":" {
         in_application = 1
         next
       }
       in_application && $0 ~ /^  [A-Za-z0-9_-]+:$/ {
         in_application = 0
+      }
+      in_application && $0 ~ /^    [A-Za-z0-9_-]+:/ {
+        in_security_opt = 0
       }
       in_application && $0 == "    security_opt:" {
         in_security_opt = 1
@@ -27,7 +34,7 @@ check_application_security_opt() {
   )
 
   if [ "$count" -ne 1 ]; then
-    printf '%s must enable no-new-privileges exactly once for the sub2api service\n' "$file" >&2
+    printf '%s must enable no-new-privileges exactly once for the %s service\n' "$file" "$service" >&2
     exit 1
   fi
 }

@@ -3,7 +3,7 @@
     <div data-testid="profile-shell" class="mx-auto max-w-[1040px] space-y-8">
       <!-- Page Header -->
       <VsvePageHeader
-        :title="isZh ? '个人设置' : 'Personal Settings'"
+        :title="t('nav.personalSettings')"
         :subtitle="isZh ? '管理你的账户身份、安全策略、用量限额与界面偏好。' : 'Manage your account identity, security, usage limits, and preferences.'"
       />
 
@@ -146,12 +146,14 @@
                     {{ isZh ? '切换控制台显示语言。' : 'Switch console display language.' }}
                   </p>
                 </div>
-                <VsveSegmentedTabs
-                  :model-value="currentLang"
-                  :options="languageOptions"
-                  size="sm"
-                  @update:model-value="handleLocaleChange"
-                />
+                <select
+                  class="input w-auto max-w-full"
+                  :aria-label="t('portal.nav.languageLabel')"
+                  :value="locale"
+                  @change="setLocale(($event.target as HTMLSelectElement).value)"
+                >
+                  <option v-for="item in availableLocales" :key="item.code" :value="item.code">{{ item.name }}</option>
+                </select>
               </div>
             </div>
           </VsveLayerCard>
@@ -204,7 +206,7 @@ import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
 import { useThemeMode, type ThemeMode } from '@/composables/useThemeMode'
 import { formatSiteMoney } from '@/composables/useSiteCurrency'
-import { setLocale } from '@/i18n'
+import { availableLocales, setLocale } from '@/i18n'
 
 const { t, locale } = useI18n()
 const appStore = useAppStore()
@@ -213,7 +215,6 @@ const { themeMode, setThemeMode } = useThemeMode()
 
 const user = computed(() => authStore.user)
 const isZh = computed(() => locale.value.toLowerCase().startsWith('zh'))
-const currentLang = computed(() => (isZh.value ? 'zh' : 'en'))
 
 const contactInfo = ref('')
 const contactCopied = ref(false)
@@ -275,15 +276,6 @@ const themeOptions = computed(() => [
   { value: 'dark', label: isZh.value ? '深色' : 'Dark' },
   { value: 'system', label: isZh.value ? '自动' : 'System' },
 ])
-
-const languageOptions = [
-  { value: 'zh', label: '简体中文' },
-  { value: 'en', label: 'English' },
-]
-
-function handleLocaleChange(next: string): void {
-  setLocale(next === 'en' ? 'en' : 'zh')
-}
 
 function scrollToSection(id: string): void {
   activeSection.value = id

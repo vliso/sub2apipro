@@ -63,6 +63,35 @@ func TestCheckBillingEligibility_AllowsBalanceAtMinimumReserve(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestSyncBalanceCacheAfterDeduction_RejectsNextKeyRequestAtZero(t *testing.T) {
+	cache := &balanceEligibilityCacheStub{
+		balance:                  0.50,
+		cacheMissAfterInvalidate: true,
+	}
+	userRepo := &balanceLoadUserRepoStub{balance: 0}
+	cfg := &config.Config{}
+	cfg.Billing.MinimumBalanceReserve = 0.01
+	svc := NewBillingCacheService(cache, userRepo, nil, nil, nil, nil, cfg, nil)
+	t.Cleanup(svc.Stop)
+
+	newBalance := 0.0
+	syncBalanceCacheAfterDeduction(context.Background(), &postUsageBillingParams{
+		Cost: &CostBreakdown{ActualCost: 0.75},
+		User: &User{ID: 1},
+	}, &billingDeps{billingCacheService: svc}, &UsageBillingApplyResult{
+		NewBalance:         &newBalance,
+		BalanceOverdrafted: true,
+		BalanceCharged:     0.50,
+	})
+
+	require.Equal(t, int64(1), cache.invalidateCalls.Load())
+	require.Equal(t, int64(0), cache.deductCalls.Load())
+
+	err := svc.CheckBillingEligibility(context.Background(), &User{ID: 1}, &APIKey{ID: 2}, nil, nil, "")
+	require.ErrorIs(t, err, ErrInsufficientBalance)
+	require.Equal(t, int64(1), userRepo.calls.Load())
+}
+
 func TestSyncBalanceCacheAfterDeduction_InvalidatesExhaustedBalance(t *testing.T) {
 	cache := &balanceEligibilityCacheStub{
 		balance:                  0.50,

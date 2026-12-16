@@ -1,5 +1,5 @@
 # =============================================================================
-# VSVE (sub2apipro) v2.1.0 Docker Compose - Standalone Configuration
+# VSVE (sub2apipro) Docker Compose - Standalone Configuration
 # =============================================================================
 # This configuration runs only the VSVE (sub2apipro) application container.
 # PostgreSQL and Redis must be provided externally.

@@ -11,7 +11,7 @@
     <div v-else v-html="homeContent" />
   </div>
 
-  <!-- Standard VSVE Minimalist Architectural Home Page (benchmark: llmoxy.com) -->
+  <!-- Standard VSVE Minimalist Architectural Home Page -->
   <PortalLayout v-else>
     <!-- Section 1: First-Screen Fold — Pure Black Hero Card + Standalone Bottom Ecosystem Marquee -->
     <section

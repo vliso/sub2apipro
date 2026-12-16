@@ -116,7 +116,10 @@
 
       <template #table>
         <DataTable
-          :columns="columns"
+          :columns="[orderColumn, ...columns]"
+          :row-draggable="canDrag"
+          @reorder="reorder"
+          row-key="id"
           :data="groups"
           :loading="loading"
           :server-side-sort="true"
@@ -124,6 +127,13 @@
           default-sort-order="asc"
           @sort="handleSort"
         >
+          <template #cell-sort_order>
+            <span
+              class="inline-flex h-7 w-6 select-none items-center justify-center rounded text-lg"
+              :class="canDrag ? 'dt-drag-handle cursor-grab text-gray-500 hover:bg-gray-100 dark:hover:bg-dark-700' : 'cursor-not-allowed text-gray-300'"
+              :title="t(canDrag ? 'common.orderDrag' : 'common.orderDisabled')"
+            >⠿</span>
+          </template>
           <template #cell-name="{ value }">
             <span class="font-medium text-gray-900 dark:text-white">{{
               value
@@ -213,11 +223,11 @@
                         )
                       "
                       >{{
-                        formatUsd(usageMap.get(row.id)?.today_cost ?? 0)
+                        formatSiteMoney(usageMap.get(row.id)?.today_cost ?? 0)
                       }}</span
                     >
                     <span class="text-gray-400 dark:text-gray-500">
-                      / {{ formatUsd(row.daily_limit_usd) }}/{{
+                      / {{ formatSiteMoney(row.daily_limit_usd) }}/{{
                         t("admin.groups.limitDay")
                       }}</span
                     >
@@ -231,7 +241,7 @@
                     >·</span
                   >
                   <span v-if="row.weekly_limit_usd" class="whitespace-nowrap"
-                    >{{ formatUsd(row.weekly_limit_usd) }}/{{
+                    >{{ formatSiteMoney(row.weekly_limit_usd) }}/{{
                       t("admin.groups.limitWeek")
                     }}</span
                   >
@@ -241,7 +251,7 @@
                     >·</span
                   >
                   <span v-if="row.monthly_limit_usd" class="whitespace-nowrap"
-                    >{{ formatUsd(row.monthly_limit_usd) }}/{{
+                    >{{ formatSiteMoney(row.monthly_limit_usd) }}/{{
                       t("admin.groups.limitMonth")
                     }}</span
                   >
@@ -255,7 +265,7 @@
                     >{{
                       usageLoading
                         ? "—"
-                        : formatUsd(usageMap.get(row.id)?.total_cost ?? 0)
+                        : formatSiteMoney(usageMap.get(row.id)?.total_cost ?? 0)
                     }}</span
                   >
                 </div>
@@ -342,8 +352,8 @@
                   t("admin.groups.usageToday")
                 }}</span>
                 <span class="ml-1 font-medium text-gray-700 dark:text-gray-300"
-                  >${{
-                    formatCost(usageMap.get(row.id)?.today_cost ?? 0)
+                  >{{
+                    formatSiteMoney(usageMap.get(row.id)?.today_cost ?? 0)
                   }}</span
                 >
               </div>
@@ -352,8 +362,8 @@
                   t("admin.groups.usageYesterday")
                 }}</span>
                 <span class="ml-1 font-medium text-gray-700 dark:text-gray-300"
-                  >${{
-                    formatCost(usageMap.get(row.id)?.yesterday_cost ?? 0)
+                  >{{
+                    formatSiteMoney(usageMap.get(row.id)?.yesterday_cost ?? 0)
                   }}</span
                 >
               </div>
@@ -362,8 +372,8 @@
                   t("admin.groups.usageTotal")
                 }}</span>
                 <span class="ml-1 font-medium text-gray-700 dark:text-gray-300"
-                  >${{
-                    formatCost(usageMap.get(row.id)?.total_cost ?? 0)
+                  >{{
+                    formatSiteMoney(usageMap.get(row.id)?.total_cost ?? 0)
                   }}</span
                 >
               </div>
@@ -4192,6 +4202,8 @@
 </template>
 
 <script setup lang="ts">
+import { useDisplayOrder } from '@/composables/useDisplayOrder'
+import { formatSiteMoney } from '@/composables/useSiteCurrency'
 import { ref, reactive, computed, onMounted, onUnmounted, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useAppStore } from "@/stores/app";
@@ -5377,33 +5389,26 @@ const parsePreviewPrice = (value: number | string | null | undefined) => {
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
 };
 
-const formatImagePricePreview = (value: number | string | null | undefined) => {
-  if (value === null || value === undefined || value === "") {
-    return t("admin.groups.imagePricing.notConfigured");
-  }
-  const price = Number(value);
-  if (!Number.isFinite(price) || price < 0) {
-    return t("admin.groups.imagePricing.notConfigured");
-  }
-  return `$${price.toFixed(6).replace(/0+$/, "").replace(/\.$/, "")}`;
+const formatMediaPricePreview = (
+  value: number | string | null | undefined,
+  missing: string,
+) => {
+  const price = parsePreviewPrice(value);
+  if (price === null) return missing;
+  return formatSiteMoney(price, 6).replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
 };
 
-const formatVideoPricePreview = (value: number | string | null | undefined) => {
-  if (value === null || value === undefined || value === "") {
-    return t("admin.groups.videoPricing.notConfigured");
-  }
-  const price = Number(value);
-  if (!Number.isFinite(price) || price < 0) {
-    return t("admin.groups.videoPricing.notConfigured");
-  }
-  return `$${price.toFixed(6).replace(/0+$/, "").replace(/\.$/, "")}`;
-};
+const formatImagePricePreview = (value: number | string | null | undefined) =>
+  formatMediaPricePreview(value, t("admin.groups.imagePricing.notConfigured"));
+
+const formatVideoPricePreview = (value: number | string | null | undefined) =>
+  formatMediaPricePreview(value, t("admin.groups.videoPricing.notConfigured"));
 
 const buildImageFinalPricePreview = (form: ImagePricingFormState) => {
-  const imageMultiplier = form.image_rate_independent
+  const multiplier = form.image_rate_independent
     ? normalizePreviewNumber(form.image_rate_multiplier, 1)
     : normalizePreviewNumber(form.rate_multiplier, 1);
-  const multiplier = imageMultiplier;
+
   return imagePricingTiers.map((tier) => {
     const basePrice =
       parsePreviewPrice(form[tier.key]) ??
@@ -5597,15 +5602,6 @@ const loadGroups = async () => {
     }
   }
 };
-
-const formatCost = (cost: number): string => {
-  if (cost >= 1000) return cost.toFixed(0);
-  if (cost >= 100) return cost.toFixed(1);
-  return cost.toFixed(2);
-};
-
-const formatUsd = (cost: number | null | undefined): string =>
-  `$${formatCost(cost ?? 0)}`;
 
 const getQuotaUsageClass = (
   used: number,
@@ -6864,4 +6860,9 @@ onUnmounted(() => {
   accountSearchRunner.clearAll();
   clearAllAccountSearchState();
 });
+const { canDrag, orderColumn, reorder } = useDisplayOrder(
+  'groups', groups,
+  () => !loading.value && sortState.sort_by === 'sort_order' && sortState.sort_order === 'asc',
+  loadGroups
+)
 </script>

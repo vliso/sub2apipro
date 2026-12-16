@@ -80,7 +80,7 @@
 }
 
 @layer components {
-  /* ============ 极简按钮体系（对标 llmoxy 黑白高对比 + x_videonice 弹簧反馈） ============ */
+  /* ============ 极简按钮体系（ 弹簧反馈） ============ */
   .btn {
     @apply inline-flex items-center justify-center gap-2;
     @apply rounded-lg px-4 py-2 text-sm font-medium;

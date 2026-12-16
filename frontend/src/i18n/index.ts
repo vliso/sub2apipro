@@ -1,19 +1,32 @@
 import { createI18n } from 'vue-i18n'
 
-type LocaleCode = 'en' | 'zh'
+export const availableLocales = [
+  { code: 'en', name: 'English', flag: '🇺🇸' },
+  { code: 'zh', name: '简体中文', flag: '🇨🇳' },
+  { code: 'zh-Hant', name: '繁體中文', flag: '繁' },
+  { code: 'ja', name: '日本語', flag: '🇯🇵' },
+  { code: 'ko', name: '한국어', flag: '🇰🇷' },
+  { code: 'de', name: 'Deutsch', flag: '🇩🇪' },
+  { code: 'ru', name: 'Русский', flag: '🇷🇺' },
+  { code: 'vi', name: 'Tiếng Việt', flag: '🇻🇳' }
+] as const
+
+type LocaleCode = (typeof availableLocales)[number]['code']
 
 type LocaleMessages = Record<string, any>
 
 const LOCALE_KEY = 'sub2api_locale'
 const DEFAULT_LOCALE: LocaleCode = 'en'
 
-const localeLoaders: Record<LocaleCode, () => Promise<{ default: LocaleMessages }>> = {
-  en: () => import('./locales/en'),
-  zh: () => import('./locales/zh')
+async function loadMessages(code: LocaleCode): Promise<LocaleMessages> {
+  if (code === 'zh') return (await import('./locales/zh')).default
+  if (code === 'en') return (await import('./locales/en')).default
+  const { localizedMessages } = await import('./locales/regional')
+  return localizedMessages(code)
 }
 
 function isLocaleCode(value: string): value is LocaleCode {
-  return value === 'en' || value === 'zh'
+  return availableLocales.some(({ code }) => code === value)
 }
 
 function getDefaultLocale(): LocaleCode {
@@ -23,11 +36,13 @@ function getDefaultLocale(): LocaleCode {
   }
 
   const browserLang = navigator.language.toLowerCase()
+  if (/^zh-(tw|hk|mo|hant)/.test(browserLang)) return 'zh-Hant'
   if (browserLang.startsWith('zh')) {
     return 'zh'
   }
 
-  return DEFAULT_LOCALE
+  const primary = browserLang.split('-')[0]
+  return isLocaleCode(primary) ? primary : DEFAULT_LOCALE
 }
 
 export const i18n = createI18n({
@@ -47,9 +62,7 @@ export async function loadLocaleMessages(locale: LocaleCode): Promise<void> {
     return
   }
 
-  const loader = localeLoaders[locale]
-  const module = await loader()
-  i18n.global.setLocaleMessage(locale, module.default)
+  i18n.global.setLocaleMessage(locale, await loadMessages(locale))
   loadedLocales.add(locale)
 }
 
@@ -90,10 +103,5 @@ export function getLocale(): LocaleCode {
   const current = i18n.global.locale.value
   return isLocaleCode(current) ? current : DEFAULT_LOCALE
 }
-
-export const availableLocales = [
-  { code: 'en', name: 'English', flag: '🇺🇸' },
-  { code: 'zh', name: '中文', flag: '🇨🇳' }
-] as const
 
 export default i18n

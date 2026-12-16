@@ -20,6 +20,7 @@
 
     <!-- Login Form -->
     <form class="space-y-4" @submit.prevent="handleLogin">
+      <p v-if="errors.login" role="alert" class="text-sm text-red-600 dark:text-red-400">{{ errors.login }}</p>
       <!-- Username or Email -->
       <div>
         <label for="vsve-login-identifier" class="mb-1.5 block text-xs font-medium text-gray-700 dark:text-dark-200">
@@ -255,6 +256,7 @@ const formData = reactive({
 })
 
 const errors = reactive({
+  login: '',
   identifier: '',
   password: '',
   captcha: '',
@@ -489,6 +491,7 @@ onMounted(() => {
 // ==================== Form Validation & Handlers ====================
 
 function validateForm(): boolean {
+  errors.login = ''
   errors.identifier = ''
   errors.password = ''
   errors.captcha = ''
@@ -588,7 +591,7 @@ async function handleLogin(): Promise<void> {
     emit('authenticated')
   } catch (error: unknown) {
     const message = extractI18nErrorMessage(error, t, 'auth.errors', t('auth.loginFailed'))
-    appStore.showError(message)
+    errors.login = message
   } finally {
     if (loginCaptchaEnabled.value) {
       resetCaptchaProof()

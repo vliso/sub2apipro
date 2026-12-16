@@ -22,6 +22,7 @@ for filename in (
     "docker-compose.dev.yml",
 ):
     path = Path("deploy") / filename
+    service = "sub2api" if filename == "docker-compose.dev.yml" else "sub2apipro"
     expected = "      - " + key + "=${" + key + ":-}"
     assert path.read_text().splitlines().count(expected) == 1, \
         f"{path} must pass the override with an empty fallback exactly once"
@@ -39,7 +40,7 @@ for filename in (
              "config", "--format", "json"],
             env=env, check=True, capture_output=True, text=True,
         )
-        actual = json.loads(result.stdout)["services"]["sub2api"]["environment"][key]
+        actual = json.loads(result.stdout)["services"][service]["environment"][key]
         assert actual == (value or ""), f"{path}: override {value!r} rendered as {actual!r}"
 
 print("docker compose simple mode environment test passed")

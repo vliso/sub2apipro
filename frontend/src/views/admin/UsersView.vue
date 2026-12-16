@@ -275,7 +275,9 @@
       <!-- Users Table -->
       <template #table>
         <DataTable
-          :columns="columns"
+          :columns="[orderColumn, ...columns]"
+          :row-draggable="canDrag"
+          @reorder="reorder"
           :data="users"
           :loading="loading"
           row-key="id"
@@ -284,12 +286,19 @@
           :selection-label="getUserSelectionLabel"
           :actions-count="7"
           :server-side-sort="true"
-          default-sort-key="created_at"
-          default-sort-order="desc"
+          default-sort-key="sort_order"
+          default-sort-order="asc"
           :sort-storage-key="USER_SORT_STORAGE_KEY"
           @sort="handleSort"
           @update:selected-keys="handleSelectedKeysUpdate"
         >
+          <template #cell-sort_order>
+            <span
+              class="inline-flex h-7 w-6 select-none items-center justify-center rounded text-lg"
+              :class="canDrag ? 'dt-drag-handle cursor-grab text-gray-500 hover:bg-gray-100 dark:hover:bg-dark-700' : 'cursor-not-allowed text-gray-300'"
+              :title="t(canDrag ? 'common.orderDrag' : 'common.orderDisabled')"
+            >⠿</span>
+          </template>
           <template #cell-email="{ value }">
             <div class="flex items-center gap-2">
               <div
@@ -792,6 +801,7 @@
 </template>
 
 <script setup lang="ts">
+import { useDisplayOrder } from '@/composables/useDisplayOrder'
 import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
@@ -1038,8 +1048,8 @@ const loading = ref(false)
 const searchQuery = ref('')
 const USER_SORT_STORAGE_KEY = 'admin-users-table-sort'
 const loadInitialSortState = (): { sort_by: string; sort_order: 'asc' | 'desc' } => {
-  const fallback = { sort_by: 'created_at', sort_order: 'desc' as 'asc' | 'desc' }
-  const sortable = new Set(['email', 'id', 'username', 'role', 'balance', 'concurrency', 'status', 'last_used_at', 'last_active_at', 'created_at'])
+  const fallback = { sort_by: 'sort_order', sort_order: 'asc' as 'asc' | 'desc' }
+  const sortable = new Set(['sort_order', 'email', 'id', 'username', 'role', 'balance', 'concurrency', 'status', 'last_used_at', 'last_active_at', 'created_at'])
   try {
     const raw = localStorage.getItem(USER_SORT_STORAGE_KEY)
     if (!raw) return fallback
@@ -1874,4 +1884,9 @@ onUnmounted(() => {
   clearTimeout(searchTimeout)
   abortController?.abort()
 })
+const { canDrag, orderColumn, reorder } = useDisplayOrder(
+  'users', users,
+  () => !loading.value && !usageSort.value && sortState.sort_by === 'sort_order' && sortState.sort_order === 'asc',
+  loadUsers
+)
 </script>

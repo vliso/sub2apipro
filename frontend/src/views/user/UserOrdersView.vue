@@ -62,7 +62,7 @@
           </div>
           <div class="mt-2 flex justify-between text-sm">
             <span class="text-gray-500 dark:text-gray-400">{{ t('payment.orders.amount') }}</span>
-            <span class="text-gray-900 dark:text-white">${{ refundTarget.amount.toFixed(2) }}</span>
+            <span class="text-gray-900 dark:text-white">{{ formatSiteMoney(refundTarget.amount, 2) }}</span>
           </div>
         </div>
         <div>
@@ -81,6 +81,7 @@
 </template>
 
 <script setup lang="ts">
+import { formatSiteMoney } from '@/composables/useSiteCurrency'
 withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false })
 import { ref, reactive, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'

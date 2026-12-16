@@ -1,6 +1,6 @@
 <template>
   <div class="isolate flex h-[100dvh] flex-col overflow-hidden bg-[var(--vsve-kumo-canvas)]">
-    <!-- Full-Width Unified Top Navbar (64px, LLMoxy + VSVE shell) -->
+    <!-- Full-Width Unified Top Navbar -->
     <AppHeader />
 
     <!-- Console Body: Fixed Left Sidebar + Internally Scrolling Main Canvas -->
@@ -35,7 +35,7 @@
     </div>
 
     <!-- Bottom-Right Floating Support FAB (only shown when contact_info is configured) -->
-    <div v-if="contactInfo" ref="supportFabRef" class="fixed bottom-5 right-5 z-30">
+    <div v-if="contactInfo" ref="supportFabRef" class="fixed right-5 z-30" :style="{ bottom: (20 + footerClearance) + 'px' }">
       <transition name="fade">
         <div
           v-if="supportOpen"
@@ -79,7 +79,7 @@
     <VsveBackToTop
       v-if="!fullBleed"
       :target="mainScrollRef"
-      :bottom-offset="contactInfo ? 76 : 24"
+      :bottom-offset="footerClearance + (contactInfo ? 76 : 24)"
     />
   </div>
 </template>
@@ -116,6 +116,7 @@ withDefaults(
 
 const { t } = useI18n()
 const route = useRoute()
+const footerClearance = computed(() => route.path === '/admin/settings' ? 88 : 0)
 const appStore = useAppStore()
 const authStore = useAuthStore()
 const adminSettingsStore = useAdminSettingsStore()

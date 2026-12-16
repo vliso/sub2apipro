@@ -56,7 +56,7 @@
 
         <SubscriptionProgressMini v-if="user && subscriptionFeatureEnabled" class="hidden 2xl:flex" />
 
-        <!-- Solid Monochrome Recharge CTA (LLMoxy signature header CTA) -->
+        <!-- Solid Monochrome Recharge CTA -->
         <router-link
           v-if="user && !appStore.backendModeEnabled && !authStore.isSimpleMode"
           to="/wallet?tab=recharge"
@@ -245,7 +245,7 @@ const centerNavLinks = computed(() => {
     links.push({
       key: 'pricing',
       label: t('portal.nav.models'),
-      to: '/pricing',
+      to: '/pricing?embedded=1',
       active: path.startsWith('/pricing'),
     })
   }
