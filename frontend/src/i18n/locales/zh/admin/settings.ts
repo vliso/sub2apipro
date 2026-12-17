@@ -723,6 +723,8 @@ export default {
         themeDark: '深色模式',
         themeSystem: '自动跟随系统',
         siteCurrencyTitle: '全站结算展示货币',
+        referenceRates: '其他外币参考汇率日期为 {date}。人民币使用下方设置的汇率。',
+        offlineRates: '其他外币暂用离线估算汇率。人民币使用下方设置的汇率。',
         siteCurrencyHint: '设置全站默认展示货币（访客与用户仍可在顶栏下拉菜单中临时切换个人偏好）',
         siteCurrencyRateLabel: '美元兑人民币展示汇率（1 USD = ? CNY）',
         siteCurrencyRatePresetMarket: '7.20 参考汇率',

@@ -187,7 +187,7 @@
                 </span>
               </button>
             </div>
-            <pre class="overflow-x-auto p-5 font-mono text-xs leading-relaxed text-[#e4e4e7]"><code>{{ activeGuide.code }}</code></pre>
+            <PortalCode class="p-5" :code="activeGuide.code" />
           </div>
         </div>
       </div>
@@ -196,6 +196,7 @@
 </template>
 
 <script setup lang="ts">
+import PortalCode from '@/components/portal/PortalCode.vue'
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'

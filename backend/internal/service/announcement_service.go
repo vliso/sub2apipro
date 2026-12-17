@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Wei-Shaw/sub2api/internal/domain"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
@@ -79,7 +80,7 @@ func (s *AnnouncementService) Create(ctx context.Context, input *CreateAnnouncem
 
 	title := strings.TrimSpace(input.Title)
 	content := strings.TrimSpace(input.Content)
-	if title == "" || len(title) > 200 {
+	if title == "" || utf8.RuneCountInString(title) > 200 {
 		return nil, ErrAnnouncementInvalidTitle
 	}
 	if content == "" {
@@ -150,7 +151,7 @@ func (s *AnnouncementService) Update(ctx context.Context, id int64, input *Updat
 
 	if input.Title != nil {
 		title := strings.TrimSpace(*input.Title)
-		if title == "" || len(title) > 200 {
+		if title == "" || utf8.RuneCountInString(title) > 200 {
 			return nil, ErrAnnouncementInvalidTitle
 		}
 		a.Title = title

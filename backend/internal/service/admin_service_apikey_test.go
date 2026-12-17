@@ -270,9 +270,6 @@ func (s *groupRepoStubForGroupUpdate) GetAccountIDsByGroupIDs(context.Context, [
 func (s *groupRepoStubForGroupUpdate) BindAccountsToGroup(context.Context, int64, []int64) error {
 	panic("unexpected")
 }
-func (s *groupRepoStubForGroupUpdate) UpdateSortOrders(context.Context, []GroupSortOrderUpdate) error {
-	panic("unexpected")
-}
 
 type userSubRepoStubForGroupUpdate struct {
 	userSubRepoNoop

@@ -43,7 +43,6 @@ vi.mock('@/api/admin', () => ({
       create: vi.fn(),
       update: updateGroup,
       delete: vi.fn(),
-      updateSortOrder: vi.fn()
     },
     accounts: {
       list: vi.fn(),

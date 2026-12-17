@@ -185,6 +185,12 @@
             <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
               {{ t('admin.backup.operations.description') }}
             </p>
+            <p v-if="!s3Configured && !s3HasSettings" class="mt-1 text-xs text-amber-700 dark:text-amber-300" role="note">
+              {{ t('admin.backup.operations.localBackupHint') }}
+            </p>
+            <p v-else-if="!s3Configured" class="mt-1 text-xs text-red-700 dark:text-red-300" role="alert">
+              {{ t('admin.backup.operations.incompleteS3Config') }}
+            </p>
           </div>
           <div class="flex flex-wrap items-center gap-2">
             <div class="flex items-center gap-1">
@@ -230,6 +236,7 @@
                 </td>
                 <td class="py-3 pr-4 text-xs">
                   {{ record.file_name }}
+                  <span v-if="record.storage === 'local'" class="ml-1 inline-block rounded bg-gray-100 px-1.5 py-0.5 text-gray-600 dark:bg-dark-700 dark:text-gray-300">{{ t('admin.backup.operations.localStorage') }}</span>
                   <span v-if="record.monthly_archive" class="ml-1 inline-block rounded bg-primary-50 px-1.5 py-0.5 text-primary-700 dark:bg-primary-900/30 dark:text-primary-300">{{ t('admin.backup.archive.badge') }}</span>
                   <div v-if="record.monthly_archive" class="mt-1 text-gray-500 dark:text-gray-400">{{ record.monthly_archive.dates.join(' / ') }}</div>
                 </td>
@@ -418,6 +425,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api'
 import { useAppStore } from '@/stores'
+import { extractApiErrorMessage } from '@/utils/apiError'
 import type {
   BackupS3Config,
   BackupScheduleConfig,
@@ -458,6 +466,14 @@ const s3Form = ref<BackupS3Config>({
 const s3SecretConfigured = ref(false)
 const savingS3 = ref(false)
 const testingS3 = ref(false)
+const s3Configured = computed(() =>
+  Boolean(s3Form.value.bucket && s3Form.value.access_key_id && s3SecretConfigured.value)
+)
+const s3HasSettings = computed(() => Boolean(
+  s3Form.value.endpoint || s3Form.value.bucket || s3Form.value.access_key_id || s3SecretConfigured.value ||
+  (s3Form.value.prefix && s3Form.value.prefix !== 'backups/') ||
+  (s3Form.value.region && s3Form.value.region !== 'auto') || s3Form.value.force_path_style
+))
 
 // Async image object storage. Shares the S3 client with backups, so the default is
 // to reuse the credentials configured above and only differ by prefix.
@@ -665,7 +681,7 @@ async function loadS3Config() {
       prefix: cfg.prefix || 'backups/',
       force_path_style: cfg.force_path_style,
     }
-    s3SecretConfigured.value = Boolean(cfg.access_key_id)
+    s3SecretConfigured.value = cfg.secret_configured
   } catch (error) {
     appStore.showError((error as { message?: string })?.message || t('errors.networkError'))
   }
@@ -818,8 +834,10 @@ async function createBackup() {
     }
     if (error?.response?.status === 409) {
       appStore.showWarning(t('admin.backup.operations.alreadyInProgress'))
+    } else if (error?.reason === 'BACKUP_S3_CONFIG_INCOMPLETE') {
+      appStore.showError(t('admin.backup.operations.incompleteS3Config'))
     } else {
-      appStore.showError(error?.message || t('errors.networkError'))
+      appStore.showError(extractApiErrorMessage(error, t('errors.networkError')))
     }
     creatingBackup.value = false
   }
@@ -827,6 +845,18 @@ async function createBackup() {
 
 async function downloadBackup(id: string) {
   try {
+    const record = backups.value.find(item => item.id === id)
+    if (record?.storage === 'local') {
+      const blob = await backupStepUp.run(() => adminAPI.backup.downloadLocalBackup(id))
+      const objectUrl = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = objectUrl
+      link.download = record.file_name || 'backup.sql.gz'
+      link.rel = 'noopener'
+      link.click()
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000)
+      return
+    }
     const result = await backupStepUp.run(() => adminAPI.backup.getDownloadURL(id))
     if (result.parts && result.parts.length > 0) {
       downloadParts.value = result.parts

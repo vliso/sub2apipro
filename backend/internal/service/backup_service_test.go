@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -347,6 +348,39 @@ func TestBackupService_S3ConfigEncryption(t *testing.T) {
 	require.Equal(t, "my-secret", internal.SecretAccessKey)
 }
 
+func TestBackupService_S3SecretConfiguredAndClearConfig(t *testing.T) {
+	repo := newMockSettingRepo()
+	svc := newTestBackupService(repo, &mockDumper{}, newMockObjectStore())
+
+	configured, err := svc.S3SecretConfigured(context.Background())
+	require.NoError(t, err)
+	require.False(t, configured)
+
+	_, err = svc.UpdateS3Config(context.Background(), BackupS3Config{
+		Bucket:          "test-bucket",
+		AccessKeyID:     "test-access-key",
+		SecretAccessKey: "test-secret",
+		Prefix:          "backups/",
+	})
+	require.NoError(t, err)
+	configured, err = svc.S3SecretConfigured(context.Background())
+	require.NoError(t, err)
+	require.True(t, configured)
+
+	// Defaults from the settings form remain present when the user clears S3.
+	_, err = svc.UpdateS3Config(context.Background(), BackupS3Config{
+		Region: "auto",
+		Prefix: "backups/",
+	})
+	require.NoError(t, err)
+	configured, err = svc.S3SecretConfigured(context.Background())
+	require.NoError(t, err)
+	require.False(t, configured)
+	stored, err := repo.GetValue(context.Background(), settingKeyBackupS3Config)
+	require.NoError(t, err)
+	require.Empty(t, stored)
+}
+
 func TestBackupService_S3ConfigKeepExistingSecret(t *testing.T) {
 	repo := newMockSettingRepo()
 	svc := newTestBackupService(repo, &mockDumper{}, newMockObjectStore())
@@ -654,8 +688,137 @@ func TestBackupService_CreateBackup_NoS3Config(t *testing.T) {
 	repo := newMockSettingRepo()
 	svc := newTestBackupService(repo, &mockDumper{}, newMockObjectStore())
 
+	t.Setenv("DATA_DIR", t.TempDir())
 	_, err := svc.CreateBackup(context.Background(), "manual", 14)
-	require.ErrorIs(t, err, ErrBackupS3NotConfigured)
+	require.NoError(t, err)
+}
+
+func TestBackupService_LocalBackupLifecycle(t *testing.T) {
+	dataDir := t.TempDir()
+	t.Setenv("DATA_DIR", dataDir)
+	repo := newMockSettingRepo()
+	store := newMockObjectStore()
+	dumpContent := []byte("-- local backup lifecycle\nCREATE TABLE local_test (id int);\n")
+	dumper := &mockDumper{dumpData: dumpContent}
+	svc := newTestBackupService(repo, dumper, store)
+
+	record, err := svc.CreateBackup(context.Background(), "manual", 14)
+	require.NoError(t, err)
+	require.Equal(t, "completed", record.Status)
+	require.Equal(t, "local", record.Storage)
+	require.Equal(t, record.ID+".sql.gz", record.LocalKey)
+	require.Empty(t, record.S3Key)
+	require.Empty(t, store.objects)
+
+	directory := filepath.Join(dataDir, "backups")
+	directoryInfo, err := os.Stat(directory)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0700), directoryInfo.Mode().Perm())
+	archivePath, err := localBackupPath(record)
+	require.NoError(t, err)
+	archiveInfo, err := os.Stat(archivePath)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0600), archiveInfo.Mode().Perm())
+
+	file, fileName, err := svc.OpenLocalBackup(context.Background(), record.ID)
+	require.NoError(t, err)
+	require.Equal(t, record.FileName, fileName)
+	compressed, err := io.ReadAll(file)
+	require.NoError(t, err)
+	require.NoError(t, file.Close())
+	gzReader, err := gzip.NewReader(bytes.NewReader(compressed))
+	require.NoError(t, err)
+	decompressed, err := io.ReadAll(gzReader)
+	require.NoError(t, err)
+	require.NoError(t, gzReader.Close())
+	require.Equal(t, dumpContent, decompressed)
+
+	download, err := svc.GetBackupDownloadURL(context.Background(), record.ID)
+	require.NoError(t, err)
+	require.True(t, download.Local)
+	require.Empty(t, download.URL)
+
+	require.NoError(t, svc.RestoreBackup(context.Background(), record.ID))
+	require.Equal(t, dumpContent, dumper.restored)
+
+	require.NoError(t, svc.DeleteBackup(context.Background(), record.ID))
+	_, err = os.Stat(archivePath)
+	require.ErrorIs(t, err, os.ErrNotExist)
+	_, err = svc.GetBackupRecord(context.Background(), record.ID)
+	require.ErrorIs(t, err, ErrBackupNotFound)
+}
+
+func TestBackupService_LocalBackupAsyncCreateAndRestore(t *testing.T) {
+	t.Setenv("DATA_DIR", t.TempDir())
+	repo := newMockSettingRepo()
+	dumpContent := []byte("-- async local backup\n")
+	dumper := &mockDumper{dumpData: dumpContent}
+	svc := newTestBackupService(repo, dumper, newMockObjectStore())
+
+	record, err := svc.StartBackup(context.Background(), "manual", 0)
+	require.NoError(t, err)
+	svc.wg.Wait()
+	completed, err := svc.GetBackupRecord(context.Background(), record.ID)
+	require.NoError(t, err)
+	require.Equal(t, "completed", completed.Status)
+	require.Equal(t, "local", completed.Storage)
+	require.Equal(t, completed.ID+".sql.gz", completed.LocalKey)
+
+	started, err := svc.StartRestore(context.Background(), completed.ID)
+	require.NoError(t, err)
+	require.Equal(t, "running", started.RestoreStatus)
+	svc.wg.Wait()
+	final, err := svc.GetBackupRecord(context.Background(), completed.ID)
+	require.NoError(t, err)
+	require.Equal(t, "completed", final.RestoreStatus)
+	require.Equal(t, dumpContent, dumper.restored)
+}
+
+func TestBackupService_LocalBackupRejectsUnsafeMetadataAndS3Config(t *testing.T) {
+	t.Setenv("DATA_DIR", t.TempDir())
+	repo := newMockSettingRepo()
+	svc := newTestBackupService(repo, &mockDumper{}, newMockObjectStore())
+
+	_, err := localBackupPath(&BackupRecord{ID: "12345678", LocalKey: "../outside.sql.gz"})
+	require.ErrorIs(t, err, ErrBackupNotFound)
+	_, err = localBackupPathForID("../../etc")
+	require.ErrorIs(t, err, ErrBackupNotFound)
+
+	partial := BackupS3Config{Endpoint: "https://s3.example.test"}
+	data, err := json.Marshal(partial)
+	require.NoError(t, err)
+	require.NoError(t, repo.Set(context.Background(), settingKeyBackupS3Config, string(data)))
+	_, err = svc.CreateBackup(context.Background(), "manual", 0)
+	require.ErrorIs(t, err, ErrBackupS3ConfigIncomplete)
+
+	partial = BackupS3Config{ForcePathStyle: true}
+	data, err = json.Marshal(partial)
+	require.NoError(t, err)
+	require.NoError(t, repo.Set(context.Background(), settingKeyBackupS3Config, string(data)))
+	_, err = svc.CreateBackup(context.Background(), "manual", 0)
+	require.ErrorIs(t, err, ErrBackupS3ConfigIncomplete)
+}
+
+func TestPersistLocalBackupRejectsSymlinkDirectory(t *testing.T) {
+	parent := t.TempDir()
+	outside := t.TempDir()
+	backupDir := filepath.Join(parent, "backups")
+	require.NoError(t, os.Symlink(outside, backupDir))
+	t.Setenv("DATA_DIR", parent)
+
+	archive, err := os.CreateTemp(t.TempDir(), "archive-*.gz")
+	require.NoError(t, err)
+	_, err = archive.Write([]byte("archive"))
+	require.NoError(t, err)
+	require.NoError(t, archive.Close())
+
+	record := &BackupRecord{ID: "12345678"}
+	err = persistLocalBackup(record, archive.Name())
+	require.Error(t, err)
+	require.Empty(t, record.LocalKey)
+	entries, err := os.ReadDir(outside)
+	require.NoError(t, err)
+	require.Empty(t, entries)
 }
 
 func TestBackupService_CreateBackup_ConcurrentBlocked(t *testing.T) {

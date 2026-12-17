@@ -103,7 +103,8 @@
 .vsve-target-cursor {
   position: fixed;
   inset: 0;
-  z-index: 9999;
+  /* Keep the pointer above the onboarding popover and its arrow. */
+  z-index: 100000002;
   pointer-events: none;
   opacity: 0;
   transition: opacity 0.18s ease;

@@ -1,5 +1,6 @@
 export default {
   common: {
+    enableOrder: 'Enable drag sorting',
     orderDrag: 'Drag to reorder',
     orderDisabled: 'Sort by # ascending to reorder',
     orderFailed: 'Order not saved. The list will refresh.',

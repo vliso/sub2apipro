@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -78,4 +79,21 @@ func TestAnnouncementServiceUpdateRejectsEqualStartEndTimes(t *testing.T) {
 		EndsAt:   &endsAt,
 	})
 	require.ErrorIs(t, err, ErrAnnouncementInvalidSchedule)
+}
+
+func TestAnnouncementUnicodeTitleLimit(t *testing.T) {
+	repo := &announcementRepoStub{}
+	svc := NewAnnouncementService(repo, nil, nil, nil)
+	ctx := context.Background()
+	title := strings.Repeat("公告", 99) + "🎉新"
+	a, err := svc.Create(ctx, &CreateAnnouncementInput{Title: title, Content: "正文"})
+	require.NoError(t, err)
+	require.Equal(t, title, a.Title)
+	_, err = svc.Update(ctx, 1, &UpdateAnnouncementInput{Title: &title})
+	require.NoError(t, err)
+	title += "长"
+	_, err = svc.Update(ctx, 1, &UpdateAnnouncementInput{Title: &title})
+	require.ErrorIs(t, err, ErrAnnouncementInvalidTitle)
+	_, err = svc.Create(ctx, &CreateAnnouncementInput{Title: title, Content: "正文"})
+	require.ErrorIs(t, err, ErrAnnouncementInvalidTitle)
 }

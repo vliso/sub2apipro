@@ -105,12 +105,7 @@
             {{ t('portal.docsPage.authDesc') }}
           </p>
           <div class="overflow-hidden rounded-xl border border-gray-200 bg-[#09090b] p-4 font-mono text-xs leading-relaxed text-[#e4e4e7] dark:border-dark-700">
-            <pre class="overflow-x-auto"><code># OpenAI / Gemini / General Bearer Header
-Authorization: Bearer sk-your-vsve-api-key
-
-# Anthropic Native Header
-x-api-key: sk-your-vsve-api-key
-anthropic-version: 2023-06-01</code></pre>
+            <PortalCode :code="authenticationExample" />
           </div>
         </article>
 
@@ -120,18 +115,7 @@ anthropic-version: 2023-06-01</code></pre>
             {{ t('portal.docsPage.secChat') }}
           </h2>
           <div class="overflow-hidden rounded-xl border border-gray-200 bg-[#09090b] p-4 font-mono text-xs leading-relaxed text-[#e4e4e7] dark:border-dark-700">
-            <pre class="overflow-x-auto"><code>POST {{ openaiBaseUrl }}/chat/completions
-Content-Type: application/json
-Authorization: Bearer sk-your-vsve-api-key
-
-{
-  "model": "claude-sonnet-5-5",
-  "messages": [
-    { "role": "system", "content": "You are a concise systems architect." },
-    { "role": "user", "content": "Summarize Raft leader election in 3 bullets." }
-  ],
-  "temperature": 0.2
-}</code></pre>
+            <PortalCode :code="requestExample" />
           </div>
         </article>
 
@@ -144,9 +128,7 @@ Authorization: Bearer sk-your-vsve-api-key
             {{ t('portal.docsPage.streamDesc') }}
           </p>
           <div class="overflow-hidden rounded-xl border border-gray-200 bg-[#09090b] p-4 font-mono text-xs leading-relaxed text-[#e4e4e7] dark:border-dark-700">
-            <pre class="overflow-x-auto"><code>data: {"id":"chatcmpl-01","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"Hello"}}]}
-
-data: [DONE]</code></pre>
+            <PortalCode :code="streamExample" />
           </div>
         </article>
 
@@ -192,6 +174,7 @@ data: [DONE]</code></pre>
 </template>
 
 <script setup lang="ts">
+import PortalCode from '@/components/portal/PortalCode.vue'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import PortalLayout from '@/components/layout/PortalLayout.vue'
@@ -202,6 +185,31 @@ const { t } = useI18n()
 const appStore = useAppStore()
 
 const openaiBaseUrl = computed(() => buildGatewayUrl('/v1'))
+
+const authenticationExample = `# OpenAI / Gemini / General Bearer Header
+Authorization: Bearer sk-your-vsve-api-key
+
+# Anthropic Native Header
+x-api-key: sk-your-vsve-api-key
+anthropic-version: 2023-06-01`
+
+const requestExample = computed(() => `POST ${openaiBaseUrl.value}/chat/completions
+Content-Type: application/json
+Authorization: Bearer sk-your-vsve-api-key
+
+{
+  "model": "claude-sonnet-5-5",
+  "messages": [
+    { "role": "system", "content": "You are a concise systems architect." },
+    { "role": "user", "content": "Summarize Raft leader election in 3 bullets." }
+  ],
+  "temperature": 0.2
+}`)
+
+const streamExample = `data: {"id":"chatcmpl-01","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"Hello"}}]}
+
+data: [DONE]`
+
 const externalDocUrl = computed(
   () => (appStore.docUrl || appStore.cachedPublicSettings?.doc_url || '').trim()
 )

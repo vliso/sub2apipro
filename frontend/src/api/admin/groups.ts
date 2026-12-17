@@ -353,20 +353,6 @@ export async function getGroupRateMultipliers(id: number): Promise<GroupRateMult
 }
 
 /**
- * Update group sort orders
- * @param updates - Array of { id, sort_order } objects
- * @returns Success confirmation
- */
-export async function updateSortOrder(
-  updates: Array<{ id: number; sort_order: number }>
-): Promise<{ message: string }> {
-  const { data } = await apiClient.put<{ message: string }>('/admin/groups/sort-order', {
-    updates
-  })
-  return data
-}
-
-/**
  * Clear all rate multipliers for a group
  * @param id - Group ID
  * @returns Success confirmation
@@ -496,7 +482,6 @@ export const groupsAPI = {
   getGroupRPMOverrides,
   clearGroupRPMOverrides,
   batchSetGroupRPMOverrides,
-  updateSortOrder,
   getUsageSummary,
   getCapacitySummary
 }

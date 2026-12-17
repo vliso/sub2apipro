@@ -730,6 +730,8 @@ export default {
         themeDark: 'Dark',
         themeSystem: 'Follow System',
         siteCurrencyTitle: 'Site Display Currency',
+        referenceRates: 'Other currency rates are dated {date}. CNY uses the rate configured below.',
+        offlineRates: 'Other currencies use offline estimates. CNY uses the rate configured below.',
         siteCurrencyHint: 'Default display currency across the entire site (visitors and users can also switch locally from the top bar)',
         siteCurrencyRateLabel: 'USD to CNY Display Rate (1 USD = ? CNY)',
         siteCurrencyRatePresetMarket: '7.20 Market Rate',

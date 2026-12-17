@@ -1,6 +1,9 @@
 package admin
 
 import (
+	"mime"
+	"net/http"
+
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -29,7 +32,20 @@ func (h *BackupHandler) GetS3Config(c *gin.Context) {
 		response.ErrorFrom(c, err)
 		return
 	}
-	response.Success(c, cfg)
+	secretConfigured, err := h.backupService.S3SecretConfigured(c.Request.Context())
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, gin.H{
+		"endpoint":          cfg.Endpoint,
+		"region":            cfg.Region,
+		"bucket":            cfg.Bucket,
+		"access_key_id":     cfg.AccessKeyID,
+		"prefix":            cfg.Prefix,
+		"force_path_style":  cfg.ForcePathStyle,
+		"secret_configured": secretConfigured,
+	})
 }
 
 func (h *BackupHandler) UpdateS3Config(c *gin.Context) {
@@ -165,6 +181,30 @@ func (h *BackupHandler) GetDownloadURL(c *gin.Context) {
 		return
 	}
 	response.Success(c, download)
+}
+
+func (h *BackupHandler) DownloadLocalBackup(c *gin.Context) {
+	file, fileName, err := h.backupService.OpenLocalBackup(c.Request.Context(), c.Param("id"))
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	defer func() { _ = file.Close() }()
+	info, err := file.Stat()
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	if fileName == "" {
+		fileName = "backup.sql.gz"
+	}
+	disposition := mime.FormatMediaType("attachment", map[string]string{"filename": fileName})
+	if disposition == "" {
+		disposition = `attachment; filename="backup.sql.gz"`
+	}
+	c.Header("Content-Disposition", disposition)
+	c.Header("Cache-Control", "no-store")
+	http.ServeContent(c.Writer, c.Request, fileName, info.ModTime(), file)
 }
 
 // ─── 恢复操作（需要重新输入管理员密码） ───

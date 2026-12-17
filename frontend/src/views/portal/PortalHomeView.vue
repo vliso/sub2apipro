@@ -222,7 +222,7 @@
               </span>
             </button>
           </div>
-          <pre class="overflow-x-auto p-5 font-mono text-xs leading-relaxed text-[#e4e4e7]"><code>{{ currentSnippetCode }}</code></pre>
+          <PortalCode class="p-5" :code="currentSnippetCode" />
         </div>
         <p class="mt-2.5 text-xs text-gray-500 dark:text-dark-400">
           {{ t('portal.showcase.codeHint') }}
@@ -560,6 +560,7 @@
 </template>
 
 <script setup lang="ts">
+import PortalCode from '@/components/portal/PortalCode.vue'
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'

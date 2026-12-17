@@ -51,10 +51,6 @@
             </span>
           </button>
         </div>
-        <p class="px-4 py-2 text-xs text-gray-500">
-          {{ isZh ? '人民币按站点设置，其他外币参考汇率' : 'CNY set by site. Other FX rates' }}
-          {{ rateDate || (isZh ? '（离线估算）' : '(offline estimate)') }}
-        </p>
       </div>
     </transition>
   </div>
@@ -63,7 +59,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { rateDate, useSiteCurrency, type SiteCurrencyCode } from '@/composables/useSiteCurrency'
+import { useSiteCurrency, type SiteCurrencyCode } from '@/composables/useSiteCurrency'
 
 const { locale } = useI18n()
 const { currencies, activeCurrency, activeOption, setUserCurrency } = useSiteCurrency()

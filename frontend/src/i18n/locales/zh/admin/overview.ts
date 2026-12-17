@@ -163,6 +163,9 @@ export default {
       operations: {
         title: '备份记录',
         description: '创建手动备份和管理已有备份记录',
+        localBackupHint: '未配置 S3 时，备份将保存在应用数据卷的 backups 目录中。请确保宝塔挂载的数据目录有足够空间并纳入异地备份。',
+        localStorage: '本地',
+        incompleteS3Config: 'S3 配置不完整。请补齐存储桶、访问密钥和密钥，或清空 S3 配置以使用本地备份。',
         createBackup: '创建备份',
         backing: '备份中...',
         backupCreated: '备份创建成功',
@@ -193,6 +196,7 @@ export default {
         pending: '准备中',
         dumping: '导出数据库',
         uploading: '上传中',
+        saving: '保存到本地',
       },
       trigger: {
         manual: '手动',
@@ -854,11 +858,7 @@ export default {
       duplicating: '复制中',
       duplicateSuccess: '分组已复制为「{name}」，已默认停用，请确认配置后再启用',
       duplicateFailed: '复制分组失败',
-      sortOrder: '排序',
       columnSettings: '列设置',
-      sortOrderHint: '拖拽分组调整显示顺序，排在前面的分组会优先显示',
-      sortOrderUpdated: '排序已更新',
-      failedToUpdateSortOrder: '更新排序失败',
       deleteConfirm: "确定要删除分组 '{name}' 吗？所有关联的 API 密钥将不再属于任何分组。",
       deleteConfirmSubscription:
         "确定要删除订阅分组 '{name}' 吗？此操作会让所有绑定此订阅的用户的 API Key 失效，并删除所有相关的订阅记录。此操作无法撤销。",

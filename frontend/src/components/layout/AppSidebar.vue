@@ -752,7 +752,7 @@ interface NavSection {
 const adminNavSections = computed((): NavSection[] => {
   const overviewItems: NavItem[] = [
     { path: '/admin/dashboard', label: t('nav.dashboard'), icon: DashboardIcon },
-    { path: '/admin/ops', label: t('nav.ops'), icon: ChartIcon, featureFlag: flagOpsMonitoring },
+    { path: '/admin/ops', label: t('nav.ops'), icon: SignalIcon, featureFlag: flagOpsMonitoring },
     { path: '/admin/usage', label: t('nav.usage'), icon: ChartIcon },
   ]
 

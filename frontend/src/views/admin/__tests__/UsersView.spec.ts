@@ -501,6 +501,20 @@ describe('admin UsersView', () => {
     )
   })
 
+  it('switches from saved usage and column sorting to manual order', async () => {
+    localStorage.setItem('admin-users-table-sort', JSON.stringify({ key: 'email', order: 'desc' }))
+    localStorage.setItem('admin-users-usage-sort', JSON.stringify({ key: 'usage', metric: 'total', order: 'desc' }))
+    listUsers.mockResolvedValue({ items: [createAdminUser(), createAdminUser({ id: 43 })], total: 2, page: 1, page_size: 20, pages: 1 })
+    const wrapper = mountBulkDeleteView()
+    await flushPromises()
+    await wrapper.get('[data-test="enable-user-order"]').trigger('click')
+    await flushPromises()
+    expect(listUsers).toHaveBeenLastCalledWith(1, 20, expect.objectContaining({ sort_by: 'sort_order', sort_order: 'asc' }), expect.any(Object))
+    expect(localStorage.getItem('admin-users-usage-sort')).toBeNull()
+    expect(wrapper.find('[data-test="enable-user-order"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('retains restored platform usage sorting across pages and resets the page on sort changes', async () => {
     localStorage.setItem('user-column-settings-version', '3')
     localStorage.setItem('user-hidden-columns', JSON.stringify(['balance_platform_quota', 'usage_anthropic', 'usage_openai', 'usage_gemini', 'usage_antigravity']))

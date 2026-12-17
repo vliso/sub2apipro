@@ -179,6 +179,7 @@
         <div>
           <label class="input-label">{{ t('admin.announcements.form.title') }}</label>
           <input v-model="form.title" type="text" class="input" required />
+          <p class="input-hint text-right" :class="{ 'text-red-500': titleLength > 200 }">{{ titleLength }}/200</p>
         </div>
 
         <div>
@@ -215,6 +216,7 @@
           v-model="form.targeting"
           :groups="subscriptionGroups"
         />
+        <p v-if="saveError" role="alert" class="text-sm text-red-600 dark:text-red-400">{{ saveError }}</p>
       </form>
 
       <template #footer>
@@ -263,7 +265,8 @@ import { useAppStore } from '@/stores/app'
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
 import { adminAPI } from '@/api/admin'
 import { formatDateTime, formatDateTimeLocalInput, parseDateTimeLocalInput } from '@/utils/format'
-import type { AdminGroup, Announcement, AnnouncementTargeting } from '@/types'
+import { extractApiErrorMessage } from '@/utils/apiError'
+import type { AdminGroup, Announcement, AnnouncementTargeting, AnnouncementStatus, AnnouncementNotifyMode, UpdateAnnouncementRequest } from '@/types'
 import type { Column } from '@/components/common/types'
 
 import AppLayout from '@/components/layout/AppLayout.vue'
@@ -430,8 +433,8 @@ const isEditing = computed(() => !!editingAnnouncement.value)
 const form = reactive({
   title: '',
   content: '',
-  status: 'draft',
-  notify_mode: 'silent',
+  status: 'draft' as AnnouncementStatus,
+  notify_mode: 'silent' as AnnouncementNotifyMode,
   starts_at_str: '',
   ends_at_str: '',
   targeting: { any_of: [] } as AnnouncementTargeting
@@ -469,16 +472,21 @@ function fillFormFromAnnouncement(a: Announcement) {
   form.starts_at_str = a.starts_at ? formatDateTimeLocalInput(Math.floor(new Date(a.starts_at).getTime() / 1000)) : ''
   form.ends_at_str = a.ends_at ? formatDateTimeLocalInput(Math.floor(new Date(a.ends_at).getTime() / 1000)) : ''
 
-  form.targeting = a.targeting ?? { any_of: [] }
+  form.targeting = JSON.parse(JSON.stringify(a.targeting ?? { any_of: [] }))
 }
 
+const titleLength = computed(() => Array.from(form.title.trim()).length)
+const saveError = ref('')
+
 function openCreateDialog() {
+  saveError.value = ''
   editingAnnouncement.value = null
   resetForm()
   showEditDialog.value = true
 }
 
 function openEditDialog(row: Announcement) {
+  saveError.value = ''
   editingAnnouncement.value = row
   fillFormFromAnnouncement(row)
   showEditDialog.value = true
@@ -496,8 +504,8 @@ function buildCreatePayload() {
   return {
     title: form.title,
     content: form.content,
-    status: form.status as any,
-    notify_mode: form.notify_mode as any,
+    status: form.status,
+    notify_mode: form.notify_mode,
     targeting: form.targeting,
     starts_at: startsAt ?? undefined,
     ends_at: endsAt ?? undefined
@@ -505,7 +513,7 @@ function buildCreatePayload() {
 }
 
 function buildUpdatePayload(original: Announcement) {
-  const payload: any = {}
+  const payload: UpdateAnnouncementRequest = {}
 
   if (form.title !== original.title) payload.title = form.title
   if (form.content !== original.content) payload.content = form.content
@@ -534,20 +542,27 @@ function buildUpdatePayload(original: Announcement) {
   return payload
 }
 
+function validateForm() {
+  const key = 'admin.announcements.form.'
+  if (!titleLength.value || titleLength.value > 200) return t(key + 'invalidTitle')
+  if (!form.content.trim()) return t(key + 'contentRequired')
+  const start = parseDateTimeLocalInput(form.starts_at_str)
+  const end = parseDateTimeLocalInput(form.ends_at_str)
+  if ((form.starts_at_str && (start === null || start <= 0)) ||
+      (form.ends_at_str && (end === null || end <= 0))) return t(key + 'invalidDate')
+  if (start !== null && end !== null && start >= end) return t(key + 'invalidRange')
+  const groups = form.targeting?.any_of ?? []
+  if (groups.length > 50 || groups.some(group =>
+    !group.all_of?.length || group.all_of.length > 50 ||
+    group.all_of.some(c => c.type === 'subscription' && !c.group_ids?.length)
+  )) return t(key + 'invalidTarget')
+  return ''
+}
+
 async function handleSave() {
-  // Frontend validation for targeting (to avoid ANNOUNCEMENT_INVALID_TARGET)
-  const anyOf = form.targeting?.any_of ?? []
-  if (anyOf.length > 50) {
-    appStore.showError(t('admin.announcements.failedToCreate'))
-    return
-  }
-  for (const g of anyOf) {
-    const allOf = g?.all_of ?? []
-    if (allOf.length > 50) {
-      appStore.showError(t('admin.announcements.failedToCreate'))
-      return
-    }
-  }
+  if (saving.value) return
+  saveError.value = validateForm()
+  if (saveError.value) return
 
   saving.value = true
   try {
@@ -567,9 +582,15 @@ async function handleSave() {
     showEditDialog.value = false
     editingAnnouncement.value = null
     await loadAnnouncements()
-  } catch (error: any) {
-    console.error('Failed to save announcement:', error)
-    appStore.showError(error.response?.data?.detail || (editingAnnouncement.value ? t('admin.announcements.failedToUpdate') : t('admin.announcements.failedToCreate')))
+  } catch (error) {
+    saveError.value = extractApiErrorMessage(error,
+      t(editingAnnouncement.value ? 'admin.announcements.failedToUpdate' : 'admin.announcements.failedToCreate'),
+      {
+        ANNOUNCEMENT_TITLE_INVALID: t('admin.announcements.form.invalidTitle'),
+        ANNOUNCEMENT_CONTENT_REQUIRED: t('admin.announcements.form.contentRequired'),
+        ANNOUNCEMENT_TIME_RANGE_INVALID: t('admin.announcements.form.invalidRange'),
+        ANNOUNCEMENT_INVALID_TARGET: t('admin.announcements.form.invalidTarget')
+      })
   } finally {
     saving.value = false
   }

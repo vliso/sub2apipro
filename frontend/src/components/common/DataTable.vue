@@ -1028,6 +1028,7 @@ watch(
 )
 
 defineExpose({
+  resetSort: () => applySortState({ key: props.defaultSortKey ?? '', order: props.defaultSortOrder }),
   virtualizer: rowVirtualizer,
   shouldVirtualize,
   sortedData,

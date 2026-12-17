@@ -30,7 +30,7 @@ func (Announcement) Annotations() []schema.Annotation {
 func (Announcement) Fields() []ent.Field {
 	return []ent.Field{
 		field.String("title").
-			MaxLen(200).
+			MaxRuneLen(200).
 			NotEmpty().
 			Comment("公告标题"),
 		field.String("content").

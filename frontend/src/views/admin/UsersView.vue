@@ -136,6 +136,19 @@
               >
                 <Icon name="refresh" size="md" :class="loading ? 'animate-spin' : ''" />
               </button>
+              <button
+                v-if="!manualOrder"
+                type="button"
+                class="btn btn-secondary px-2 md:px-3"
+                :disabled="loading"
+                :title="t('common.enableOrder')"
+                :aria-label="t('common.enableOrder')"
+                data-test="enable-user-order"
+                @click="enableManualOrder"
+              >
+                <Icon name="arrowsUpDown" size="sm" class="md:mr-1.5" />
+                <span class="hidden md:inline">{{ t('common.enableOrder') }}</span>
+              </button>
               <!-- Filter Settings Dropdown -->
               <div class="relative" ref="filterDropdownRef">
                 <button
@@ -275,6 +288,7 @@
       <!-- Users Table -->
       <template #table>
         <DataTable
+          ref="userTable"
           :columns="[orderColumn, ...columns]"
           :row-draggable="canDrag"
           @reorder="reorder"
@@ -1884,9 +1898,18 @@ onUnmounted(() => {
   clearTimeout(searchTimeout)
   abortController?.abort()
 })
+const userTable = ref<InstanceType<typeof DataTable> | null>(null)
+const manualOrder = computed(() =>
+  !usageSort.value && sortState.sort_by === 'sort_order' && sortState.sort_order === 'asc'
+)
+function enableManualOrder() {
+  userTable.value?.resetSort?.()
+  handleSort('sort_order', 'asc')
+}
+
 const { canDrag, orderColumn, reorder } = useDisplayOrder(
   'users', users,
-  () => !loading.value && !usageSort.value && sortState.sort_by === 'sort_order' && sortState.sort_order === 'asc',
+  () => !loading.value && manualOrder.value,
   loadUsers
 )
 </script>

@@ -26,6 +26,25 @@ const (
 	RunModeSimple   = "simple"
 )
 
+// GetDataDir returns the durable application data directory shared by setup
+// state, generated secrets, and runtime artifacts. Container startup sets
+// DATA_DIR explicitly, while /app/data remains the Docker fallback.
+func GetDataDir() string {
+	if dir := os.Getenv("DATA_DIR"); dir != "" {
+		return dir
+	}
+
+	const dockerDataDir = "/app/data"
+	if info, err := os.Stat(dockerDataDir); err == nil && info.IsDir() {
+		if file, err := os.CreateTemp(dockerDataDir, ".write-test-*"); err == nil {
+			_ = file.Close()
+			_ = os.Remove(file.Name())
+			return dockerDataDir
+		}
+	}
+	return "."
+}
+
 // 使用量记录队列溢出策略
 const (
 	UsageRecordOverflowPolicyDrop   = "drop"

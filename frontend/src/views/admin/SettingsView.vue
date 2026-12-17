@@ -7104,6 +7104,9 @@
                 <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
                   {{ t("admin.settings.site.siteCurrencyHint") }}
                 </p>
+                <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                  {{ rateDate ? t("admin.settings.site.referenceRates", { date: rateDate }) : t("admin.settings.site.offlineRates") }}
+                </p>
 
                 <!-- Exchange Rate Input (1 USD = ? CNY) -->
                 <div class="mt-3 flex flex-wrap items-end gap-3">
@@ -9486,6 +9489,7 @@ import {
   type SiteBillingMode,
 } from "@/utils/siteBillingMode";
 import {
+  rateDate,
   SITE_CURRENCY_OPTIONS,
   clearUserDisplayCurrencyOverride,
   getCurrencyOption,

@@ -10,6 +10,10 @@ export interface BackupS3Config {
   force_path_style: boolean
 }
 
+export interface BackupS3ConfigView extends BackupS3Config {
+  secret_configured: boolean
+}
+
 export interface BackupScheduleConfig {
   enabled: boolean
   cron_expr: string
@@ -34,6 +38,7 @@ export interface BackupRecord {
   id: string
   status: 'pending' | 'running' | 'completed' | 'failed'
   backup_type: string
+  storage?: 'local' | 's3'
   file_name: string
   s3_key: string
   parts?: BackupPart[]
@@ -65,6 +70,7 @@ export interface BackupDownloadPart {
 }
 
 export interface BackupDownloadResponse {
+  local?: boolean
   url?: string
   parts?: BackupDownloadPart[]
 }
@@ -79,8 +85,8 @@ export interface TestS3Response {
 }
 
 // S3 Config
-export async function getS3Config(): Promise<BackupS3Config> {
-  const { data } = await apiClient.get<BackupS3Config>('/admin/backups/s3-config')
+export async function getS3Config(): Promise<BackupS3ConfigView> {
+  const { data } = await apiClient.get<BackupS3ConfigView>('/admin/backups/s3-config')
   return data
 }
 
@@ -176,6 +182,13 @@ export async function getDownloadURL(id: string): Promise<BackupDownloadResponse
   return data
 }
 
+export async function downloadLocalBackup(id: string): Promise<Blob> {
+  const { data } = await apiClient.get<Blob>(`/admin/backups/${id}/download`, {
+    responseType: 'blob'
+  })
+  return data
+}
+
 // Restore
 export async function restoreBackup(id: string, password: string): Promise<BackupRecord> {
   const { data } = await apiClient.post<BackupRecord>(`/admin/backups/${id}/restore`, { password })
@@ -196,6 +209,7 @@ export const backupAPI = {
   getBackup,
   deleteBackup,
   getDownloadURL,
+  downloadLocalBackup,
   restoreBackup,
 }
 
