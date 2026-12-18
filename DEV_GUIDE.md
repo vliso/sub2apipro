@@ -1,6 +1,6 @@
 # VSVE 开发与架构指南 (DEV_GUIDE)
 
-> 本文档说明 VSVE 的目录、构建与开发约定。v2.1.3 的修复范围、本地验证结果和待验证事项见[上线反馈评审与回归记录](./docs/ONLINE_FEEDBACK_REVIEW_CN.md)。历史记录见[文档索引](./docs/README.md)。每次发布以待发布版本的复跑结果为准。
+> 本文档说明 VSVE 的目录、构建与开发约定。v2.1.3 与 v2.1.4 的修复范围、本地验证结果和待验证事项见[上线反馈评审与回归记录](./docs/ONLINE_FEEDBACK_REVIEW_CN.md)。历史记录见[文档索引](./docs/README.md)。每次发布以待发布版本的复跑结果为准。
 
 ---
 

@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/DATA-DOG/go-sqlmock"
@@ -154,4 +157,21 @@ func TestPgDumperRejectsNilDatabase(t *testing.T) {
 	reader, err := dumper.Dump(context.Background())
 	require.Nil(t, reader)
 	require.ErrorContains(t, err, "nil sql db")
+}
+
+func TestPgDumperRestoreStopsOnSQLFailure(t *testing.T) {
+	dir := t.TempDir()
+	argsFile := filepath.Join(dir, "args")
+	script := filepath.Join(dir, "psql")
+	require.NoError(t, os.WriteFile(script, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$PSQL_ARGS_FILE\"\ncat >/dev/null\n"), 0700))
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("PSQL_ARGS_FILE", argsFile)
+
+	dumper := &PgDumper{cfg: &config.DatabaseConfig{Host: "db", Port: 5432, User: "user", DBName: "db"}}
+	require.NoError(t, dumper.Restore(context.Background(), strings.NewReader("INSERT INTO broken VALUES (1);")))
+
+	args, err := os.ReadFile(argsFile)
+	require.NoError(t, err)
+	require.Contains(t, string(args), "--single-transaction\n")
+	require.Contains(t, string(args), "-v\nON_ERROR_STOP=1\n")
 }

@@ -85,6 +85,33 @@ const parseRetryAfterSeconds = (headers: unknown): number | undefined => {
   return Number(raw.trim())
 }
 
+async function parseBlobJson(data: unknown): Promise<Record<string, unknown> | undefined> {
+  if (typeof data !== 'object' || data === null) return undefined
+
+  try {
+    let raw: string
+    const blob = data as Blob & { text?: () => Promise<string> }
+    if (typeof blob.text === 'function') {
+      raw = await blob.text()
+    } else if (typeof FileReader !== 'undefined') {
+      raw = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '')
+        reader.onerror = () => reject(reader.error || new Error('failed to read blob response'))
+        reader.readAsText(blob)
+      })
+    } else {
+      return undefined
+    }
+
+    const parsed: unknown = JSON.parse(raw)
+    if (typeof parsed !== 'object' || parsed === null) return undefined
+    return parsed as Record<string, unknown>
+  } catch {
+    return undefined
+  }
+}
+
 apiClient.interceptors.response.use(
   (response: AxiosResponse) => {
     // Unwrap standard API response format { code, message, data }
@@ -118,8 +145,15 @@ apiClient.interceptors.response.use(
 
     // Handle common errors
     if (error.response) {
-      const { status, data } = error.response
+      const { status } = error.response
       const url = String(error.config?.url || '')
+      let data: unknown = error.response.data
+      // Axios keeps an error response as a Blob when the request asked for a
+      // download. Decode the JSON envelope so callers can still react to
+      // semantic errors such as STEP_UP_REQUIRED.
+      if (Object.prototype.toString.call(data) === '[object Blob]') {
+        data = await parseBlobJson(data) || {}
+      }
 
       // Validate `data` shape to avoid HTML error pages breaking our error handling.
       const apiData = (typeof data === 'object' && data !== null ? data : {}) as Record<string, any>

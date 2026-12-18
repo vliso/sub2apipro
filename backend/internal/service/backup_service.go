@@ -58,6 +58,7 @@ var (
 	ErrBackupRecordsCorrupt     = infraerrors.InternalServer("BACKUP_RECORDS_CORRUPT", "backup records data is corrupted")
 	ErrBackupS3ConfigCorrupt    = infraerrors.InternalServer("BACKUP_S3_CONFIG_CORRUPT", "backup S3 config data is corrupted")
 	ErrBackupArchiveProtected   = infraerrors.Conflict("BACKUP_ARCHIVE_PROTECTED", "explicit confirmation is required to delete an archived backup")
+	ErrInvalidBackupExpiry      = infraerrors.BadRequest("INVALID_BACKUP_EXPIRE_DAYS", "backup expiration days must be zero or greater")
 
 	// ErrSecretEncryptionKeyNotConfigured is returned when an S3 SecretAccessKey
 	// would be encrypted with an auto-generated (ephemeral) key. That key is
@@ -319,6 +320,9 @@ func (s *BackupService) recoverStaleRecords() {
 			logger.LegacyPrintf("service.backup", "[Backup] 保存中断清理结果失败: %v", err)
 		}
 	}
+	if err := cleanupLocalBackupArtifacts(records); err != nil {
+		logger.LegacyPrintf("service.backup", "[Backup] 清理本地备份残留失败: %v", err)
+	}
 }
 
 func backupOperationExpired(started string, now time.Time) bool {
@@ -423,7 +427,10 @@ func (s *BackupService) UpdateS3Config(ctx context.Context, cfg BackupS3Config) 
 	// 如果没提供 secret，保留原有值。loadS3Config 会解密，所以这里拿到的是明文，
 	// 和调用方新填的 secret 一样，都必须走下面的加密再落库。
 	if cfg.SecretAccessKey == "" {
-		old, _ := s.loadS3Config(ctx)
+		old, err := s.loadS3Config(ctx)
+		if err != nil {
+			return nil, err
+		}
 		if old != nil {
 			cfg.SecretAccessKey = old.SecretAccessKey
 		}
@@ -467,7 +474,10 @@ func (s *BackupService) UpdateS3Config(ctx context.Context, cfg BackupS3Config) 
 func (s *BackupService) TestS3Connection(ctx context.Context, cfg BackupS3Config) error {
 	// 如果没提供 secret，用已保存的
 	if cfg.SecretAccessKey == "" {
-		old, _ := s.loadS3Config(ctx)
+		old, err := s.loadS3Config(ctx)
+		if err != nil {
+			return err
+		}
 		if old != nil {
 			cfg.SecretAccessKey = old.SecretAccessKey
 		}
@@ -629,6 +639,9 @@ func (s *BackupService) CreateBackup(ctx context.Context, triggeredBy string, ex
 }
 
 func (s *BackupService) createBackup(ctx context.Context, triggeredBy string, expireDays int, schedule *BackupScheduleConfig) (*BackupRecord, error) {
+	if expireDays < 0 {
+		return nil, ErrInvalidBackupExpiry
+	}
 	if s.shuttingDown.Load() {
 		return nil, infraerrors.ServiceUnavailable("SERVER_SHUTTING_DOWN", "server is shutting down")
 	}
@@ -637,6 +650,10 @@ func (s *BackupService) createBackup(ctx context.Context, triggeredBy string, ex
 	if s.backingUp {
 		s.opMu.Unlock()
 		return nil, ErrBackupInProgress
+	}
+	if s.restoring {
+		s.opMu.Unlock()
+		return nil, ErrRestoreInProgress
 	}
 	s.backingUp = true
 	s.opMu.Unlock()
@@ -711,6 +728,9 @@ func (s *BackupService) createBackup(ctx context.Context, triggeredBy string, ex
 
 // StartBackup 异步创建备份，立即返回 running 状态的记录
 func (s *BackupService) StartBackup(ctx context.Context, triggeredBy string, expireDays int) (*BackupRecord, error) {
+	if expireDays < 0 {
+		return nil, ErrInvalidBackupExpiry
+	}
 	if s.shuttingDown.Load() {
 		return nil, infraerrors.ServiceUnavailable("SERVER_SHUTTING_DOWN", "server is shutting down")
 	}
@@ -719,6 +739,10 @@ func (s *BackupService) StartBackup(ctx context.Context, triggeredBy string, exp
 	if s.backingUp {
 		s.opMu.Unlock()
 		return nil, ErrBackupInProgress
+	}
+	if s.restoring {
+		s.opMu.Unlock()
+		return nil, ErrRestoreInProgress
 	}
 	s.backingUp = true
 	s.opMu.Unlock()
@@ -1102,6 +1126,10 @@ func (s *BackupService) RestoreBackup(ctx context.Context, backupID string) erro
 		s.opMu.Unlock()
 		return ErrRestoreInProgress
 	}
+	if s.backingUp {
+		s.opMu.Unlock()
+		return ErrBackupInProgress
+	}
 	s.restoring = true
 	s.opMu.Unlock()
 	defer func() {
@@ -1181,6 +1209,10 @@ func (s *BackupService) StartRestore(ctx context.Context, backupID string) (*Bac
 	if s.restoring {
 		s.opMu.Unlock()
 		return nil, ErrRestoreInProgress
+	}
+	if s.backingUp {
+		s.opMu.Unlock()
+		return nil, ErrBackupInProgress
 	}
 	s.restoring = true
 	s.opMu.Unlock()
@@ -1538,7 +1570,13 @@ func (s *BackupService) GetBackupDownloadURL(ctx context.Context, backupID strin
 
 func (s *BackupService) loadS3Config(ctx context.Context) (*BackupS3Config, error) {
 	raw, err := s.settingRepo.GetValue(ctx, settingKeyBackupS3Config)
-	if err != nil || raw == "" {
+	if err != nil {
+		if errors.Is(err, ErrSettingNotFound) {
+			return nil, nil //nolint:nilnil // no config is a valid state
+		}
+		return nil, fmt.Errorf("load s3 config: %w", err)
+	}
+	if raw == "" {
 		return nil, nil //nolint:nilnil // no config is a valid state
 	}
 	var cfg BackupS3Config
@@ -1562,12 +1600,11 @@ func (s *BackupService) getOrCreateStore(ctx context.Context, cfg *BackupS3Confi
 	s.storeMu.Lock()
 	defer s.storeMu.Unlock()
 
-	if s.store != nil && s.s3Cfg != nil {
-		return s.store, nil
-	}
-
 	if cfg == nil {
 		return nil, ErrBackupS3NotConfigured
+	}
+	if s.store != nil && s.s3Cfg != nil && backupS3ConfigsEqual(s.s3Cfg, cfg) {
+		return s.store, nil
 	}
 
 	store, err := s.storeFactory(ctx, cfg)
@@ -1575,8 +1612,29 @@ func (s *BackupService) getOrCreateStore(ctx context.Context, cfg *BackupS3Confi
 		return nil, err
 	}
 	s.store = store
-	s.s3Cfg = cfg
+	s.s3Cfg = cloneBackupS3Config(cfg)
 	return store, nil
+}
+
+func cloneBackupS3Config(cfg *BackupS3Config) *BackupS3Config {
+	if cfg == nil {
+		return nil
+	}
+	clone := *cfg
+	return &clone
+}
+
+func backupS3ConfigsEqual(left, right *BackupS3Config) bool {
+	if left == nil || right == nil {
+		return left == right
+	}
+	return left.Endpoint == right.Endpoint &&
+		left.Region == right.Region &&
+		left.Bucket == right.Bucket &&
+		left.AccessKeyID == right.AccessKeyID &&
+		left.SecretAccessKey == right.SecretAccessKey &&
+		left.Prefix == right.Prefix &&
+		left.ForcePathStyle == right.ForcePathStyle
 }
 
 func (s *BackupService) buildS3Key(cfg *BackupS3Config, fileName string) string {
@@ -1699,6 +1757,7 @@ func (s *BackupService) cleanupOldBackups(ctx context.Context, schedule *BackupS
 	if err != nil {
 		return err
 	}
+	now := time.Now()
 
 	// 按时间倒序
 	sort.Slice(records, func(i, j int) bool {
@@ -1731,6 +1790,15 @@ func (s *BackupService) cleanupOldBackups(ctx context.Context, schedule *BackupS
 			}
 		} else {
 			ordinaryCount++
+
+			// Explicit expiration is authoritative for manual backups and for
+			// records created before the retention policy was changed.
+			if r.ExpiresAt != "" {
+				expiresAt, err := time.Parse(time.RFC3339, r.ExpiresAt)
+				if err == nil && now.After(expiresAt) {
+					shouldDelete = true
+				}
+			}
 
 			// 按保留份数清理
 			if schedule.RetainCount > 0 && ordinaryCount > schedule.RetainCount {
@@ -1806,10 +1874,18 @@ func backupObjectKeys(record *BackupRecord) []string {
 
 // deleteBackupObjects 尝试删除记录关联的所有对象，并聚合删除错误。
 func (s *BackupService) deleteBackupObjects(ctx context.Context, record *BackupRecord) error {
+	if record == nil {
+		return ErrBackupNotFound
+	}
 	if record.Storage == "local" {
 		path, err := localBackupPath(record)
 		if err != nil {
-			return err
+			// Failed or legacy local records may not have persisted LocalKey yet.
+			// The generated file name is still derived from the validated ID.
+			path, err = localBackupPathForID(record.ID)
+			if err != nil {
+				return err
+			}
 		}
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("remove local backup: %w", err)
@@ -1832,6 +1908,53 @@ func (s *BackupService) deleteBackupObjects(ctx context.Context, record *BackupR
 		return err
 	}
 	return deleteBackupObjectKeys(ctx, objectStore, record)
+}
+
+// cleanupLocalBackupArtifacts removes files left behind by a crashed local
+// backup. Temporary files are never part of a completed record. Generated
+// archives without a completed local record are also safe to remove because
+// their names are derived from the eight-character backup ID.
+func cleanupLocalBackupArtifacts(records []BackupRecord) error {
+	directory := localBackupDirectory()
+	entries, err := os.ReadDir(directory)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read local backup directory: %w", err)
+	}
+
+	keep := make(map[string]struct{})
+	for _, record := range records {
+		if record.Storage == "local" && (record.Status == "pending" || record.Status == "running" || record.Status == "completed") {
+			if _, err := localBackupPathForID(record.ID); err == nil {
+				keep[record.ID+".sql.gz"] = struct{}{}
+			}
+		}
+	}
+
+	var cleanupErrs []error
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		remove := strings.HasPrefix(name, ".backup-") && strings.HasSuffix(name, ".tmp")
+		if !remove && strings.HasSuffix(name, ".sql.gz") {
+			id := strings.TrimSuffix(name, ".sql.gz")
+			if _, err := localBackupPathForID(id); err == nil {
+				_, keepFile := keep[name]
+				remove = !keepFile
+			}
+		}
+		if !remove {
+			continue
+		}
+		if err := os.Remove(filepath.Join(directory, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			cleanupErrs = append(cleanupErrs, fmt.Errorf("remove %s: %w", name, err))
+		}
+	}
+	return errors.Join(cleanupErrs...)
 }
 
 func deleteBackupObjectKeys(ctx context.Context, objectStore BackupObjectStore, record *BackupRecord) error {

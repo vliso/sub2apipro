@@ -260,6 +260,26 @@ describe('API Client', () => {
       )
     })
 
+    it('下载请求收到 Blob JSON 错误时仍能识别语义错误码', async () => {
+      apiClient.defaults.adapter = vi.fn().mockRejectedValue({
+        response: {
+          status: 403,
+          data: new Blob([
+            JSON.stringify({ code: 'STEP_UP_REQUIRED', message: 'TOTP verification required' }),
+          ], { type: 'application/json' }),
+          headers: {},
+        },
+        config: { url: '/admin/backups/12345678/download', headers: {} },
+      })
+
+      const error = await apiClient.get('/admin/backups/12345678/download', { responseType: 'blob' }).catch((err) => err)
+      expect(error).toMatchObject({
+        status: 403,
+        code: 'STEP_UP_REQUIRED',
+        message: 'TOTP verification required',
+      })
+    })
+
     it.each([
       ['17', 17],
       ['Wed, 21 Oct 2026 07:28:00 GMT', undefined],

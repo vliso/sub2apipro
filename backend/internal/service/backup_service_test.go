@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -1254,6 +1255,112 @@ func TestBackupService_TestS3Connection_Incomplete(t *testing.T) {
 	})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "incomplete")
+}
+
+func TestBackupService_S3ConfigReadErrorsArePropagated(t *testing.T) {
+	repo := newMockSettingRepo()
+	readErr := errors.New("settings backend unavailable")
+	repo.getValueErr = readErr
+	svc := newTestBackupService(repo, &mockDumper{}, newMockObjectStore())
+
+	_, err := svc.UpdateS3Config(context.Background(), BackupS3Config{Bucket: "bucket", AccessKeyID: "access"})
+	require.ErrorIs(t, err, readErr)
+	require.ErrorIs(t, svc.TestS3Connection(context.Background(), BackupS3Config{Bucket: "bucket", AccessKeyID: "access"}), readErr)
+}
+
+func TestBackupService_S3StoreRefreshesWhenConfigChanges(t *testing.T) {
+	first := newMockObjectStore()
+	second := newMockObjectStore()
+	factoryCalls := 0
+	svc := NewBackupService(&mockSettingRepo{}, &config.Config{}, &plainEncryptor{}, func(context.Context, *BackupS3Config) (BackupObjectStore, error) {
+		factoryCalls++
+		if factoryCalls == 1 {
+			return first, nil
+		}
+		return second, nil
+	}, &mockDumper{})
+
+	config1 := &BackupS3Config{Endpoint: "https://one.example", Bucket: "bucket", AccessKeyID: "key", SecretAccessKey: "secret", Prefix: "one"}
+	config2 := *config1
+	config2.Prefix = "two"
+
+	store, err := svc.getOrCreateStore(context.Background(), config1)
+	require.NoError(t, err)
+	require.Same(t, first, store)
+	store, err = svc.getOrCreateStore(context.Background(), &config2)
+	require.NoError(t, err)
+	require.Same(t, second, store)
+	require.Equal(t, 2, factoryCalls)
+}
+
+func TestBackupService_RejectsNegativeExpiryAndConcurrentRestore(t *testing.T) {
+	repo := newMockSettingRepo()
+	svc := newTestBackupService(repo, &mockDumper{dumpData: []byte("data")}, newMockObjectStore())
+
+	_, err := svc.StartBackup(context.Background(), "manual", -1)
+	require.ErrorIs(t, err, ErrInvalidBackupExpiry)
+
+	svc.opMu.Lock()
+	svc.restoring = true
+	svc.opMu.Unlock()
+	_, err = svc.StartBackup(context.Background(), "manual", 0)
+	require.ErrorIs(t, err, ErrRestoreInProgress)
+	svc.opMu.Lock()
+	svc.restoring = false
+	svc.backingUp = true
+	svc.opMu.Unlock()
+	_, err = svc.StartRestore(context.Background(), "missing")
+	require.ErrorIs(t, err, ErrBackupInProgress)
+}
+
+func TestBackupService_CleanupUsesExplicitExpiry(t *testing.T) {
+	repo := newMockSettingRepo()
+	svc := newTestBackupService(repo, &mockDumper{}, newMockObjectStore())
+	old := &BackupRecord{ID: "expired", Status: "completed", ExpiresAt: time.Now().Add(-time.Hour).Format(time.RFC3339)}
+	current := &BackupRecord{ID: "current", Status: "completed", ExpiresAt: time.Now().Add(time.Hour).Format(time.RFC3339)}
+	require.NoError(t, svc.saveRecord(context.Background(), old))
+	require.NoError(t, svc.saveRecord(context.Background(), current))
+
+	require.NoError(t, svc.cleanupOldBackups(context.Background(), &BackupScheduleConfig{}))
+	_, err := svc.GetBackupRecord(context.Background(), old.ID)
+	require.ErrorIs(t, err, ErrBackupNotFound)
+	_, err = svc.GetBackupRecord(context.Background(), current.ID)
+	require.NoError(t, err)
+}
+
+func TestBackupService_CleansOrphanedLocalArtifacts(t *testing.T) {
+	t.Setenv("DATA_DIR", t.TempDir())
+	directory := localBackupDirectory()
+	require.NoError(t, os.MkdirAll(directory, 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(directory, ".backup-crashed.tmp"), []byte("tmp"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(directory, "12345678.sql.gz"), []byte("orphan"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(directory, "87654321.sql.gz"), []byte("keep"), 0600))
+
+	require.NoError(t, cleanupLocalBackupArtifacts([]BackupRecord{{ID: "87654321", Storage: "local", Status: "completed"}}))
+	_, err := os.Stat(filepath.Join(directory, ".backup-crashed.tmp"))
+	require.ErrorIs(t, err, os.ErrNotExist)
+	_, err = os.Stat(filepath.Join(directory, "12345678.sql.gz"))
+	require.ErrorIs(t, err, os.ErrNotExist)
+	_, err = os.Stat(filepath.Join(directory, "87654321.sql.gz"))
+	require.NoError(t, err)
+}
+
+func TestBackupService_DeletesFailedLocalRecordWithoutLocalKey(t *testing.T) {
+	t.Setenv("DATA_DIR", t.TempDir())
+	directory := localBackupDirectory()
+	require.NoError(t, os.MkdirAll(directory, 0700))
+	path, err := localBackupPathForID("12345678")
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, []byte("failed archive"), 0600))
+
+	svc := newTestBackupService(newMockSettingRepo(), &mockDumper{}, newMockObjectStore())
+	require.NoError(t, svc.deleteBackupObjects(context.Background(), &BackupRecord{
+		ID:      "12345678",
+		Storage: "local",
+		Status:  "failed",
+	}))
+	_, err = os.Stat(path)
+	require.ErrorIs(t, err, os.ErrNotExist)
 }
 
 func TestBackupService_Schedule_CronValidation(t *testing.T) {

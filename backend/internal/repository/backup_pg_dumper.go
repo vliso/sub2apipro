@@ -113,6 +113,7 @@ func (d *PgDumper) Restore(ctx context.Context, data io.Reader) error {
 		"-U", d.cfg.User,
 		"-d", d.cfg.DBName,
 		"--single-transaction",
+		"-v", "ON_ERROR_STOP=1",
 	}
 
 	cmd := exec.CommandContext(ctx, "psql", args...)
