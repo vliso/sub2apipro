@@ -6,166 +6,62 @@
     @close="emit('close')"
   >
     <template #header="{ titleId }">
-      <div class="flex items-start gap-3">
+      <div class="flex items-center gap-3">
         <div
-          class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)] text-gray-800 dark:text-dark-100"
+          class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)] text-gray-800 dark:text-dark-100"
           aria-hidden="true"
         >
-          <Icon name="sync" size="sm" />
+          <Icon name="swap" size="sm" />
         </div>
-        <div class="min-w-0">
-          <h3 :id="titleId" class="text-[15px] font-semibold leading-5 text-gray-950 dark:text-white">
-            {{ t('keys.ccsClientSelect.title') }}
-          </h3>
-          <p class="mt-0.5 text-xs text-gray-500 dark:text-dark-400">
-            {{ t('keys.ccsClientSelect.subtitle') }}
-          </p>
-        </div>
+        <h3 :id="titleId" class="text-[15px] font-semibold leading-5 text-gray-950 dark:text-white">
+          {{ t('keys.ccsClientSelect.title') }}
+        </h3>
       </div>
     </template>
 
     <div v-if="apiKey" class="space-y-4">
-      <!-- Monochrome Context Summary Strip + Optional Endpoint Switcher -->
-      <div
-        class="space-y-2 rounded-xl border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)] px-3.5 py-2.5 text-xs"
-      >
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="flex min-w-0 flex-wrap items-center gap-x-3.5 gap-y-1.5">
-            <div class="flex min-w-0 items-center gap-1.5">
-              <span class="text-gray-400 dark:text-dark-400">
-                {{ t('keys.ccsClientSelect.endpointLabel') }}
-              </span>
-              <code
-                class="max-w-[240px] truncate rounded bg-[var(--vsve-kumo-base)] px-1.5 py-0.5 font-mono text-[11px] text-gray-900 ring-1 ring-[var(--vsve-kumo-hairline)] dark:text-white"
-                :title="resolvedPreview.endpoint"
-                data-test="ccs-preview-endpoint"
-              >
-                {{ resolvedPreview.endpoint }}
-              </code>
-            </div>
-            <div class="flex items-center gap-1.5">
-              <span class="text-gray-400 dark:text-dark-400">Key</span>
-              <code
-                class="rounded bg-[var(--vsve-kumo-base)] px-1.5 py-0.5 font-mono text-[11px] text-gray-700 ring-1 ring-[var(--vsve-kumo-hairline)] dark:text-dark-200"
-              >
-                {{ maskedApiKey }}
-              </code>
-            </div>
-          </div>
-          <span
-            class="inline-flex shrink-0 items-center rounded-md border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] px-2 py-0.5 font-mono text-[10px] font-medium text-gray-600 dark:text-dark-300"
-          >
-            {{ osBadgeLabel }}
-          </span>
-        </div>
-
-        <!-- Multi-endpoint line pills when custom_endpoints are configured -->
-        <div
-          v-if="endpointChoices.length > 1"
-          class="flex flex-wrap items-center gap-1.5 border-t border-[var(--vsve-kumo-hairline)] pt-2"
-        >
-          <span class="text-[11px] text-gray-400 dark:text-dark-400">
-            {{ t('keys.ccsClientSelect.endpointChoiceLabel') }}
-          </span>
-          <button
-            v-for="ep in endpointChoices"
-            :key="ep.url"
-            type="button"
-            :class="[
-              'rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors',
-              selectedBaseUrl === ep.url
-                ? 'border-gray-950 bg-gray-950 text-white dark:border-white dark:bg-white dark:text-gray-950'
-                : 'border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] text-gray-600 hover:border-gray-400 dark:text-dark-300'
-            ]"
-            @click="chooseEndpoint(ep.url)"
-          >
-            {{ ep.name }}
-          </button>
-        </div>
-      </div>
-
-      <!-- Target Client Selection (Core + Collapsible More) -->
+      <!-- 1. App Selector (Minimalist 2-Column Single-Line Radio Cards) -->
       <div class="space-y-2">
-        <div class="flex items-center justify-between gap-2">
-          <span class="text-xs font-semibold text-gray-900 dark:text-white">
-            {{ t('keys.ccsClientSelect.selectClientLabel') }}
-          </span>
-          <span class="text-[11px] text-gray-400 dark:text-dark-400">
-            {{ t('keys.ccsClientSelect.legacyHint') }}
-          </span>
-        </div>
-
+        <label class="block text-xs font-semibold text-gray-900 dark:text-white">
+          {{ t('keys.ccsClientSelect.appLabel') }}
+        </label>
         <div
-          class="grid grid-cols-1 gap-2 sm:grid-cols-2"
+          class="grid grid-cols-2 gap-2"
           role="radiogroup"
-          :aria-label="t('keys.ccsClientSelect.selectClientLabel')"
+          :aria-label="t('keys.ccsClientSelect.appLabel')"
         >
           <button
-            v-for="option in visibleClientOptions"
+            v-for="option in primaryClientOptions"
             :key="option.clientType"
             type="button"
             role="radio"
             :aria-checked="selectedClient === option.clientType"
             :data-ccs-client="option.clientType"
-            :class="clientCardClass(selectedClient === option.clientType)"
+            :class="appCardClass(selectedClient === option.clientType)"
             @click="selectClient(option.clientType)"
           >
-            <span :class="clientIconClass(selectedClient === option.clientType)" aria-hidden="true">
-              <Icon :name="clientIconName(option.clientType)" size="xs" />
+            <span class="truncate text-xs font-medium text-gray-950 dark:text-white">
+              {{ getShortClientLabel(option.clientType, option.labelKey) }}
             </span>
-
-            <div class="min-w-0 flex-1 space-y-0.5 pr-4">
-              <div class="flex flex-wrap items-center gap-1.5">
-                <span class="truncate text-xs font-semibold text-gray-950 dark:text-white">
-                  {{ t(`keys.ccsClientSelect.${option.labelKey}`) }}
-                </span>
-                <span
-                  class="inline-flex shrink-0 items-center rounded border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-recessed)] px-1.5 py-0.25 font-mono text-[10px] font-medium text-gray-500 dark:text-dark-300"
-                >
-                  {{ option.minVersion || t('keys.ccsClientSelect.compatAll') }}
-                </span>
-              </div>
-              <p class="text-[11px] leading-4 text-gray-500 dark:text-dark-400">
-                {{ t(`keys.ccsClientSelect.${option.labelKey}Desc`) }}
-              </p>
-            </div>
-
             <span
-              v-if="selectedClient === option.clientType"
-              class="absolute right-2.5 top-2.5 flex h-4 w-4 items-center justify-center rounded-full bg-gray-950 text-white dark:bg-white dark:text-gray-950"
+              class="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition-colors"
+              :class="
+                selectedClient === option.clientType
+                  ? 'border-gray-950 bg-gray-950 dark:border-white dark:bg-white'
+                  : 'border-gray-300 dark:border-dark-500'
+              "
               aria-hidden="true"
             >
-              <Icon name="check" size="xs" :stroke-width="2.5" />
+              <span
+                v-if="selectedClient === option.clientType"
+                class="h-1.5 w-1.5 rounded-full bg-white dark:bg-gray-950"
+              />
             </span>
-          </button>
-        </div>
-
-        <!-- Secondary / newer clients toggle -->
-        <div v-if="extraClientCount > 0" class="pt-0.5">
-          <button
-            type="button"
-            data-test="toggle-more-ccs-clients"
-            class="inline-flex items-center gap-1 text-[11px] font-medium text-gray-500 transition-colors hover:text-gray-950 dark:text-dark-400 dark:hover:text-white"
-            @click="showMoreClients = !showMoreClients"
-          >
-            <span>
-              {{
-                showMoreClients
-                  ? t('keys.ccsClientSelect.hideMoreClients')
-                  : t('keys.ccsClientSelect.showMoreClients', { count: extraClientCount })
-              }}
-            </span>
-            <Icon
-              name="chevronDown"
-              size="xs"
-              class="transition-transform duration-150"
-              :class="{ 'rotate-180': showMoreClients }"
-            />
           </button>
         </div>
       </div>
 
-      <!-- Provider Name -->
+      <!-- 2. Provider Name -->
       <div>
         <label
           class="mb-1.5 block text-xs font-semibold text-gray-900 dark:text-white"
@@ -177,143 +73,228 @@
           id="ccs-provider-name"
           v-model="providerName"
           type="text"
-          class="input h-9 w-full text-xs sm:text-sm"
-          :placeholder="t('keys.ccsClientSelect.providerNamePlaceholder')"
+          class="input h-9 w-full rounded-lg text-xs sm:text-sm"
+          :placeholder="defaultProviderPlaceholder"
         />
       </div>
 
-      <!-- Model Selection (Searchable Combobox + Claude Haiku/Sonnet/Opus Tiers) -->
-      <div class="space-y-3">
-        <div :class="isClaudeFamily ? 'grid grid-cols-1 gap-3 sm:grid-cols-2' : ''">
+      <!-- 3. Single-Column Model Selection (Main + Claude Haiku/Sonnet/Opus) -->
+      <div class="space-y-3.5">
+        <div>
+          <label
+            class="mb-1.5 flex items-center gap-1 text-xs font-semibold text-gray-900 dark:text-white"
+            for="ccs-default-model"
+          >
+            <span>{{ t('keys.ccsClientSelect.mainModelLabel') }}</span>
+            <span v-if="selectedMeta?.requiresModel" class="text-red-500">*</span>
+          </label>
+          <ModelCombobox
+            ref="mainModelRef"
+            v-model="model"
+            input-id="ccs-default-model"
+            :options="modelOptions"
+            :placeholder="t('keys.ccsClientSelect.modelSearchPlaceholder')"
+            :aria-label="t('keys.ccsClientSelect.mainModelLabel')"
+            :invalid="modelInvalid"
+            @update:model-value="modelInvalid = false"
+          />
+        </div>
+
+        <template v-if="isClaudeFamily">
           <div>
             <label
-              class="mb-1.5 flex items-center gap-1 text-xs font-semibold text-gray-900 dark:text-white"
-              for="ccs-default-model"
+              class="mb-1.5 block text-xs font-semibold text-gray-900 dark:text-white"
+              for="ccs-haiku-model"
             >
-              <span>{{ t('keys.ccsClientSelect.mainModelLabel') }}</span>
-              <span v-if="selectedMeta?.requiresModel" class="text-red-500">*</span>
-              <span v-else class="text-[11px] font-normal text-gray-400 dark:text-dark-400">
-                {{ t('common.optional') }}
-              </span>
+              {{ t('keys.ccsClientSelect.haikuModelLabel') }}
             </label>
             <ModelCombobox
-              ref="mainModelRef"
-              v-model="model"
-              input-id="ccs-default-model"
+              v-model="haikuModel"
+              input-id="ccs-haiku-model"
               :options="modelOptions"
               :placeholder="t('keys.ccsClientSelect.modelSearchPlaceholder')"
-              :aria-label="t('keys.ccsClientSelect.mainModelLabel')"
-              :invalid="modelInvalid"
-              @update:model-value="modelInvalid = false"
+              :aria-label="t('keys.ccsClientSelect.haikuModelLabel')"
             />
           </div>
 
-          <template v-if="isClaudeFamily">
-            <div>
-              <label
-                class="mb-1.5 flex items-center gap-1 text-xs font-medium text-gray-700 dark:text-dark-200"
-                for="ccs-haiku-model"
-              >
-                <span>{{ t('keys.ccsClientSelect.haikuModelLabel') }}</span>
-                <span class="text-[11px] text-gray-400 dark:text-dark-400">{{ t('common.optional') }}</span>
-              </label>
-              <ModelCombobox
-                v-model="haikuModel"
-                input-id="ccs-haiku-model"
-                :options="modelOptions"
-                :placeholder="t('keys.ccsClientSelect.modelSearchPlaceholder')"
-                :aria-label="t('keys.ccsClientSelect.haikuModelLabel')"
-              />
-            </div>
+          <div>
+            <label
+              class="mb-1.5 block text-xs font-semibold text-gray-900 dark:text-white"
+              for="ccs-sonnet-model"
+            >
+              {{ t('keys.ccsClientSelect.sonnetModelLabel') }}
+            </label>
+            <ModelCombobox
+              v-model="sonnetModel"
+              input-id="ccs-sonnet-model"
+              :options="modelOptions"
+              :placeholder="t('keys.ccsClientSelect.modelSearchPlaceholder')"
+              :aria-label="t('keys.ccsClientSelect.sonnetModelLabel')"
+            />
+          </div>
 
-            <div>
-              <label
-                class="mb-1.5 flex items-center gap-1 text-xs font-medium text-gray-700 dark:text-dark-200"
-                for="ccs-sonnet-model"
-              >
-                <span>{{ t('keys.ccsClientSelect.sonnetModelLabel') }}</span>
-                <span class="text-[11px] text-gray-400 dark:text-dark-400">{{ t('common.optional') }}</span>
-              </label>
-              <ModelCombobox
-                v-model="sonnetModel"
-                input-id="ccs-sonnet-model"
-                :options="modelOptions"
-                :placeholder="t('keys.ccsClientSelect.modelSearchPlaceholder')"
-                :aria-label="t('keys.ccsClientSelect.sonnetModelLabel')"
-              />
-            </div>
-
-            <div>
-              <label
-                class="mb-1.5 flex items-center gap-1 text-xs font-medium text-gray-700 dark:text-dark-200"
-                for="ccs-opus-model"
-              >
-                <span>{{ t('keys.ccsClientSelect.opusModelLabel') }}</span>
-                <span class="text-[11px] text-gray-400 dark:text-dark-400">{{ t('common.optional') }}</span>
-              </label>
-              <ModelCombobox
-                v-model="opusModel"
-                input-id="ccs-opus-model"
-                :options="modelOptions"
-                :placeholder="t('keys.ccsClientSelect.modelSearchPlaceholder')"
-                :aria-label="t('keys.ccsClientSelect.opusModelLabel')"
-              />
-            </div>
-          </template>
-        </div>
+          <div>
+            <label
+              class="mb-1.5 block text-xs font-semibold text-gray-900 dark:text-white"
+              for="ccs-opus-model"
+            >
+              {{ t('keys.ccsClientSelect.opusModelLabel') }}
+            </label>
+            <ModelCombobox
+              v-model="opusModel"
+              input-id="ccs-opus-model"
+              :options="modelOptions"
+              :placeholder="t('keys.ccsClientSelect.modelSearchPlaceholder')"
+              :aria-label="t('keys.ccsClientSelect.opusModelLabel')"
+            />
+          </div>
+        </template>
       </div>
 
-      <!-- Monochrome Switch Row: Immediate Activation (OFF by default per CC Switch official spec) -->
-      <div
-        class="flex items-center justify-between gap-3 rounded-xl border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)] px-3.5 py-2.5"
-      >
-        <div class="min-w-0">
-          <p class="text-xs font-medium text-gray-900 dark:text-white">
-            {{ t('keys.ccsClientSelect.activateAfterImport') }}
-          </p>
-          <p class="mt-0.5 text-[11px] leading-4 text-gray-500 dark:text-dark-400">
-            {{
-              isDesktopRoutingRestricted
-                ? t('keys.ccsClientSelect.desktopRoutingHint')
-                : t('keys.ccsClientSelect.activateAfterImportHint')
-            }}
-          </p>
-        </div>
+      <!-- 4. Collapsible Advanced Options (Extra Clients, Endpoints, Auto-Activate, Copy Link) -->
+      <div class="border-t border-[var(--vsve-kumo-hairline)] pt-3">
         <button
           type="button"
-          role="switch"
-          data-test="ccs-activate-toggle"
-          :aria-checked="effectiveActivateImmediately"
-          :disabled="isDesktopRoutingRestricted"
-          @click="toggleActivateImmediately"
-          :class="[
-            'relative inline-flex h-5 w-9 shrink-0 rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none',
-            isDesktopRoutingRestricted
-              ? 'cursor-not-allowed bg-gray-200/70 opacity-50 dark:bg-dark-700/70'
-              : effectiveActivateImmediately
-                ? 'cursor-pointer bg-gray-950 dark:bg-white'
-                : 'cursor-pointer bg-gray-200 dark:bg-dark-700'
-          ]"
+          data-test="toggle-more-ccs-clients"
+          class="flex w-full items-center justify-between gap-2 rounded-lg px-1 py-1 text-left text-xs font-medium text-gray-500 transition-colors hover:text-gray-950 dark:text-dark-400 dark:hover:text-white"
+          :aria-expanded="showAdvancedOptions"
+          @click="showAdvancedOptions = !showAdvancedOptions"
         >
-          <span
-            :class="[
-              'pointer-events-none inline-block h-4 w-4 transform rounded-full shadow transition duration-200 ease-in-out',
-              effectiveActivateImmediately
-                ? 'translate-x-4 bg-white dark:bg-gray-950'
-                : 'translate-x-0 bg-white dark:bg-dark-300'
-            ]"
+          <span class="inline-flex items-center gap-1.5">
+            <span>{{ t('keys.ccsClientSelect.advancedOptions') }}</span>
+            <span
+              v-if="advancedSummaryTag"
+              class="rounded bg-[var(--vsve-kumo-recessed)] px-1.5 py-0.25 font-mono text-[10px] text-gray-600 dark:text-dark-300"
+            >
+              {{ advancedSummaryTag }}
+            </span>
+          </span>
+          <Icon
+            name="chevronDown"
+            size="xs"
+            class="transition-transform duration-150"
+            :class="{ 'rotate-180': showAdvancedOptions }"
           />
         </button>
+
+        <div
+          v-if="showAdvancedOptions"
+          class="mt-3 space-y-3.5 rounded-xl border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)]/70 p-3.5"
+        >
+          <!-- Extra Clients & Protocols -->
+          <div v-if="extraClientOptions.length > 0" class="space-y-2">
+            <span class="block text-[11px] font-medium text-gray-500 dark:text-dark-400">
+              {{ t('keys.ccsClientSelect.extraClientLabel') }}
+            </span>
+            <div class="grid grid-cols-2 gap-1.5" role="radiogroup">
+              <button
+                v-for="option in extraClientOptions"
+                :key="option.clientType"
+                type="button"
+                role="radio"
+                :aria-checked="selectedClient === option.clientType"
+                :data-ccs-client="option.clientType"
+                :class="[
+                  'flex items-center justify-between gap-1.5 rounded-lg border px-2.5 py-2 text-left text-xs transition-colors',
+                  selectedClient === option.clientType
+                    ? 'border-gray-950 bg-[var(--vsve-kumo-base)] font-medium text-gray-950 ring-1 ring-gray-950 dark:border-white dark:bg-[var(--vsve-kumo-base)] dark:text-white dark:ring-white'
+                    : 'border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] text-gray-600 hover:border-gray-400 hover:text-gray-950 dark:text-dark-300 dark:hover:text-white'
+                ]"
+                @click="selectClient(option.clientType)"
+              >
+                <span class="truncate">{{ t(`keys.ccsClientSelect.${option.labelKey}`) }}</span>
+                <span
+                  v-if="option.minVersion"
+                  class="shrink-0 font-mono text-[10px] text-gray-400 dark:text-dark-400"
+                >
+                  {{ option.minVersion }}
+                </span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Endpoint Preview & Multi-Endpoint Switcher -->
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between gap-2 text-[11px]">
+              <span class="font-medium text-gray-500 dark:text-dark-400">
+                {{ t('keys.ccsClientSelect.endpointLabel') }}
+              </span>
+              <code
+                class="max-w-[260px] truncate rounded bg-[var(--vsve-kumo-base)] px-1.5 py-0.5 font-mono text-[11px] text-gray-800 ring-1 ring-[var(--vsve-kumo-hairline)] dark:text-dark-100"
+                :title="resolvedPreview.endpoint"
+                data-test="ccs-preview-endpoint"
+              >
+                {{ resolvedPreview.endpoint }}
+              </code>
+            </div>
+            <div v-if="endpointChoices.length > 1" class="flex flex-wrap items-center gap-1.5 pt-0.5">
+              <button
+                v-for="ep in endpointChoices"
+                :key="ep.url"
+                type="button"
+                :class="[
+                  'rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors',
+                  selectedBaseUrl === ep.url
+                    ? 'border-gray-950 bg-gray-950 text-white dark:border-white dark:bg-white dark:text-gray-950'
+                    : 'border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] text-gray-600 hover:border-gray-400 dark:text-dark-300'
+                ]"
+                @click="chooseEndpoint(ep.url)"
+              >
+                {{ ep.name }}
+              </button>
+            </div>
+          </div>
+
+          <!-- Immediate Activation Toggle -->
+          <div class="flex items-center justify-between gap-3 border-t border-[var(--vsve-kumo-hairline)] pt-3">
+            <div class="min-w-0">
+              <p class="text-xs font-medium text-gray-900 dark:text-white">
+                {{ t('keys.ccsClientSelect.activateAfterImport') }}
+              </p>
+              <p class="mt-0.5 text-[11px] leading-4 text-gray-500 dark:text-dark-400">
+                {{
+                  isDesktopRoutingRestricted
+                    ? t('keys.ccsClientSelect.desktopRoutingHint')
+                    : t('keys.ccsClientSelect.activateAfterImportHint')
+                }}
+              </p>
+            </div>
+            <Toggle
+              :model-value="effectiveActivateImmediately"
+              :disabled="isDesktopRoutingRestricted"
+              size="sm"
+              monochrome
+              data-test="ccs-activate-toggle"
+              @update:model-value="onToggleActivateImmediately"
+            />
+          </div>
+
+          <!-- Copy Deeplink Fallback -->
+          <div class="flex items-center justify-between gap-2 border-t border-[var(--vsve-kumo-hairline)] pt-2.5">
+            <span class="truncate text-[11px] text-gray-500 dark:text-dark-400">
+              {{ osBadgeLabel }} · {{ currentTargetTab }}
+            </span>
+            <button
+              type="button"
+              class="inline-flex items-center gap-1 rounded-md border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] px-2.5 py-1 text-[11px] font-medium text-gray-700 transition-colors hover:bg-[var(--vsve-kumo-recessed)] hover:text-gray-950 dark:text-dark-200 dark:hover:text-white"
+              data-test="copy-ccs-deeplink"
+              @click="handleCopy"
+            >
+              <Icon :name="copied ? 'check' : 'copy'" size="xs" />
+              <span>{{ copied ? t('keys.useKeyModal.copied') : t('keys.ccsClientSelect.copyDeeplink') }}</span>
+            </button>
+          </div>
+        </div>
       </div>
 
-      <!-- Target-Tab Guidance / Post-Launch Confirmation Banner -->
+      <!-- Post-Launch Confirmation Banner (only shown after user clicks Open CC Switch) -->
       <div
         v-if="lastSentTab"
         data-test="ccs-sent-banner"
-        class="flex items-start gap-2.5 rounded-xl border border-gray-950/20 bg-[var(--vsve-kumo-base)] px-3.5 py-3 dark:border-white/25 dark:bg-[var(--vsve-kumo-elevated)]"
+        class="flex items-start gap-2.5 rounded-xl border border-gray-950/20 bg-[var(--vsve-kumo-elevated)] px-3.5 py-2.5 dark:border-white/25"
       >
         <Icon name="checkCircle" size="sm" class="mt-0.5 shrink-0 text-gray-950 dark:text-white" />
-        <div class="min-w-0 space-y-1 text-xs leading-relaxed">
+        <div class="min-w-0 space-y-0.5 text-xs leading-relaxed">
           <p class="font-medium text-gray-950 dark:text-white">
             {{ t('keys.ccsClientSelect.sentBannerTitle', { tab: lastSentTab }) }}
           </p>
@@ -322,47 +303,25 @@
           </p>
         </div>
       </div>
-      <div
-        v-else
-        class="flex items-start gap-2.5 rounded-xl border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)] px-3.5 py-2.5 text-[11px] leading-relaxed text-gray-500 dark:text-dark-400"
-      >
-        <Icon name="infoCircle" size="sm" class="mt-0.5 shrink-0 text-gray-400 dark:text-dark-400" />
-        <p>
-          {{ t('keys.ccsClientSelect.targetTabHint', { tab: currentTargetTab }) }}
-        </p>
-      </div>
     </div>
 
     <template #footer>
-      <div class="flex w-full flex-wrap items-center justify-between gap-2">
+      <div class="flex w-full items-center justify-end gap-2">
+        <button type="button" class="btn btn-secondary" @click="emit('close')">
+          {{ lastSentTab ? t('common.close') : t('common.cancel') }}
+        </button>
         <button
           type="button"
-          class="btn btn-secondary text-xs"
-          data-test="copy-ccs-deeplink"
-          @click="handleCopy"
+          class="btn btn-primary"
+          data-test="confirm-ccs-import"
+          @click="handleLaunch"
         >
-          <Icon :name="copied ? 'check' : 'copy'" size="xs" class="mr-1.5" />
-          {{ copied ? t('keys.useKeyModal.copied') : t('keys.ccsClientSelect.copyDeeplink') }}
+          {{
+            lastSentTab
+              ? t('keys.ccsClientSelect.reopenCcSwitch')
+              : t('keys.ccsClientSelect.openCcSwitch')
+          }}
         </button>
-
-        <div class="flex items-center gap-2">
-          <button type="button" class="btn btn-secondary" @click="emit('close')">
-            {{ lastSentTab ? t('common.close') : t('common.cancel') }}
-          </button>
-          <button
-            type="button"
-            class="btn btn-primary"
-            data-test="confirm-ccs-import"
-            @click="handleLaunch"
-          >
-            <Icon name="externalLink" size="xs" class="mr-1.5" />
-            {{
-              lastSentTab
-                ? t('keys.ccsClientSelect.reopenCcSwitch')
-                : t('keys.ccsClientSelect.openCcSwitch')
-            }}
-          </button>
-        </div>
       </div>
     </template>
   </BaseDialog>
@@ -373,6 +332,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
+import Toggle from '@/components/common/Toggle.vue'
 import ModelCombobox, { type ModelComboboxOption } from './ModelCombobox.vue'
 import { getModelPlaza, type ModelPlazaGroup } from '@/api/modelPlaza'
 import { useAppStore } from '@/stores/app'
@@ -388,6 +348,7 @@ import {
   getFallbackCcSwitchModels,
   launchCcSwitchDeeplink,
   resolveCcSwitchImportConfig,
+  type CcSwitchClientOption,
   type CcSwitchClientType
 } from '@/utils/ccswitchImport'
 
@@ -403,6 +364,8 @@ interface Emits {
   (e: 'close'): void
 }
 
+const CORE_CLIENT_TYPES: CcSwitchClientType[] = ['claude', 'codex-http', 'gemini']
+
 const props = withDefaults(defineProps<Props>(), {
   customEndpoints: () => []
 })
@@ -414,7 +377,7 @@ const { copyToClipboard } = useClipboard()
 
 const mainModelRef = ref<InstanceType<typeof ModelCombobox> | null>(null)
 const selectedClient = ref<CcSwitchClientType>('claude')
-const showMoreClients = ref(false)
+const showAdvancedOptions = ref(false)
 const providerName = ref('')
 const model = ref('')
 const haikuModel = ref('')
@@ -478,15 +441,43 @@ const clientOptions = computed(() =>
   getCcSwitchClientOptionsForPlatform(effectivePlatform.value)
 )
 
-const PRIMARY_CLIENT_LIMIT = 4
-const visibleClientOptions = computed(() =>
-  showMoreClients.value
-    ? clientOptions.value
-    : clientOptions.value.slice(0, PRIMARY_CLIENT_LIMIT)
-)
-const extraClientCount = computed(() =>
-  Math.max(0, clientOptions.value.length - PRIMARY_CLIENT_LIMIT)
-)
+const primaryClientOptions = computed<CcSwitchClientOption[]>(() => {
+  const all = clientOptions.value
+  const result: CcSwitchClientOption[] = []
+  const seen = new Set<CcSwitchClientType>()
+
+  // Always include the platform's primary default first if it is a specialized client (e.g., grokbuild)
+  if (all[0] && !CORE_CLIENT_TYPES.includes(all[0].clientType)) {
+    result.push(all[0])
+    seen.add(all[0].clientType)
+  }
+
+  for (const coreType of CORE_CLIENT_TYPES) {
+    const match = all.find((opt) => opt.clientType === coreType)
+    if (match && !seen.has(match.clientType)) {
+      result.push(match)
+      seen.add(match.clientType)
+    }
+  }
+
+  // Ensure at least 2 options when a platform only has 1 core client (e.g. anthropic)
+  if (result.length < 2) {
+    for (const opt of all) {
+      if (!seen.has(opt.clientType)) {
+        result.push(opt)
+        seen.add(opt.clientType)
+        if (result.length >= 3) break
+      }
+    }
+  }
+
+  return result
+})
+
+const extraClientOptions = computed<CcSwitchClientOption[]>(() => {
+  const primarySet = new Set(primaryClientOptions.value.map((o) => o.clientType))
+  return clientOptions.value.filter((opt) => !primarySet.has(opt.clientType))
+})
 
 const selectedMeta = computed(
   () => clientOptions.value.find((option) => option.clientType === selectedClient.value) || null
@@ -500,10 +491,16 @@ const currentTargetTab = computed(
   () => selectedMeta.value?.ccSwitchTab || 'Claude'
 )
 
-const maskedApiKey = computed(() => {
-  const key = props.apiKey?.key || ''
-  if (key.length <= 12) return key
-  return `${key.slice(0, 7)}...${key.slice(-4)}`
+const advancedSummaryTag = computed(() => {
+  const isExtraSelected = extraClientOptions.value.some((o) => o.clientType === selectedClient.value)
+  if (isExtraSelected && selectedMeta.value) {
+    return t(`keys.ccsClientSelect.${selectedMeta.value.labelKey}`)
+  }
+  if (endpointManuallyChosen.value) {
+    const match = endpointChoices.value.find((e) => e.url === selectedBaseUrl.value)
+    if (match) return match.name
+  }
+  return ''
 })
 
 const modelOptions = computed<ModelComboboxOption[]>(() => {
@@ -551,6 +548,19 @@ const effectiveActivateImmediately = computed(
   () => activateImmediately.value && !isDesktopRoutingRestricted.value
 )
 
+function getShortClientLabel(clientType: CcSwitchClientType, labelKey: string): string {
+  switch (clientType) {
+    case 'claude':
+      return t('keys.ccsClientSelect.appClaude')
+    case 'codex-http':
+      return t('keys.ccsClientSelect.appCodex')
+    case 'gemini':
+      return t('keys.ccsClientSelect.appGemini')
+    default:
+      return t(`keys.ccsClientSelect.${labelKey}`)
+  }
+}
+
 const buildDefaultProviderName = (row: ApiKey): string => {
   const site = (props.siteName || 'VSVE').trim() || 'VSVE'
   const suffix = (row.group?.name || row.name || '').trim()
@@ -559,6 +569,11 @@ const buildDefaultProviderName = (row: ApiKey): string => {
   }
   return `${site} - ${suffix}`
 }
+
+const defaultProviderPlaceholder = computed(() => {
+  if (props.apiKey) return buildDefaultProviderName(props.apiKey)
+  return t('keys.ccsClientSelect.providerNamePlaceholder')
+})
 
 function chooseEndpoint(url: string) {
   selectedBaseUrl.value = url
@@ -589,7 +604,7 @@ const resetStateForKey = (row: ApiKey | null) => {
   lastSentTab.value = null
   copied.value = false
   modelInvalid.value = false
-  showMoreClients.value = false
+  showAdvancedOptions.value = false
   endpointManuallyChosen.value = false
   selectedBaseUrl.value = defaultBaseUrl.value
   if (!row) return
@@ -605,7 +620,6 @@ const resetStateForKey = (row: ApiKey | null) => {
   activateImmediately.value = false
 }
 
-// Keep selectedBaseUrl synced if publicSettings.api_base_url arrives asynchronously while modal is open.
 watch(defaultBaseUrl, (nextUrl) => {
   if (props.show && !endpointManuallyChosen.value) {
     selectedBaseUrl.value = nextUrl
@@ -627,37 +641,12 @@ watch(
   { immediate: true }
 )
 
-const clientCardClass = (active: boolean) => [
-  'group relative flex items-start gap-2.5 rounded-xl border p-3 text-left transition-all duration-150',
+const appCardClass = (active: boolean) => [
+  'flex items-center justify-between gap-2 rounded-lg border px-3 py-2.5 text-left transition-all duration-150',
   active
-    ? 'border-gray-950 bg-[var(--vsve-kumo-base)] ring-1 ring-gray-950 dark:border-white dark:bg-[var(--vsve-kumo-elevated)] dark:ring-white'
-    : 'border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] hover:border-gray-400 hover:bg-[var(--vsve-kumo-elevated)] dark:hover:border-dark-500'
+    ? 'border-gray-950 bg-[var(--vsve-kumo-elevated)] ring-1 ring-gray-950 dark:border-white dark:ring-white'
+    : 'border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] hover:border-gray-400 hover:bg-[var(--vsve-kumo-elevated)]/60 dark:hover:border-dark-500'
 ]
-
-const clientIconClass = (active: boolean) => [
-  'mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition-colors',
-  active
-    ? 'border-gray-950 bg-gray-950 text-white dark:border-white dark:bg-white dark:text-gray-950'
-    : 'border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-recessed)] text-gray-600 group-hover:text-gray-950 dark:text-dark-300 dark:group-hover:text-white'
-]
-
-const clientIconName = (clientType: CcSwitchClientType) => {
-  switch (clientType) {
-    case 'gemini':
-    case 'agy':
-      return 'sparkles' as const
-    case 'claude-desktop':
-      return 'cube' as const
-    case 'opencode':
-    case 'openclaw':
-    case 'hermes':
-      return 'cpu' as const
-    case 'codex-websocket':
-      return 'bolt' as const
-    default:
-      return 'terminal' as const
-  }
-}
 
 const selectClient = (clientType: CcSwitchClientType) => {
   selectedClient.value = clientType
@@ -672,9 +661,9 @@ const selectClient = (clientType: CcSwitchClientType) => {
   }
 }
 
-const toggleActivateImmediately = () => {
+const onToggleActivateImmediately = (next: boolean) => {
   if (isDesktopRoutingRestricted.value) return
-  activateImmediately.value = !activateImmediately.value
+  activateImmediately.value = next
 }
 
 const validateBeforeAction = (): boolean => {

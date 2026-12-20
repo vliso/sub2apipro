@@ -178,6 +178,7 @@ const DataTableStub = {
           <slot name="cell-id" :value="row.id" :row="row" />
         </div>
         <slot name="cell-name" :value="row.name" :row="row" />
+        <slot name="cell-key" :value="row.key" :row="row" />
         <slot name="cell-actions" :row="row" />
         <div data-test="current-concurrency">
           <slot name="cell-current_concurrency" :value="row.current_concurrency" :row="row" />
@@ -432,24 +433,37 @@ describe('user KeysView column settings', () => {
     wrapper.unmount()
   })
 
-  it('uses the default API key columns with low-frequency columns hidden', async () => {
+  it('uses the default 7 minimalist API key columns with secondary columns hidden', async () => {
     const wrapper = await mountView()
 
     expect(visibleColumnKeys(wrapper)).toEqual([
       'name',
       'key',
-      'group',
-      'current_concurrency',
-      'usage',
-      'expires_at',
       'status',
-      'created_at',
+      'usage',
+      'group',
+      'last_used_at',
       'actions',
     ])
-    expect(visibleColumnKeys(wrapper)).not.toContain('rate_limit')
-    expect(visibleColumnKeys(wrapper)).not.toContain('last_used_at')
-    expect(visibleColumnKeys(wrapper)).not.toContain('last_used_ip')
     expect(visibleColumnKeys(wrapper)).not.toContain('id')
+    expect(visibleColumnKeys(wrapper)).not.toContain('current_concurrency')
+    expect(visibleColumnKeys(wrapper)).not.toContain('rate_limit')
+    expect(visibleColumnKeys(wrapper)).not.toContain('expires_at')
+    expect(visibleColumnKeys(wrapper)).not.toContain('last_used_ip')
+    expect(visibleColumnKeys(wrapper)).not.toContain('created_at')
+  })
+
+  it('masks keys by default and toggles full key visibility via the eye button', async () => {
+    const wrapper = await mountView()
+
+    expect(wrapper.get('[data-test="api-key-value"]').text()).toBe('••••••••••••••••')
+    await wrapper.get('[data-test="toggle-reveal-key"]').trigger('click')
+    await nextTick()
+    expect(wrapper.get('[data-test="api-key-value"]').text()).toBe('sk-test-key')
+
+    await wrapper.get('[data-test="toggle-reveal-key"]').trigger('click')
+    await nextTick()
+    expect(wrapper.get('[data-test="api-key-value"]').text()).toBe('••••••••••••••••')
   })
 
   it('opens bulk editing with only selected visible keys', async () => {
@@ -521,9 +535,9 @@ describe('user KeysView column settings', () => {
 
     expect(visibleColumnKeys(wrapper)).toContain('rate_limit')
     expect(localStorage.getItem('api-key-hidden-columns')).toBe(
-      JSON.stringify(['id', 'last_used_at', 'last_used_ip'])
+      JSON.stringify(['id', 'current_concurrency', 'expires_at', 'last_used_ip', 'created_at'])
     )
-    expect(localStorage.getItem('api-key-column-settings-version')).toBe('3')
+    expect(localStorage.getItem('api-key-column-settings-version')).toBe('4')
   })
 
   it('shows the API key ID column when toggled', async () => {
@@ -556,8 +570,8 @@ describe('user KeysView column settings', () => {
     expect(wrapper.get('[data-test="last-used-ip"]').text()).toBe('203.0.113.10')
   })
 
-  it('restores column preferences from localStorage on mount', async () => {
-    localStorage.setItem('api-key-hidden-columns', JSON.stringify(['group', 'created_at']))
+  it('restores column preferences from localStorage on mount and applies v4 migration', async () => {
+    localStorage.setItem('api-key-hidden-columns', JSON.stringify(['group', 'created_at', 'last_used_at']))
     localStorage.setItem('api-key-column-settings-version', '1')
 
     const wrapper = await mountView()
@@ -565,18 +579,16 @@ describe('user KeysView column settings', () => {
     expect(visibleColumnKeys(wrapper)).toEqual([
       'name',
       'key',
-      'current_concurrency',
+      'status',
       'usage',
       'rate_limit',
-      'expires_at',
-      'status',
       'last_used_at',
       'actions',
     ])
     expect(localStorage.getItem('api-key-hidden-columns')).toBe(
-      JSON.stringify(['group', 'created_at', 'last_used_ip', 'id'])
+      JSON.stringify(['group', 'created_at', 'last_used_ip', 'id', 'current_concurrency', 'expires_at'])
     )
-    expect(localStorage.getItem('api-key-column-settings-version')).toBe('3')
+    expect(localStorage.getItem('api-key-column-settings-version')).toBe('4')
   })
 
   it('does not include always-visible columns in the toggleable menu', async () => {
@@ -601,8 +613,11 @@ describe('user KeysView column settings', () => {
     expect(wrapper.get('[data-test="current-concurrency"]').text()).toBe('3')
   })
 
-  it('marks current concurrency as sortable', async () => {
+  it('marks current concurrency as sortable when enabled via column settings', async () => {
     const wrapper = await mountView()
+    await wrapper.get('button[title="Column Settings"]').trigger('click')
+    await getButtonByText(wrapper, 'Current Concurrency').trigger('click')
+    await nextTick()
 
     const currentConcurrencyColumn = visibleColumnMeta(wrapper).find(
       (column) => column.key === 'current_concurrency'
@@ -611,7 +626,7 @@ describe('user KeysView column settings', () => {
   })
 
   it.each([
-    { key: 'current_concurrency', order: 'asc' },
+    { key: 'last_used_at', order: 'asc' },
     { key: 'group', order: 'asc' },
     { key: 'group', order: 'desc' },
   ] as const)('keeps filters and resets pagination and selection when sorting $key $order', async ({ key, order }) => {
@@ -628,7 +643,7 @@ describe('user KeysView column settings', () => {
     const selects = wrapper.findAllComponents({ name: 'Select' })
     await selects[0].vm.$emit('update:modelValue', 42)
     await flushPromises()
-    await selects[1].vm.$emit('update:modelValue', 'active')
+    await wrapper.findComponent({ name: 'VsveUnderlineTabs' }).vm.$emit('update:modelValue', 'active')
     await flushPromises()
 
     await wrapper.get('[data-test="page-2"]').trigger('click')
@@ -799,7 +814,6 @@ describe('user KeysView column settings', () => {
       })
       await wrapper.get('button[title="Refresh"]').trigger('click')
       await flushPromises()
-      expect(usage()).toContain('$0.0000')
       expect(usage()).toContain('$12.0000')
 
       await wrapper.get('button[title="Refresh"]').trigger('click')

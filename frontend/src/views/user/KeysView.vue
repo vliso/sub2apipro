@@ -1,11 +1,61 @@
 <template>
   <AppLayout hide-page-header>
     <div class="space-y-5">
-      <!-- Page Header + 4-Col Hairline KPI Strip + Underlined Status Tabs -->
+      <!-- Page Header (Title + Actions consolidated like LLMoxy) -->
       <VsvePageHeader
         :title="t('nav.apiKeysManage')"
         :subtitle="t('keys.subtitle', '为不同环境、项目或团队成员签发独立密钥，按需限制预算与模型范围。')"
-      />
+      >
+        <template #actions>
+          <div class="flex items-center gap-2">
+            <button
+              @click="loadApiKeys"
+              :disabled="loading"
+              class="btn btn-secondary h-9 px-2.5"
+              :title="t('common.refresh')"
+            >
+              <Icon name="refresh" size="sm" :class="loading ? 'animate-spin' : ''" />
+            </button>
+            <div class="relative" ref="columnDropdownRef">
+              <button
+                @click="showColumnDropdown = !showColumnDropdown"
+                class="btn btn-secondary h-9 px-2.5 md:px-3"
+                :title="t('keys.columnSettings')"
+              >
+                <svg class="h-4 w-4 md:mr-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M9 4.5v15m6-15v15m-10.875 0h15.75c.621 0 1.125-.504 1.125-1.125V5.625c0-.621-.504-1.125-1.125-1.125H4.125C3.504 4.5 3 5.004 3 5.625v12.75c0 .621.504 1.125 1.125 1.125z" />
+                </svg>
+                <span class="hidden text-xs md:inline">{{ t('keys.columnSettings') }}</span>
+              </button>
+              <div
+                v-if="showColumnDropdown"
+                class="absolute right-0 top-full z-50 mt-1 max-h-80 w-48 overflow-y-auto rounded-xl border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] py-1 shadow-xl"
+              >
+                <button
+                  v-for="col in toggleableColumns"
+                  :key="col.key"
+                  @click="toggleColumn(col.key)"
+                  class="flex w-full items-center justify-between px-3.5 py-2 text-left text-xs text-gray-700 hover:bg-[var(--vsve-kumo-recessed)] dark:text-dark-200"
+                >
+                  <span>{{ col.label }}</span>
+                  <Icon
+                    v-if="isColumnVisible(col.key)"
+                    name="check"
+                    size="xs"
+                    class="text-gray-950 dark:text-white"
+                    :stroke-width="2"
+                  />
+                </button>
+              </div>
+            </div>
+            <button @click="showCreateModal = true" class="btn btn-primary h-9 text-xs sm:text-sm" data-tour="keys-create-btn">
+              <Icon name="plus" size="sm" class="mr-1.5" />
+              {{ t('keys.createKey') }}
+            </button>
+          </div>
+        </template>
+      </VsvePageHeader>
+
       <VsveMetricStrip :items="keySummaryMetrics" :cols="4" />
       <VsveUnderlineTabs
         :model-value="filterStatus"
@@ -15,8 +65,8 @@
 
       <TablePageLayout>
       <template #filters>
-        <div class="flex flex-col gap-3">
-          <div class="flex flex-wrap items-center gap-3">
+        <div class="flex flex-col gap-2.5">
+          <div class="flex flex-wrap items-center gap-2.5">
             <SearchInput
               v-model="filterSearch"
               :placeholder="t('keys.searchPlaceholder')"
@@ -30,17 +80,19 @@
               @update:model-value="onGroupFilterChange"
             />
             <Select
-              :model-value="filterStatus"
-              class="w-40"
-              :options="statusFilterOptions"
-              @update:model-value="onStatusFilterChange"
+              :model-value="selectedSortPreset"
+              class="w-36"
+              :options="sortPresetOptions"
+              @update:model-value="onSortPresetChange"
             />
+            <div class="sm:ml-auto">
+              <EndpointPopover
+                v-if="publicSettings?.api_base_url || (publicSettings?.custom_endpoints?.length ?? 0) > 0"
+                :api-base-url="publicSettings?.api_base_url || ''"
+                :custom-endpoints="publicSettings?.custom_endpoints || []"
+              />
+            </div>
           </div>
-          <EndpointPopover
-            v-if="publicSettings?.api_base_url || (publicSettings?.custom_endpoints?.length ?? 0) > 0"
-            :api-base-url="publicSettings?.api_base_url || ''"
-            :custom-endpoints="publicSettings?.custom_endpoints || []"
-          />
           <div v-if="selectedIds.length" class="flex flex-wrap items-center gap-3 text-sm">
             <span class="text-gray-600 dark:text-gray-300">
               {{ t('keys.bulkEdit.selectedCount', { count: selectedIds.length }) }}
@@ -57,55 +109,6 @@
               {{ t('keys.bulkEdit.clearSelection') }}
             </button>
           </div>
-        </div>
-      </template>
-
-      <template #actions>
-        <div class="flex justify-end gap-3">
-          <button
-            @click="loadApiKeys"
-            :disabled="loading"
-            class="btn btn-secondary"
-            :title="t('common.refresh')"
-          >
-            <Icon name="refresh" size="md" :class="loading ? 'animate-spin' : ''" />
-          </button>
-          <div class="relative" ref="columnDropdownRef">
-            <button
-              @click="showColumnDropdown = !showColumnDropdown"
-              class="btn btn-secondary px-2 md:px-3"
-              :title="t('keys.columnSettings')"
-            >
-              <svg class="h-4 w-4 md:mr-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M9 4.5v15m6-15v15m-10.875 0h15.75c.621 0 1.125-.504 1.125-1.125V5.625c0-.621-.504-1.125-1.125-1.125H4.125C3.504 4.5 3 5.004 3 5.625v12.75c0 .621.504 1.125 1.125 1.125z" />
-              </svg>
-              <span class="hidden md:inline">{{ t('keys.columnSettings') }}</span>
-            </button>
-            <div
-              v-if="showColumnDropdown"
-              class="absolute right-0 top-full z-50 mt-1 max-h-80 w-48 overflow-y-auto rounded-lg border border-gray-200 bg-white py-1 shadow-lg dark:border-dark-600 dark:bg-dark-800"
-            >
-              <button
-                v-for="col in toggleableColumns"
-                :key="col.key"
-                @click="toggleColumn(col.key)"
-                class="flex w-full items-center justify-between px-4 py-2 text-left text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-dark-700"
-              >
-                <span>{{ col.label }}</span>
-                <Icon
-                  v-if="isColumnVisible(col.key)"
-                  name="check"
-                  size="sm"
-                  class="text-primary-500"
-                  :stroke-width="2"
-                />
-              </button>
-            </div>
-          </div>
-          <button @click="showCreateModal = true" class="btn btn-primary" data-tour="keys-create-btn">
-            <Icon name="plus" size="md" class="mr-2" />
-            {{ t('keys.createKey') }}
-          </button>
         </div>
       </template>
 
@@ -129,49 +132,64 @@
           </template>
 
           <template #cell-key="{ value, row }">
-            <div class="flex items-center gap-2">
-              <code class="code text-xs">
-                {{ maskApiKey(value) }}
+            <div class="flex items-center gap-1.5">
+              <code
+                class="inline-block max-w-[260px] truncate rounded-md bg-[var(--vsve-kumo-elevated)] px-2.5 py-1 font-mono text-xs text-gray-700 ring-1 ring-[var(--vsve-kumo-hairline)] dark:text-dark-200"
+                data-test="api-key-value"
+              >
+                {{ revealedKeyIds.has(row.id) ? value : '••••••••••••••••' }}
               </code>
               <button
+                type="button"
+                @click="toggleRevealKey(row.id)"
+                data-test="toggle-reveal-key"
+                class="inline-flex h-7 w-7 items-center justify-center rounded-md text-gray-400 transition-colors hover:bg-[var(--vsve-kumo-recessed)] hover:text-gray-700 dark:hover:text-dark-200"
+                :title="revealedKeyIds.has(row.id) ? t('keys.hideKey') : t('keys.revealKey')"
+                :aria-label="revealedKeyIds.has(row.id) ? t('keys.hideKey') : t('keys.revealKey')"
+              >
+                <Icon :name="revealedKeyIds.has(row.id) ? 'eyeOff' : 'eye'" size="xs" />
+              </button>
+              <button
+                type="button"
                 @click="copyToClipboard(value, row.id)"
-                class="rounded-lg p-1 transition-colors hover:bg-gray-100 dark:hover:bg-dark-700"
+                data-test="copy-api-key"
+                class="inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-[var(--vsve-kumo-recessed)]"
                 :class="
                   copiedKeyId === row.id
-                    ? 'text-green-500'
-                    : 'text-gray-400 hover:text-gray-600 dark:hover:text-gray-300'
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-gray-400 hover:text-gray-700 dark:hover:text-dark-200'
                 "
                 :title="copiedKeyId === row.id ? t('keys.copied') : t('keys.copyToClipboard')"
+                :aria-label="copiedKeyId === row.id ? t('keys.copied') : t('keys.copyToClipboard')"
               >
                 <Icon
                   v-if="copiedKeyId === row.id"
                   name="check"
-                  size="sm"
+                  size="xs"
                   :stroke-width="2"
                 />
-                <Icon v-else name="clipboard" size="sm" />
+                <Icon v-else name="copy" size="xs" />
               </button>
             </div>
           </template>
 
           <template #cell-name="{ value, row }">
-            <div class="min-w-0">
+            <div class="min-w-0 max-w-[240px]">
               <div class="flex items-center gap-1.5">
-                <span class="truncate font-medium text-gray-900 dark:text-white">{{ value }}</span>
+                <span class="truncate font-medium text-gray-950 dark:text-white">{{ value }}</span>
                 <Icon
                   v-if="row.ip_whitelist?.length > 0 || row.ip_blacklist?.length > 0"
                   name="shield"
-                  size="sm"
+                  size="xs"
                   class="shrink-0 text-blue-500"
                   :title="t('keys.ipRestrictionEnabled')"
                 />
               </div>
               <p
-                v-if="row.notes"
-                class="mt-0.5 max-w-[240px] truncate text-[11px] text-gray-400 dark:text-dark-400"
-                :title="row.notes"
+                class="mt-0.5 truncate font-mono text-[11px] text-gray-400 dark:text-dark-400"
+                :title="buildNameSublineTooltip(row)"
               >
-                {{ row.notes }}
+                {{ buildNameSubline(row) }}
               </p>
             </div>
           </template>
@@ -181,7 +199,7 @@
               <button
                 :ref="(el) => setGroupButtonRef(row.id, el)"
                 @click="openGroupSelector(row)"
-                class="-mx-2 -my-1 flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1 transition-all duration-200 hover:bg-gray-100 dark:hover:bg-dark-700"
+                class="-mx-2 -my-1 flex cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 transition-all duration-150 hover:bg-[var(--vsve-kumo-recessed)]"
                 :title="t('keys.clickToChangeGroup')"
               >
                 <GroupBadge
@@ -196,23 +214,14 @@
                   :peak-end="row.group.peak_end"
                   :peak-rate-multiplier="row.group.peak_rate_multiplier"
                 />
-                <span v-else class="text-sm text-gray-400 dark:text-dark-500">{{
+                <span v-else class="text-xs text-gray-400 dark:text-dark-500">{{
                   t('keys.noGroup')
                 }}</span>
-                <span class="text-xs text-gray-500 dark:text-gray-400">{{ t('keys.selectGroup') }}</span>
-                <svg
-                  class="h-3.5 w-3.5 text-gray-400 opacity-60 transition-opacity group-hover/dropdown:opacity-100"
-                  fill="none"
-                  stroke="currentColor"
-                  viewBox="0 0 24 24"
-                  stroke-width="2"
-                >
-                  <path
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    d="M8.25 15L12 18.75 15.75 15m-7.5-6L12 5.25 15.75 9"
-                  />
-                </svg>
+                <Icon
+                  name="sort"
+                  size="xs"
+                  class="text-gray-400 opacity-0 transition-opacity group-hover/dropdown:opacity-100"
+                />
               </button>
             </div>
           </template>
@@ -231,54 +240,55 @@
           </template>
 
           <template #cell-usage="{ row }">
-            <div class="text-sm">
-              <div class="flex items-center gap-1.5">
-                <span class="text-gray-500 dark:text-gray-400">{{ t('keys.today') }}:</span>
-                <span
-                  v-if="usageLoading"
-                  data-test="usage-pending"
-                  class="inline-block h-3 w-14 animate-pulse rounded bg-gray-200 dark:bg-dark-600"
-                />
-                <span v-else-if="usageStats[row.id]" class="font-medium text-gray-900 dark:text-white">
-                  {{ formatSiteCost(usageStats[row.id].today_actual_cost, 4) }}
-                </span>
-                <span v-else :title="t('usage.statsUnavailable')">—</span>
-              </div>
-              <div class="mt-0.5 flex items-center gap-1.5">
-                <span class="text-gray-500 dark:text-gray-400">{{ t('keys.total') }}:</span>
-                <span
-                  v-if="usageLoading"
-                  class="inline-block h-3 w-14 animate-pulse rounded bg-gray-200 dark:bg-dark-600"
-                />
-                <span v-else-if="usageStats[row.id]" class="font-medium text-gray-900 dark:text-white">
-                  {{ formatSiteCost(usageStats[row.id].total_actual_cost, 4) }}
-                </span>
-                <span v-else :title="t('usage.statsUnavailable')">—</span>
-              </div>
-              <!-- Quota progress (if quota is set) -->
-              <div v-if="row.quota > 0" class="mt-1.5">
-                <div class="flex items-center gap-1.5">
-                  <span class="text-gray-500 dark:text-gray-400">{{ t('keys.quota') }}:</span>
-                  <span :class="[
-                    'font-medium',
-                    row.quota_used >= row.quota ? 'text-red-500' :
-                    row.quota_used >= row.quota * 0.8 ? 'text-yellow-500' :
-                    'text-gray-900 dark:text-white'
-                  ]">
-                    {{ formatSiteMoney(row.quota_used || 0, 2) }} / {{ formatSiteMoney(row.quota || 0, 2) }}
+            <div class="min-w-[140px]" :title="buildUsageTooltip(row)">
+              <!-- Capped key: minimalist LLMoxy 2-line quota + hairline progress track -->
+              <div v-if="row.quota > 0" class="space-y-1.5">
+                <div class="flex items-baseline justify-between gap-2 font-mono text-xs tabular-nums">
+                  <span
+                    :class="[
+                      'font-medium',
+                      row.quota_used >= row.quota
+                        ? 'text-red-500'
+                        : row.quota_used >= row.quota * 0.8
+                          ? 'text-amber-600 dark:text-amber-400'
+                          : 'text-gray-950 dark:text-white'
+                    ]"
+                  >
+                    {{ formatSiteMoney(row.quota_used || 0, 2) }}
+                  </span>
+                  <span class="text-gray-400 dark:text-dark-400">
+                    / {{ formatSiteMoney(row.quota || 0, 2) }}
                   </span>
                 </div>
-                <div class="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-gray-200 dark:bg-dark-600">
+                <div class="h-1.5 w-full overflow-hidden rounded-full bg-gray-200 dark:bg-dark-700">
                   <div
                     :class="[
                       'h-full rounded-full transition-all',
-                      row.quota_used >= row.quota ? 'bg-red-500' :
-                      row.quota_used >= row.quota * 0.8 ? 'bg-yellow-500' :
-                      'bg-primary-500'
+                      row.quota_used >= row.quota
+                        ? 'bg-red-500'
+                        : row.quota_used >= row.quota * 0.8
+                          ? 'bg-amber-500'
+                          : 'bg-gray-900 dark:bg-white'
                     ]"
                     :style="{ width: Math.min((row.quota_used / row.quota) * 100, 100) + '%' }"
                   />
                 </div>
+              </div>
+              <!-- Unlimited key: crisp ∞ with subtle usage pulse / cost hint -->
+              <div v-else class="flex items-center gap-2 font-mono text-xs tabular-nums">
+                <span class="text-sm text-gray-400 dark:text-dark-400">∞</span>
+                <span
+                  v-if="usageLoading"
+                  data-test="usage-pending"
+                  class="inline-block h-3 w-12 animate-pulse rounded bg-gray-200 dark:bg-dark-700"
+                />
+                <span
+                  v-else-if="usageStats[row.id]"
+                  class="text-[11px] text-gray-400 dark:text-dark-400"
+                >
+                  {{ formatSiteCost(usageStats[row.id].total_actual_cost, 4) }}
+                </span>
+                <span v-else class="text-[11px] text-gray-300 dark:text-dark-500" :title="t('usage.statsUnavailable')">—</span>
               </div>
             </div>
           </template>
@@ -394,54 +404,56 @@
           </template>
 
           <template #cell-status="{ value }">
-            <span :class="[
-              'badge',
-              value === 'active' ? 'badge-success' :
-              value === 'quota_exhausted' ? 'badge-warning' :
-              value === 'expired' ? 'badge-danger' :
-              'badge-gray'
-            ]">
-              {{ t('keys.status.' + value) }}
+            <span
+              class="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--vsve-kumo-hairline)] bg-transparent px-2.5 py-0.5 text-xs font-medium text-gray-800 dark:text-dark-100"
+            >
+              <span
+                class="h-1.5 w-1.5 rounded-full"
+                :class="
+                  value === 'active'
+                    ? 'bg-emerald-500'
+                    : value === 'quota_exhausted'
+                      ? 'bg-amber-500'
+                      : value === 'expired'
+                        ? 'bg-red-500'
+                        : 'bg-gray-400 dark:bg-dark-400'
+                "
+              />
+              <span>{{ t('keys.status.' + value) }}</span>
             </span>
           </template>
 
           <template #cell-last_used_at="{ value }">
-            <span v-if="value" class="text-sm text-gray-500 dark:text-dark-400">
-              {{ formatDateTime(value) }}
+            <span
+              v-if="value"
+              class="whitespace-nowrap font-mono text-xs tabular-nums text-gray-500 dark:text-dark-400"
+              :title="formatDateTime(value)"
+            >
+              {{ formatRelativeTime(value) }}
             </span>
-            <span v-else class="text-sm text-gray-400 dark:text-dark-500">-</span>
+            <span v-else class="text-xs text-gray-400 dark:text-dark-500">{{ t('keys.neverUsed') }}</span>
           </template>
 
           <template #cell-last_used_ip="{ value }">
-            <span v-if="value" class="text-sm text-gray-500 dark:text-dark-400">
+            <span v-if="value" class="font-mono text-xs text-gray-500 dark:text-dark-400">
               {{ value }}
             </span>
-            <span v-else class="text-sm text-gray-400 dark:text-dark-500">-</span>
+            <span v-else class="text-xs text-gray-400 dark:text-dark-500">-</span>
           </template>
 
           <template #cell-created_at="{ value }">
-            <span class="text-sm text-gray-500 dark:text-dark-400">{{ formatDateTime(value) }}</span>
+            <span class="whitespace-nowrap font-mono text-xs text-gray-500 dark:text-dark-400">{{ formatDateTime(value) }}</span>
           </template>
 
           <template #cell-actions="{ row }">
-            <div class="flex items-center gap-1.5">
-              <!-- Primary High-Frequency Action: Use / Connect -->
-              <button
-                type="button"
-                @click="openUseKeyModal(row)"
-                class="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] px-2 text-xs font-medium text-gray-700 transition-colors hover:border-gray-900 hover:bg-gray-950 hover:text-white dark:text-dark-200 dark:hover:border-white dark:hover:bg-white dark:hover:text-gray-950"
-                :title="t('keys.useKey')"
-              >
-                <Icon name="terminal" size="xs" />
-                <span>{{ t('keys.useKey') }}</span>
-              </button>
-              <!-- Overflow Menu (...) -->
+            <div class="flex items-center justify-end">
+              <!-- Single Minimalist Overflow Menu Button (...) -->
               <button
                 type="button"
                 :ref="(el) => setActionMenuButtonRef(row.id, el)"
-                class="action-menu-trigger inline-flex h-7 w-7 items-center justify-center rounded-md border border-transparent text-gray-500 transition-colors hover:border-[var(--vsve-kumo-hairline)] hover:bg-[var(--vsve-kumo-recessed)] hover:text-gray-950 dark:text-dark-400 dark:hover:text-white"
+                class="action-menu-trigger inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] text-gray-600 transition-colors hover:bg-[var(--vsve-kumo-recessed)] hover:text-gray-950 dark:text-dark-300 dark:hover:text-white"
                 :class="{
-                  'border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-recessed)] text-gray-950 dark:text-white':
+                  'border-gray-950 bg-[var(--vsve-kumo-recessed)] text-gray-950 dark:border-white dark:text-white':
                     actionMenuKeyId === row.id
                 }"
                 :title="t('common.actions')"
@@ -562,7 +574,7 @@
       <div
         v-if="selectedKeyForActions && actionMenuPosition"
         ref="actionMenuRef"
-        class="fixed z-[100000025] w-44 overflow-hidden rounded-xl border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] p-1 shadow-xl"
+        class="fixed z-[100000025] w-40 overflow-hidden rounded-xl border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] p-1 shadow-xl"
         style="pointer-events: auto !important;"
         :style="{
           top: actionMenuPosition.top !== undefined ? actionMenuPosition.top + 'px' : undefined,
@@ -575,42 +587,55 @@
         <button
           type="button"
           role="menuitem"
-          class="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-gray-700 transition-colors hover:bg-[var(--vsve-kumo-recessed)] hover:text-gray-950 dark:text-dark-200 dark:hover:text-white"
+          data-test="key-action-chat"
+          class="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-gray-800 transition-colors hover:bg-[var(--vsve-kumo-recessed)] hover:text-gray-950 dark:text-dark-200 dark:hover:text-white"
           @click="runRowAction(openKeyInPlayground)"
         >
-          <Icon name="chat" size="xs" class="text-gray-400 dark:text-dark-400" />
-          <span>{{ t('nav.playground') }}</span>
+          <Icon name="chat" size="xs" class="text-gray-500 dark:text-dark-400" />
+          <span>{{ t('keys.chatAction') }}</span>
         </button>
         <button
           v-if="!publicSettings?.hide_ccs_import_button"
           type="button"
           role="menuitem"
-          class="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-gray-700 transition-colors hover:bg-[var(--vsve-kumo-recessed)] hover:text-gray-950 dark:text-dark-200 dark:hover:text-white"
+          data-test="key-action-ccswitch"
+          class="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-gray-800 transition-colors hover:bg-[var(--vsve-kumo-recessed)] hover:text-gray-950 dark:text-dark-200 dark:hover:text-white"
           @click="runRowAction(importToCcswitch)"
         >
-          <Icon name="sync" size="xs" class="text-gray-400 dark:text-dark-400" />
+          <Icon name="swap" size="xs" class="text-gray-500 dark:text-dark-400" />
           <span>{{ t('keys.importToCcSwitch') }}</span>
         </button>
         <button
           type="button"
           role="menuitem"
+          data-test="key-action-use"
+          class="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-gray-800 transition-colors hover:bg-[var(--vsve-kumo-recessed)] hover:text-gray-950 dark:text-dark-200 dark:hover:text-white"
+          @click="runRowAction(openUseKeyModal)"
+        >
+          <Icon name="terminal" size="xs" class="text-gray-500 dark:text-dark-400" />
+          <span>{{ t('keys.useKey') }}</span>
+        </button>
+        <button
+          type="button"
+          role="menuitem"
           data-test="key-action-edit"
-          class="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-gray-700 transition-colors hover:bg-[var(--vsve-kumo-recessed)] hover:text-gray-950 dark:text-dark-200 dark:hover:text-white"
+          class="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-gray-800 transition-colors hover:bg-[var(--vsve-kumo-recessed)] hover:text-gray-950 dark:text-dark-200 dark:hover:text-white"
           @click="runRowAction(editKey)"
         >
-          <Icon name="edit" size="xs" class="text-gray-400 dark:text-dark-400" />
+          <Icon name="edit" size="xs" class="text-gray-500 dark:text-dark-400" />
           <span>{{ t('common.edit') }}</span>
         </button>
         <button
           type="button"
           role="menuitem"
-          class="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-gray-700 transition-colors hover:bg-[var(--vsve-kumo-recessed)] hover:text-gray-950 dark:text-dark-200 dark:hover:text-white"
+          data-test="key-action-toggle-status"
+          class="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-gray-800 transition-colors hover:bg-[var(--vsve-kumo-recessed)] hover:text-gray-950 dark:text-dark-200 dark:hover:text-white"
           @click="runRowAction(toggleKeyStatus)"
         >
           <Icon
-            :name="selectedKeyForActions.status === 'active' ? 'ban' : 'checkCircle'"
+            :name="selectedKeyForActions.status === 'active' ? 'power' : 'checkCircle'"
             size="xs"
-            class="text-gray-400 dark:text-dark-400"
+            class="text-gray-500 dark:text-dark-400"
           />
           <span>{{ selectedKeyForActions.status === 'active' ? t('keys.disable') : t('keys.enable') }}</span>
         </button>
@@ -618,6 +643,7 @@
         <button
           type="button"
           role="menuitem"
+          data-test="key-action-delete"
           class="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-red-600 transition-colors hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-500/15"
           @click="runRowAction(confirmDelete)"
         >
@@ -733,7 +759,6 @@ import type { BatchApiKeyUsageStats } from '@/api/usage'
 import { formatDateTime } from '@/utils/format'
 import { formatSiteCost, formatSiteMoney } from '@/composables/useSiteCurrency'
 import { extractApiErrorMessage } from '@/utils/apiError'
-import { maskApiKey } from '@/utils/maskApiKey'
 
 const appStore = useAppStore()
 const onboardingStore = useOnboardingStore()
@@ -743,12 +768,12 @@ const allColumns = computed<Column[]>(() => [
   { key: 'name', label: t('common.name'), sortable: true },
   { key: 'id', label: t('keys.id'), sortable: true },
   { key: 'key', label: t('keys.apiKey'), sortable: false },
+  { key: 'status', label: t('common.status'), sortable: true },
+  { key: 'usage', label: t('keys.quota'), sortable: false },
   { key: 'group', label: t('keys.group'), sortable: true },
   { key: 'current_concurrency', label: t('keys.currentConcurrency'), sortable: true },
-  { key: 'usage', label: t('keys.usage'), sortable: false },
   { key: 'rate_limit', label: t('keys.rateLimitColumn'), sortable: false },
   { key: 'expires_at', label: t('keys.expiresAt'), sortable: true },
-  { key: 'status', label: t('common.status'), sortable: true },
   { key: 'last_used_at', label: t('keys.lastUsedAt'), sortable: true },
   { key: 'last_used_ip', label: t('keys.lastUsedIP'), sortable: false },
   { key: 'created_at', label: t('keys.created'), sortable: true },
@@ -756,13 +781,24 @@ const allColumns = computed<Column[]>(() => [
 ])
 
 const ALWAYS_VISIBLE_COLUMNS = new Set(['name', 'actions'])
-const DEFAULT_HIDDEN_COLUMNS = ['id', 'rate_limit', 'last_used_at', 'last_used_ip']
+const DEFAULT_HIDDEN_COLUMNS = [
+  'id',
+  'current_concurrency',
+  'rate_limit',
+  'expires_at',
+  'last_used_ip',
+  'created_at',
+]
 const HIDDEN_COLUMNS_KEY = 'api-key-hidden-columns'
 const COLUMN_SETTINGS_VERSION_KEY = 'api-key-column-settings-version'
-const COLUMN_SETTINGS_VERSION = 3
+const COLUMN_SETTINGS_VERSION = 4
 const VERSION_NEW_HIDDEN_COLUMNS: Record<number, string[]> = {
   2: ['last_used_ip'],
-  3: ['id']
+  3: ['id'],
+  4: ['current_concurrency', 'expires_at', 'created_at'],
+}
+const VERSION_NEW_SHOWN_COLUMNS: Record<number, string[]> = {
+  4: ['last_used_at'],
 }
 
 const toggleableColumns = computed(() =>
@@ -801,6 +837,9 @@ const loadSavedColumns = () => {
             if (validColumnKeys.has(key) && !ALWAYS_VISIBLE_COLUMNS.has(key)) {
               hiddenColumns.add(key)
             }
+          }
+          for (const key of VERSION_NEW_SHOWN_COLUMNS[v] ?? []) {
+            hiddenColumns.delete(key)
           }
         }
         saveColumnsToStorage()
@@ -884,6 +923,7 @@ const showColumnDropdown = ref(false)
 const pendingCcsRow = ref<ApiKey | null>(null)
 const selectedKey = ref<ApiKey | null>(null)
 const copiedKeyId = ref<number | null>(null)
+const revealedKeyIds = reactive<Set<number>>(new Set())
 const groupSelectorKeyId = ref<number | null>(null)
 const actionMenuKeyId = ref<number | null>(null)
 const publicSettings = ref<PublicSettings | null>(null)
@@ -965,20 +1005,74 @@ const shouldSubmitEditStatus = (key: ApiKey, status: 'active' | 'inactive') => {
   return true
 }
 
-// Filter dropdown options
+// Filter & sort dropdown options
 const groupFilterOptions = computed(() => [
   { value: '', label: t('keys.allGroups') },
   { value: 0, label: t('keys.noGroup') },
   ...groups.value.map((g) => ({ value: g.id, label: g.name }))
 ])
 
-const statusFilterOptions = computed(() => [
-  { value: '', label: t('keys.allStatus') },
-  { value: 'active', label: t('keys.status.active') },
-  { value: 'inactive', label: t('keys.status.inactive') },
-  { value: 'quota_exhausted', label: t('keys.status.quota_exhausted') },
-  { value: 'expired', label: t('keys.status.expired') }
+const sortPresetOptions = computed(() => [
+  { value: 'created_at:desc', label: t('keys.sortCreatedDesc') },
+  { value: 'last_used_at:desc', label: t('keys.sortLastUsedDesc') },
+  { value: 'name:asc', label: t('keys.sortNameAsc') },
 ])
+
+const selectedSortPreset = computed(() => {
+  const current = `${sortState.value.sort_by}:${sortState.value.sort_order}`
+  return sortPresetOptions.value.some((o) => o.value === current) ? current : 'created_at:desc'
+})
+
+const onSortPresetChange = (value: string | number | boolean | null) => {
+  const raw = String(value || 'created_at:desc')
+  const [sortBy, sortOrder] = raw.split(':') as [string, 'asc' | 'desc']
+  handleSort(sortBy || 'created_at', sortOrder === 'asc' ? 'asc' : 'desc')
+}
+
+const toggleRevealKey = (keyId: number) => {
+  if (revealedKeyIds.has(keyId)) {
+    revealedKeyIds.delete(keyId)
+  } else {
+    revealedKeyIds.add(keyId)
+  }
+}
+
+const formatRelativeTime = (iso: string | null | undefined): string => {
+  if (!iso) return ''
+  const ts = new Date(iso).getTime()
+  if (Number.isNaN(ts)) return iso
+  const diffSec = Math.max(0, Math.floor((now.value.getTime() - ts) / 1000))
+  if (diffSec < 60) return t('keys.relativeJustNow')
+  const diffMin = Math.floor(diffSec / 60)
+  if (diffMin < 60) return t('keys.relativeMinutesAgo', { n: diffMin })
+  const diffHr = Math.floor(diffMin / 60)
+  if (diffHr < 24) return t('keys.relativeHoursAgo', { n: diffHr })
+  const diffDay = Math.floor(diffHr / 24)
+  return t('keys.relativeDaysAgo', { n: diffDay })
+}
+
+const buildNameSubline = (row: ApiKey): string => {
+  if (row.notes && row.notes.trim()) {
+    return row.notes.trim()
+  }
+  if (row.created_at) {
+    return t('keys.createdRelative', { time: formatRelativeTime(row.created_at) })
+  }
+  return ''
+}
+
+const buildNameSublineTooltip = (row: ApiKey): string => {
+  const parts: string[] = []
+  if (row.notes && row.notes.trim()) parts.push(row.notes.trim())
+  if (row.created_at) parts.push(`${t('keys.created')}: ${formatDateTime(row.created_at)}`)
+  return parts.join(' · ')
+}
+
+const buildUsageTooltip = (row: ApiKey): string => {
+  const stats = usageStats.value[row.id]
+  if (!stats) return ''
+  return `${t('keys.today')}: ${formatSiteCost(stats.today_actual_cost, 4)} · ${t('keys.total')}: ${formatSiteCost(stats.total_actual_cost, 4)}`
+}
 
 const onFilterChange = () => {
   selectedIds.value = []
@@ -1120,6 +1214,7 @@ const loadApiKeys = async () => {
       signal
     })
     if (signal.aborted) return
+    revealedKeyIds.clear()
     apiKeys.value = response.items
     handleSelectionChange(selectedIds.value)
     pagination.value.total = response.total

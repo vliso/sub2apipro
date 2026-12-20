@@ -44,4 +44,17 @@ describe('ModelCombobox', () => {
     await input.trigger('keydown', { key: 'Enter' })
     expect(wrapper.emitted('update:modelValue')?.[0]).toEqual(['gpt-6.1-sol'])
   })
+
+  it('shows empty state when typed query matches no models while preserving custom input', async () => {
+    const wrapper = mount(ModelCombobox, {
+      props: { modelValue: 'custom-xyz-999', options },
+      global: { plugins: [i18n] },
+    })
+
+    const input = wrapper.get('input')
+    await input.setValue('custom-xyz-999')
+    expect(wrapper.findAll('[role="option"]')).toHaveLength(0)
+    expect(wrapper.find('[data-test="model-combobox-empty"]').exists()).toBe(true)
+    expect(wrapper.get('[data-test="model-combobox-empty"]').text()).toContain('没有匹配的模型')
+  })
 })

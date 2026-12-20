@@ -1,13 +1,19 @@
 <template>
   <div ref="rootRef" class="relative">
     <div class="relative">
+      <span
+        class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-gray-400 dark:text-dark-400"
+        aria-hidden="true"
+      >
+        <Icon name="search" size="xs" />
+      </span>
       <input
         :id="inputId"
         ref="inputRef"
         :value="modelValue"
         type="text"
         autocomplete="off"
-        class="input h-9 w-full pr-14 font-mono text-xs"
+        class="input h-9 w-full rounded-lg pl-8 pr-8 font-mono text-xs"
         :class="{ 'border-red-500 ring-1 ring-red-500/30 dark:border-red-500': invalid }"
         :placeholder="placeholder"
         :aria-label="ariaLabel"
@@ -17,67 +23,59 @@
         @input="onInput"
         @keydown="onKeydown"
       />
-      <div class="absolute inset-y-0 right-1.5 flex items-center gap-0.5">
-        <button
-          v-if="modelValue"
-          type="button"
-          class="inline-flex h-6 w-6 items-center justify-center rounded-md text-gray-400 transition-colors hover:bg-[var(--vsve-kumo-recessed)] hover:text-gray-700 dark:hover:text-dark-200"
-          :aria-label="t('common.clear')"
-          @mousedown.prevent
-          @click="clearValue"
-        >
-          <Icon name="x" size="xs" />
-        </button>
-        <button
-          type="button"
-          class="inline-flex h-6 w-6 items-center justify-center rounded-md text-gray-400 transition-colors hover:bg-[var(--vsve-kumo-recessed)] hover:text-gray-700 dark:hover:text-dark-200"
-          tabindex="-1"
-          aria-hidden="true"
-          @mousedown.prevent
-          @click="toggleDropdown"
-        >
-          <Icon
-            name="chevronDown"
-            size="xs"
-            class="transition-transform duration-150"
-            :class="{ 'rotate-180': isOpen }"
-          />
-        </button>
-      </div>
+      <button
+        v-if="modelValue"
+        type="button"
+        class="absolute inset-y-0 right-1.5 my-auto inline-flex h-6 w-6 items-center justify-center rounded-md text-gray-400 transition-colors hover:bg-[var(--vsve-kumo-recessed)] hover:text-gray-700 dark:hover:text-dark-200"
+        :aria-label="t('common.clear')"
+        @mousedown.prevent
+        @click="clearValue"
+      >
+        <Icon name="x" size="xs" />
+      </button>
     </div>
 
     <div
-      v-if="isOpen && filteredOptions.length > 0"
-      class="absolute left-0 right-0 z-[80] mt-1 max-h-52 overflow-y-auto rounded-xl border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] p-1 shadow-xl"
+      v-if="isOpen && (filteredOptions.length > 0 || (isFiltering && modelValue.trim().length > 0))"
+      class="absolute left-0 right-0 z-[80] mt-1 max-h-48 overflow-y-auto rounded-lg border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] p-1 shadow-lg"
       role="listbox"
     >
-      <button
-        v-for="(option, index) in filteredOptions"
-        :key="option.name"
-        type="button"
-        role="option"
-        :aria-selected="modelValue === option.name"
-        :class="[
-          'flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors',
-          index === highlightedIndex
-            ? 'bg-[var(--vsve-kumo-recessed)] text-gray-950 dark:text-white'
-            : 'text-gray-700 hover:bg-[var(--vsve-kumo-elevated)] dark:text-dark-200'
-        ]"
-        @mousedown.prevent
-        @mouseenter="highlightedIndex = index"
-        @click="selectOption(option.name)"
+      <template v-if="filteredOptions.length > 0">
+        <button
+          v-for="(option, index) in filteredOptions"
+          :key="option.name"
+          type="button"
+          role="option"
+          :aria-selected="modelValue === option.name"
+          :class="[
+            'flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left transition-colors',
+            index === highlightedIndex
+              ? 'bg-[var(--vsve-kumo-recessed)] text-gray-950 dark:text-white'
+              : 'text-gray-700 hover:bg-[var(--vsve-kumo-elevated)] dark:text-dark-200'
+          ]"
+          @mousedown.prevent
+          @mouseenter="highlightedIndex = index"
+          @click="selectOption(option.name)"
+        >
+          <span class="flex min-w-0 items-center gap-2">
+            <ModelVendorIcon :vendor="detectVendor(option.name, option.platform || '')" size="xs" class="shrink-0" />
+            <span class="truncate font-mono text-xs">{{ option.name }}</span>
+          </span>
+          <Icon
+            v-if="modelValue === option.name"
+            name="check"
+            size="xs"
+            class="shrink-0 text-gray-950 dark:text-white"
+          />
+        </button>
+      </template>
+      <div
+        v-else
+        data-test="model-combobox-empty"
+        class="px-2 py-3 text-center text-xs text-gray-400 dark:text-dark-400"
       >
-        <span class="flex min-w-0 items-center gap-2">
-          <ModelVendorIcon :vendor="detectVendor(option.name, option.platform || '')" size="xs" class="shrink-0" />
-          <span class="truncate font-mono text-xs">{{ option.name }}</span>
-        </span>
-        <Icon
-          v-if="modelValue === option.name"
-          name="check"
-          size="xs"
-          class="shrink-0 text-gray-950 dark:text-white"
-        />
-      </button>
+        {{ t('keys.ccsClientSelect.noMatchingModel') }}
+      </div>
     </div>
   </div>
 </template>
@@ -134,16 +132,6 @@ function openDropdown() {
   isOpen.value = true
   isFiltering.value = false
   highlightedIndex.value = -1
-}
-
-function toggleDropdown() {
-  if (isOpen.value) {
-    isOpen.value = false
-    isFiltering.value = false
-  } else {
-    openDropdown()
-    inputRef.value?.focus()
-  }
 }
 
 function onInput(event: Event) {
