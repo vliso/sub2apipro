@@ -324,6 +324,7 @@ export interface PublicSettings {
   payment_balance_disabled: boolean
   model_plaza_enabled: boolean
   model_plaza_require_auth: boolean
+  site_changes_enabled: boolean
   plugin_management_enabled: boolean
   service_quota_enabled: boolean
   affiliate_enabled: boolean
@@ -795,6 +796,7 @@ export interface ApiKey {
   user_id: number
   key: string
   name: string
+  notes?: string
   group_id: number | null
   status: 'active' | 'inactive' | 'quota_exhausted' | 'expired'
   ip_whitelist: string[]
@@ -824,12 +826,14 @@ export interface ApiKey {
 
 export interface CreateApiKeyRequest {
   name: string
+  notes?: string
   group_id?: number | null
   custom_key?: string // Optional custom API Key
   ip_whitelist?: string[]
   ip_blacklist?: string[]
   quota?: number // Quota limit in USD (0 = unlimited)
   expires_in_days?: number // Days until expiry (null = never expires)
+  expires_at?: string // Optional explicit expiration timestamp (ISO 8601)
   rate_limit_5h?: number
   rate_limit_1d?: number
   rate_limit_7d?: number
@@ -837,6 +841,7 @@ export interface CreateApiKeyRequest {
 
 export interface UpdateApiKeyRequest {
   name?: string
+  notes?: string
   group_id?: number | null
   status?: 'active' | 'inactive'
   ip_whitelist?: string[]

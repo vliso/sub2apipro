@@ -44,9 +44,11 @@
         </router-link>
       </nav>
 
-      <!-- Right: Announcements + Currency + Theme + Language + Recharge CTA + User Pill -->
+      <!-- Right: Announcements + Site Changes + Currency + Theme + Language + Recharge CTA + User Pill -->
       <div class="flex shrink-0 items-center justify-end gap-1.5 sm:gap-2">
         <AnnouncementBell v-if="user" />
+
+        <SiteChangesPopover />
 
         <CurrencySwitcher />
 
@@ -201,6 +203,7 @@ import LocaleSwitcher from '@/components/common/LocaleSwitcher.vue'
 import { formatSiteMoney } from '@/composables/useSiteCurrency'
 import SubscriptionProgressMini from '@/components/common/SubscriptionProgressMini.vue'
 import AnnouncementBell from '@/components/common/AnnouncementBell.vue'
+import SiteChangesPopover from '@/components/common/SiteChangesPopover.vue'
 import VersionBadge from '@/components/common/VersionBadge.vue'
 import VsveBrandMark from '@/components/common/VsveBrandMark.vue'
 import VsveThemeSwitcher from '@/components/navigation/VsveThemeSwitcher.vue'

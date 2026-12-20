@@ -187,7 +187,6 @@ const mountView = () =>
         ReasoningEffortPolicyFields: ValidatingFieldStub,
         CodexManifestAccountsField: ValidatingFieldStub,
         PricingEntryCard: true,
-        VueDraggable: true,
       },
     },
   });

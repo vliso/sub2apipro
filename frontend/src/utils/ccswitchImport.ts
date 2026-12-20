@@ -70,6 +70,9 @@ export interface CcSwitchImportDeeplinkInput {
   apiKey: string
   usageScript: string
   model?: string
+  haikuModel?: string
+  sonnetModel?: string
+  opusModel?: string
   enabled?: boolean
   iconUrl?: string
   notes?: string
@@ -95,6 +98,52 @@ const PLATFORM_DEFAULT_MODELS: Record<string, string> = {
   minimax: 'MiniMax-M2.5',
   zhipu: 'glm-5',
   ollama_cloud: 'llama-4-maverick'
+}
+
+const PLATFORM_FALLBACK_MODEL_LISTS: Record<string, string[]> = {
+  anthropic: [
+    'claude-sonnet-4-6',
+    'claude-opus-4-6',
+    'claude-haiku-4-5-20251001',
+    'claude-sonnet-4-5-20250929'
+  ],
+  openai: [
+    OPENAI_CC_SWITCH_CODEX_MODEL,
+    'gpt-5.4',
+    'gpt-5.3-codex',
+    'gpt-5-mini'
+  ],
+  gemini: [
+    'gemini-2.5-pro',
+    'gemini-2.5-flash',
+    'gemini-3-pro-preview'
+  ],
+  antigravity: [
+    'claude-sonnet-4-6',
+    'claude-opus-4-6',
+    'gemini-2.5-pro',
+    'gemini-2.5-flash'
+  ],
+  deepseek: ['deepseek-chat', 'deepseek-reasoner'],
+  kimi: ['kimi-k2.5', 'kimi-k2-thinking'],
+  zhipu: ['glm-5', 'glm-4.7'],
+  minimax: ['MiniMax-M2.5', 'MiniMax-M2.1'],
+  grok: [GROK_CC_SWITCH_MODEL, 'grok-4', 'grok-3-mini'],
+  ollama_cloud: ['llama-4-maverick', 'qwen3-coder']
+}
+
+export function getFallbackCcSwitchModels(platform: GroupPlatform | undefined | null): string[] {
+  if (platform && PLATFORM_FALLBACK_MODEL_LISTS[platform]) {
+    return PLATFORM_FALLBACK_MODEL_LISTS[platform]
+  }
+  return [
+    'claude-sonnet-4-6',
+    'claude-opus-4-6',
+    'claude-haiku-4-5-20251001',
+    OPENAI_CC_SWITCH_CODEX_MODEL,
+    'gemini-2.5-pro',
+    'deepseek-chat'
+  ]
 }
 
 function encodeBase64Utf8(text: string): string {
@@ -537,12 +586,14 @@ export function buildCcSwitchImportDeeplink(input: CcSwitchImportDeeplinkInput):
     entries.splice(2, 0, ['model', config.model])
   }
 
-  if (config.applyClaudeModelTiers && config.model) {
-    entries.push(
-      ['haikuModel', config.model],
-      ['sonnetModel', config.model],
-      ['opusModel', config.model]
-    )
+  if (config.app === 'claude' || config.app === 'claude-desktop') {
+    const fallbackTier = config.applyClaudeModelTiers && config.model ? config.model : ''
+    const haiku = input.haikuModel?.trim() || fallbackTier
+    const sonnet = input.sonnetModel?.trim() || fallbackTier
+    const opus = input.opusModel?.trim() || fallbackTier
+    if (haiku) entries.push(['haikuModel', haiku])
+    if (sonnet) entries.push(['sonnetModel', sonnet])
+    if (opus) entries.push(['opusModel', opus])
   }
 
   if (config.apiFormat) {
@@ -591,5 +642,17 @@ ${transport}${buildCodexApiKeyAuthConfig(input.apiKey)}
     entries.push(['config', encodeBase64Utf8(payload)])
   }
 
-  return `ccswitch://v1/import?${encodeQueryEntries(entries)}`
+  let deeplink = `ccswitch://v1/import?${encodeQueryEntries(entries)}`
+  // Windows ShellExecute custom-protocol URLs truncate around ~2,048 chars.
+  // If optional decorative fields push the URL near that ceiling, trim them first so core config stays intact.
+  const MAX_SAFE_DEEPLINK_LENGTH = 1980
+  if (deeplink.length > MAX_SAFE_DEEPLINK_LENGTH) {
+    const withoutIcon = entries.filter(([k]) => k !== 'iconUrl')
+    deeplink = `ccswitch://v1/import?${encodeQueryEntries(withoutIcon)}`
+    if (deeplink.length > MAX_SAFE_DEEPLINK_LENGTH) {
+      const withoutIconAndNotes = withoutIcon.filter(([k]) => k !== 'notes')
+      deeplink = `ccswitch://v1/import?${encodeQueryEntries(withoutIconAndNotes)}`
+    }
+  }
+  return deeplink
 }

@@ -614,6 +614,10 @@ const (
 	// the Model Plaza page (global pricing notes, exchange rate, promotions, ...).
 	SettingKeyModelPlazaDescription = "model_plaza_description"
 
+	// SettingKeySiteChangesEnabled controls the Site Changes (model added/removed/price_changed)
+	// navbar popover and /changes console page. Defaults to true (follows ModelPlazaEnabled).
+	SettingKeySiteChangesEnabled = "site_changes_enabled"
+
 	// SettingKeyPluginManagementEnabled controls sidebar visibility only; it does
 	// not stop or otherwise change already loaded plugin runtimes.
 	SettingKeyPluginManagementEnabled = "plugin_management_enabled"

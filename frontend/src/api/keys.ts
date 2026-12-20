@@ -46,16 +46,49 @@ export async function getById(id: number): Promise<ApiKey> {
 }
 
 /**
- * Create new API key
- * @param name - Key name
- * @param groupId - Optional group ID
- * @param customKey - Optional custom key value
- * @param ipWhitelist - Optional IP whitelist
- * @param ipBlacklist - Optional IP blacklist
- * @param quota - Optional quota limit in USD (0 = unlimited)
- * @param expiresInDays - Optional days until expiry (undefined = never expires)
- * @param rateLimitData - Optional rate limit fields
- * @returns Created API key
+ * Create new API key using a typed named payload object.
+ */
+export async function createWithPayload(input: CreateApiKeyRequest): Promise<ApiKey> {
+  const payload: CreateApiKeyRequest = { name: input.name }
+  if (input.notes?.trim()) {
+    payload.notes = input.notes.trim()
+  }
+  if (input.group_id !== undefined) {
+    payload.group_id = input.group_id
+  }
+  if (input.custom_key) {
+    payload.custom_key = input.custom_key
+  }
+  if (input.ip_whitelist && input.ip_whitelist.length > 0) {
+    payload.ip_whitelist = input.ip_whitelist
+  }
+  if (input.ip_blacklist && input.ip_blacklist.length > 0) {
+    payload.ip_blacklist = input.ip_blacklist
+  }
+  if (input.quota !== undefined && input.quota > 0) {
+    payload.quota = input.quota
+  }
+  if (input.expires_at) {
+    payload.expires_at = input.expires_at
+  } else if (input.expires_in_days !== undefined && input.expires_in_days > 0) {
+    payload.expires_in_days = input.expires_in_days
+  }
+  if (input.rate_limit_5h !== undefined && input.rate_limit_5h > 0) {
+    payload.rate_limit_5h = input.rate_limit_5h
+  }
+  if (input.rate_limit_1d !== undefined && input.rate_limit_1d > 0) {
+    payload.rate_limit_1d = input.rate_limit_1d
+  }
+  if (input.rate_limit_7d !== undefined && input.rate_limit_7d > 0) {
+    payload.rate_limit_7d = input.rate_limit_7d
+  }
+
+  const { data } = await apiClient.post<ApiKey>('/keys', payload)
+  return data
+}
+
+/**
+ * Create new API key (legacy positional signature; prefer `createWithPayload`)
  */
 export async function create(
   name: string,
@@ -65,39 +98,23 @@ export async function create(
   ipBlacklist?: string[],
   quota?: number,
   expiresInDays?: number,
-  rateLimitData?: { rate_limit_5h?: number; rate_limit_1d?: number; rate_limit_7d?: number }
+  rateLimitData?: { rate_limit_5h?: number; rate_limit_1d?: number; rate_limit_7d?: number },
+  extra?: { notes?: string; expires_at?: string }
 ): Promise<ApiKey> {
-  const payload: CreateApiKeyRequest = { name }
-  if (groupId !== undefined) {
-    payload.group_id = groupId
-  }
-  if (customKey) {
-    payload.custom_key = customKey
-  }
-  if (ipWhitelist && ipWhitelist.length > 0) {
-    payload.ip_whitelist = ipWhitelist
-  }
-  if (ipBlacklist && ipBlacklist.length > 0) {
-    payload.ip_blacklist = ipBlacklist
-  }
-  if (quota !== undefined && quota > 0) {
-    payload.quota = quota
-  }
-  if (expiresInDays !== undefined && expiresInDays > 0) {
-    payload.expires_in_days = expiresInDays
-  }
-  if (rateLimitData?.rate_limit_5h && rateLimitData.rate_limit_5h > 0) {
-    payload.rate_limit_5h = rateLimitData.rate_limit_5h
-  }
-  if (rateLimitData?.rate_limit_1d && rateLimitData.rate_limit_1d > 0) {
-    payload.rate_limit_1d = rateLimitData.rate_limit_1d
-  }
-  if (rateLimitData?.rate_limit_7d && rateLimitData.rate_limit_7d > 0) {
-    payload.rate_limit_7d = rateLimitData.rate_limit_7d
-  }
-
-  const { data } = await apiClient.post<ApiKey>('/keys', payload)
-  return data
+  return createWithPayload({
+    name,
+    notes: extra?.notes,
+    group_id: groupId,
+    custom_key: customKey,
+    ip_whitelist: ipWhitelist,
+    ip_blacklist: ipBlacklist,
+    quota,
+    expires_in_days: expiresInDays,
+    expires_at: extra?.expires_at,
+    rate_limit_5h: rateLimitData?.rate_limit_5h,
+    rate_limit_1d: rateLimitData?.rate_limit_1d,
+    rate_limit_7d: rateLimitData?.rate_limit_7d
+  })
 }
 
 /**
@@ -161,6 +178,7 @@ export const keysAPI = {
   list,
   getById,
   create,
+  createWithPayload,
   update,
   bulkUpdate,
   delete: deleteKey,

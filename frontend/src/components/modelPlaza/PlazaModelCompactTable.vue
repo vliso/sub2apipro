@@ -6,23 +6,23 @@
       <table class="min-w-full divide-y divide-gray-200 text-left text-xs dark:divide-dark-800">
         <thead class="bg-gray-50/90 text-[11px] font-semibold uppercase tracking-wider text-gray-500 dark:bg-dark-950/70 dark:text-dark-400">
           <tr>
-            <th class="px-4 py-3">{{ t('portal.pricingPage.table.model') }}</th>
-            <th class="px-3 py-3">{{ t('portal.pricingPage.table.vendor') }}</th>
-            <th class="px-3 py-3">{{ t('portal.pricingPage.table.billing') }}</th>
-            <th class="px-3 py-3 text-right">
+            <th class="pl-3.5 pr-2.5 py-2.5">{{ t('portal.pricingPage.table.model') }}</th>
+            <th class="px-2.5 py-2.5">{{ t('portal.pricingPage.table.vendor') }}</th>
+            <th class="px-2.5 py-2.5">{{ t('portal.pricingPage.table.billing') }}</th>
+            <th class="px-2.5 py-2.5 text-right">
               {{ t('portal.pricingPage.colInput') }}
               <span class="font-mono font-normal normal-case opacity-75">({{ unitSuffix }})</span>
             </th>
-            <th class="px-3 py-3 text-right">
+            <th class="px-2.5 py-2.5 text-right">
               {{ t('portal.pricingPage.colOutput') }}
               <span class="font-mono font-normal normal-case opacity-75">({{ unitSuffix }})</span>
             </th>
-            <th class="px-3 py-3 text-right">
+            <th class="px-2.5 py-2.5 text-right">
               {{ t('portal.pricingPage.colCacheRead') }}
             </th>
-            <th class="px-3 py-3">{{ t('portal.pricingPage.table.groups') }}</th>
-            <th class="px-3 py-3">{{ t('portal.pricingPage.table.endpoints') }}</th>
-            <th class="px-3 py-3 text-right">{{ t('portal.pricingPage.table.action') }}</th>
+            <th class="px-2.5 py-2.5">{{ t('portal.pricingPage.table.groups') }}</th>
+            <th class="px-2.5 py-2.5">{{ t('portal.pricingPage.table.endpoints') }}</th>
+            <th class="pl-2.5 pr-3.5 py-2.5 text-right">{{ t('portal.pricingPage.table.action') }}</th>
           </tr>
         </thead>
         <tbody class="divide-y divide-gray-100 dark:divide-dark-800">
@@ -33,7 +33,7 @@
             @click="$emit('open-detail', item)"
           >
             <!-- Model Name + Copy -->
-            <td class="whitespace-nowrap px-4 py-3">
+            <td class="whitespace-nowrap pl-3.5 pr-2.5 py-2.5">
               <div class="flex items-center gap-2">
                 <span
                   class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border"
@@ -60,12 +60,12 @@
             </td>
 
             <!-- Vendor -->
-            <td class="whitespace-nowrap px-3 py-3 text-gray-600 dark:text-dark-300">
+            <td class="whitespace-nowrap px-2.5 py-2.5 text-gray-600 dark:text-dark-300">
               {{ item.vendorLabel }}
             </td>
 
             <!-- Billing -->
-            <td class="whitespace-nowrap px-3 py-3">
+            <td class="whitespace-nowrap px-2.5 py-2.5">
               <span
                 class="inline-flex items-center rounded border border-gray-200 bg-gray-50 px-1.5 py-0.5 text-[10px] font-medium text-gray-600 dark:border-dark-700 dark:bg-dark-800 dark:text-dark-300"
               >
@@ -74,7 +74,7 @@
             </td>
 
             <!-- Input -->
-            <td class="vsve-mono-num whitespace-nowrap px-3 py-3 text-right font-mono font-semibold text-gray-900 dark:text-white">
+            <td class="vsve-mono-num whitespace-nowrap px-2.5 py-2.5 text-right font-mono font-semibold text-gray-900 dark:text-white">
               <template v-if="activeOffer(item).isPerCall">
                 {{ formatUsdPrice(getDisplayPrice(activeOffer(item), 'perRequest', priceMode), tokenUnit, true) }}
                 <span class="text-[10px] font-normal text-gray-400">{{ t('portal.pricingPage.perCallShort') }}</span>
@@ -85,7 +85,7 @@
             </td>
 
             <!-- Output -->
-            <td class="vsve-mono-num whitespace-nowrap px-3 py-3 text-right font-mono font-semibold text-gray-900 dark:text-white">
+            <td class="vsve-mono-num whitespace-nowrap px-2.5 py-2.5 text-right font-mono font-semibold text-gray-900 dark:text-white">
               <template v-if="activeOffer(item).isPerCall">—</template>
               <template v-else>
                 {{ formatUsdPrice(getDisplayPrice(activeOffer(item), 'output', priceMode), tokenUnit) }}
@@ -93,7 +93,7 @@
             </td>
 
             <!-- Cache Read -->
-            <td class="vsve-mono-num whitespace-nowrap px-3 py-3 text-right font-mono text-gray-600 dark:text-dark-300">
+            <td class="vsve-mono-num whitespace-nowrap px-2.5 py-2.5 text-right font-mono text-gray-600 dark:text-dark-300">
               <template v-if="activeOffer(item).isPerCall">—</template>
               <template v-else>
                 {{ formatUsdPrice(getDisplayPrice(activeOffer(item), 'cacheRead', priceMode), tokenUnit) }}
@@ -101,7 +101,7 @@
             </td>
 
             <!-- Groups -->
-            <td class="whitespace-nowrap px-3 py-3">
+            <td class="whitespace-nowrap px-2.5 py-2.5">
               <div class="flex items-center gap-1">
                 <span
                   class="max-w-[110px] truncate rounded border border-gray-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-gray-700 dark:border-dark-700 dark:bg-dark-800 dark:text-dark-200"
@@ -120,7 +120,7 @@
             </td>
 
             <!-- Endpoints -->
-            <td class="whitespace-nowrap px-3 py-3">
+            <td class="whitespace-nowrap px-2.5 py-2.5">
               <div class="flex items-center gap-1">
                 <span
                   v-for="ep in item.endpoints.slice(0, 2)"
@@ -140,7 +140,7 @@
             </td>
 
             <!-- Detail Action -->
-            <td class="whitespace-nowrap px-3 py-3 text-right">
+            <td class="whitespace-nowrap pl-2.5 pr-3.5 py-2.5 text-right">
               <span class="inline-flex items-center gap-0.5 text-xs font-medium text-gray-500 dark:text-dark-400">
                 <span>{{ t('portal.pricingPage.detailAction') }}</span>
                 <Icon name="chevronRight" size="xs" />

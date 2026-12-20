@@ -216,7 +216,7 @@ import { useI18n } from 'vue-i18n'
 import { useAdminSettingsStore, useAppStore, useAuthStore, useOnboardingStore } from '@/stores'
 import Icon from '@/components/icons/Icon.vue'
 import { sanitizeSvg } from '@/utils/sanitize'
-import { FeatureFlags, makeSidebarFlag } from '@/utils/featureFlags'
+import { FeatureFlags, isFeatureFlagEnabled, makeSidebarFlag } from '@/utils/featureFlags'
 import { useBatchImageAccess } from '@/composables/useBatchImageAccess'
 
 interface NavItem {
@@ -644,6 +644,21 @@ const PriceTagIcon = {
     )
 }
 
+const ActivityIcon = {
+  render: () =>
+    h(
+      'svg',
+      { fill: 'none', viewBox: '0 0 24 24', stroke: 'currentColor', 'stroke-width': '1.5' },
+      [
+        h('path', {
+          'stroke-linecap': 'round',
+          'stroke-linejoin': 'round',
+          d: 'M4.5 5.25A2.25 2.25 0 016.75 3h10.5a2.25 2.25 0 012.25 2.25v13.5A2.25 2.25 0 0117.25 21H6.75a2.25 2.25 0 01-2.25-2.25V5.25zM7.5 12h2l1.5-3.5 2 7 1.5-3.5h2'
+        })
+      ]
+    )
+}
+
 const ChevronDownIcon = {
   render: () =>
     h(
@@ -685,6 +700,7 @@ function buildSelfConsoleItems(withDashboard: boolean): NavItem[] {
   }
   items.push(
     { path: '/pricing?embedded=1', label: t('portal.nav.models'), icon: PriceTagIcon, featureFlag: makeSidebarFlag(FeatureFlags.modelPlaza) },
+    { path: '/changes', label: t('siteChanges.title'), icon: ActivityIcon, featureFlag: () => isFeatureFlagEnabled(FeatureFlags.modelPlaza) && isFeatureFlagEnabled(FeatureFlags.siteChanges) },
     { path: '/keys', label: t('nav.apiKeysManage'), icon: KeyIcon },
     { path: '/usage', label: t('nav.usageLogs'), icon: ChartIcon, hideInSimpleMode: true },
     { path: '/batch-image', label: t('nav.batchImage'), icon: BatchImageIcon, hideInSimpleMode: true, featureFlag: flagBatchImageAccess },

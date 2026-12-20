@@ -14,9 +14,11 @@
         <div ref="dialogRef" :class="['modal-content', widthClasses]" @click.stop>
           <!-- Header -->
           <div class="modal-header">
-            <h3 :id="dialogId" class="modal-title">
-              {{ title }}
-            </h3>
+            <slot name="header" :title-id="dialogId">
+              <h3 :id="dialogId" class="modal-title">
+                {{ title }}
+              </h3>
+            </slot>
             <button
               v-if="showCloseButton"
               @click="emit('close')"

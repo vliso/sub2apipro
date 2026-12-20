@@ -41,6 +41,10 @@ func (APIKey) Fields() []ent.Field {
 		field.String("name").
 			MaxLen(100).
 			NotEmpty(),
+		field.String("notes").
+			MaxLen(500).
+			Default("").
+			Comment("Optional user notes for this API key"),
 		field.Int64("group_id").
 			Optional().
 			Nillable(),

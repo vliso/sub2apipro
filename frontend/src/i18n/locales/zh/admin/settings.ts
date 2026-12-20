@@ -67,6 +67,8 @@ export default {
           enabledHint: '开启后顶栏显示入口，页面可通过 /model-plaza 独立访问。',
           requireAuth: '需要登录才可访问',
           requireAuthHint: '开启后未登录访问将跳转登录页；关闭则公开可见，匿名访客仅展示非专属分组。',
+          siteChanges: '启用站内变动记录',
+          siteChangesHint: '自动记录模型上架、下架及价格调整并在顶栏与控制台展示；关闭后将隐藏入口并禁用接口。',
           priceDescription: '价格说明（Markdown）',
           priceDescriptionHint: '展示在模型广场页面顶部，可用于说明计费规则、汇率、优惠活动等。',
         },

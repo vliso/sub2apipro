@@ -1,15 +1,15 @@
 <template>
-  <AppLayout>
-    <div class="space-y-6">
+  <AppLayout hide-page-header>
+    <div class="space-y-5">
       <div v-if="loading" class="flex items-center justify-center py-16">
         <div class="h-8 w-8 animate-spin rounded-full border-b-2 border-primary-600"></div>
       </div>
 
       <template v-else>
-        <div class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+        <div class="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div>
-            <h1 class="text-2xl font-semibold text-gray-900 dark:text-white">{{ t('admin.riskControl.title') }}</h1>
-            <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">{{ t('admin.riskControl.description') }}</p>
+            <h1 class="text-[17px] font-semibold tracking-tight text-gray-950 dark:text-white sm:text-[18px] sm:leading-snug">{{ t('admin.riskControl.title') }}</h1>
+            <p class="mt-0.5 text-xs text-gray-500 dark:text-dark-400 sm:text-[13px]">{{ t('admin.riskControl.description') }}</p>
           </div>
           <div class="flex flex-wrap items-center gap-2">
             <button type="button" class="btn btn-secondary inline-flex items-center gap-2" :disabled="statusLoading" @click="loadStatus(false)">

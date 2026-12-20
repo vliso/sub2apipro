@@ -15,7 +15,8 @@
     <!-- Optional Admin Markdown Announcement + Anonymous Notice -->
     <div
       v-if="descriptionHtml || (!isAuthenticated && !loading && !error && allModels.length > 0)"
-      class="space-y-3 border-b border-gray-200/75 px-4 py-4 dark:border-dark-800/80 sm:px-6 lg:px-8"
+      class="space-y-3 border-b border-gray-200/75 dark:border-dark-800/80"
+      :class="embedded ? 'px-0 py-3' : 'px-4 py-4 sm:px-6 lg:px-8'"
     >
       <div
         v-if="descriptionHtml"
@@ -32,9 +33,23 @@
     </div>
 
     <!-- Main Two-Column Catalog Workspace -->
-    <div class="bg-gray-50/55 px-4 py-6 dark:bg-dark-950 sm:px-6 lg:px-8">
+    <div
+      :class="
+        embedded
+          ? 'bg-transparent px-0 py-4'
+          : 'bg-gray-50/55 px-4 py-6 dark:bg-dark-950 sm:px-6 lg:px-8'
+      "
+    >
       <!-- Loading State -->
-      <div v-if="loading" class="grid grid-cols-1 gap-6 xl:grid-cols-[260px_minmax(0,1fr)]">
+      <div
+        v-if="loading"
+        class="grid grid-cols-1"
+        :class="
+          embedded
+            ? 'gap-5 xl:grid-cols-[224px_minmax(0,1fr)]'
+            : 'gap-6 xl:grid-cols-[260px_minmax(0,1fr)]'
+        "
+      >
         <div class="hidden h-[420px] animate-pulse rounded-xl border border-gray-200 bg-gray-50 dark:border-dark-800 dark:bg-dark-900 xl:block" />
         <div class="space-y-4">
           <div class="h-12 animate-pulse rounded-xl border border-gray-200 bg-gray-50 dark:border-dark-800 dark:bg-dark-900" />
@@ -59,11 +74,17 @@
       <!-- Loaded Workspace -->
       <div
         v-else
-        class="grid grid-cols-1 items-start gap-6 xl:grid-cols-[260px_minmax(0,1fr)]"
+        class="grid grid-cols-1 items-start"
+        :class="
+          embedded
+            ? 'gap-5 xl:grid-cols-[224px_minmax(0,1fr)]'
+            : 'gap-6 xl:grid-cols-[260px_minmax(0,1fr)]'
+        "
       >
         <!-- Left Desktop Filter Sidebar -->
         <aside
-          class="hidden rounded-xl border border-gray-200/90 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:border-dark-800 dark:bg-dark-900 xl:sticky xl:top-20 xl:block"
+          class="hidden rounded-xl border border-gray-200/90 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:border-dark-800 dark:bg-dark-900 xl:sticky xl:block"
+          :class="embedded ? 'xl:top-4' : 'xl:top-20'"
         >
           <PlazaSidebarFilters
             :active-filter-count="activeFilterCount"

@@ -84,7 +84,7 @@
             />
           </div>
 
-          <!-- Primary & Secondary Actions + Copyable Gateway Base URL -->
+          <!-- Primary Action + Copyable Gateway Base URL -->
           <div class="mt-8 flex flex-wrap items-center gap-3">
             <button
               type="button"
@@ -95,15 +95,6 @@
                 <span>{{ t('portal.hero.getApiKey') }}</span>
                 <span aria-hidden="true">&rarr;</span>
               </span>
-            </button>
-
-            <button
-              v-if="modelPlazaEnabled"
-              type="button"
-              class="vsve-ghost-pill inline-flex h-10 items-center justify-center rounded-full border border-[#27272a] bg-[#18181b] px-5 text-sm font-medium text-[#e4e4e7] hover:border-[#3f3f46] hover:bg-[#27272a]"
-              @click="handleExploreModels"
-            >
-              {{ t('portal.hero.exploreModels') }}
             </button>
 
             <!-- One-click Copyable Endpoint Pill -->

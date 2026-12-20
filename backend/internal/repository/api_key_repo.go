@@ -43,10 +43,12 @@ func (r *apiKeyRepository) activeQuery() *dbent.APIKeyQuery {
 }
 
 func (r *apiKeyRepository) Create(ctx context.Context, key *service.APIKey) error {
-	builder := r.client.APIKey.Create().
+	client := clientFromContext(ctx, r.client)
+	builder := client.APIKey.Create().
 		SetUserID(key.UserID).
 		SetKey(key.Key).
 		SetName(key.Name).
+		SetNotes(key.Notes).
 		SetStatus(key.Status).
 		SetNillableGroupID(key.GroupID).
 		SetNillableLastUsedAt(key.LastUsedAt).
@@ -252,11 +254,6 @@ func (r *apiKeyRepository) Update(ctx context.Context, key *service.APIKey, fiel
 		return nil
 	}
 
-	// 使用原子操作：将软删除检查与更新合并到同一语句，避免竞态条件。
-	// 之前的实现先检查 Exist 再 UpdateOneID，若在两步之间发生软删除，
-	// 则会更新已删除的记录。
-	// 这里选择 Update().Where()，确保只有未软删除记录能被更新。
-	// 同时显式设置 updated_at，避免二次查询带来的并发可见性问题。
 	client := clientFromContext(ctx, r.client)
 	now := time.Now()
 	builder := client.APIKey.Update().
@@ -264,6 +261,9 @@ func (r *apiKeyRepository) Update(ctx context.Context, key *service.APIKey, fiel
 		SetUpdatedAt(now)
 	if fields.Name {
 		builder.SetName(key.Name)
+	}
+	if fields.Notes {
+		builder.SetNotes(key.Notes)
 	}
 	if fields.Status {
 		builder.SetStatus(key.Status)
@@ -892,6 +892,7 @@ func apiKeyEntityToService(m *dbent.APIKey) *service.APIKey {
 		UserID:        m.UserID,
 		Key:           m.Key,
 		Name:          m.Name,
+		Notes:         m.Notes,
 		Status:        m.Status,
 		IPWhitelist:   m.IPWhitelist,
 		IPBlacklist:   m.IPBlacklist,

@@ -13,57 +13,70 @@
           @click="handleClose"
         />
 
-        <!-- Centered Modal Dialog -->
-        <div class="flex min-h-full items-center justify-center p-4 sm:p-6">
+        <!-- Centered Modal Dialog with generous top/bottom breathing room -->
+        <div class="flex min-h-full items-center justify-center px-4 py-8 sm:px-6 sm:py-10">
           <div
-            class="vsve-auth-card relative w-full max-w-[420px] rounded-2xl border border-gray-200 bg-white p-6 shadow-2xl dark:border-dark-700 dark:bg-dark-900 sm:p-7"
+            class="vsve-auth-card relative max-h-[calc(100dvh-4rem)] w-full max-w-[440px] overflow-y-auto scrollbar-hide rounded-2xl border border-gray-200/90 bg-white/95 px-6 py-5 shadow-2xl backdrop-blur-xl dark:border-dark-700/90 dark:bg-dark-900/95 sm:px-7 sm:py-6"
             @click.stop
           >
             <!-- Top-right Close Button -->
             <button
               type="button"
               :aria-label="t('auth.modal.closeAria')"
-              class="absolute right-4 top-4 inline-flex h-8 w-8 items-center justify-center rounded-lg text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-900 dark:text-dark-400 dark:hover:bg-dark-800 dark:hover:text-white"
+              class="absolute right-3.5 top-3.5 z-10 inline-flex h-8 w-8 items-center justify-center rounded-lg text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-900 dark:text-dark-400 dark:hover:bg-dark-800 dark:hover:text-white"
               @click="handleClose"
             >
               <Icon name="x" size="sm" />
             </button>
 
             <!-- Brand Mark -->
-            <div class="mb-4 flex justify-center">
+            <div class="mb-3 flex justify-center">
               <img
                 :src="brandLogoSrc"
                 :alt="siteName"
-                class="h-9 w-9 rounded-lg object-contain"
+                class="h-8 w-8 rounded-lg object-contain"
               />
             </div>
 
-            <!-- Active Auth Pane (keyed by mode to clear dirty state on switch) -->
-            <AuthLoginPane
-              v-if="mode === 'login'"
-              :key="'login'"
-              :settings="publicSettings"
-              :settings-loaded="settingsReady"
-              :site-name="siteName"
-              @switch-mode="handleSwitchMode"
-              @authenticated="handleAuthenticated"
-            />
-            <AuthRegisterPane
-              v-else-if="mode === 'register'"
-              :key="'register'"
-              :settings="publicSettings"
-              :settings-loaded="settingsReady"
-              :site-name="siteName"
-              @switch-mode="handleSwitchMode"
-              @authenticated="handleAuthenticated"
-            />
-            <AuthResetPane
-              v-else-if="mode === 'reset'"
-              :key="'reset'"
-              :settings="publicSettings"
-              :settings-loaded="settingsReady"
-              @switch-mode="handleSwitchMode"
-            />
+            <!-- Morphing Stage: silky spring height expansion + cross-fade between Login / Register / Reset -->
+            <div ref="stageRef" class="vsve-auth-stage">
+              <Transition
+                name="vsve-auth-pane"
+                mode="out-in"
+                @before-leave="onBeforeLeave"
+                @enter="onEnter"
+                @after-enter="onAfterEnter"
+                @enter-cancelled="resetStageHeight"
+                @leave-cancelled="resetStageHeight"
+              >
+                <!-- Active Auth Pane (keyed by mode to clear dirty state on switch) -->
+                <AuthLoginPane
+                  v-if="mode === 'login'"
+                  :key="'login'"
+                  :settings="publicSettings"
+                  :settings-loaded="settingsReady"
+                  :site-name="siteName"
+                  @switch-mode="handleSwitchMode"
+                  @authenticated="handleAuthenticated"
+                />
+                <AuthRegisterPane
+                  v-else-if="mode === 'register'"
+                  :key="'register'"
+                  :settings="publicSettings"
+                  :settings-loaded="settingsReady"
+                  :site-name="siteName"
+                  @switch-mode="handleSwitchMode"
+                  @authenticated="handleAuthenticated"
+                />
+                <AuthResetPane
+                  v-else-if="mode === 'reset'"
+                  :key="'reset'"
+                  :settings="publicSettings"
+                  :settings-loaded="settingsReady"
+                  @switch-mode="handleSwitchMode"
+                />
+              </Transition>
+            </div>
           </div>
         </div>
       </div>
@@ -72,7 +85,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AuthLoginPane from './AuthLoginPane.vue'
 import AuthRegisterPane from './AuthRegisterPane.vue'
@@ -142,7 +155,64 @@ watch(
   }
 )
 
+const stageRef = ref<HTMLElement | null>(null)
+let stageTimer: ReturnType<typeof setTimeout> | null = null
+
+function clearStageTimer(): void {
+  if (stageTimer) {
+    clearTimeout(stageTimer)
+    stageTimer = null
+  }
+}
+
+function resetStageHeight(): void {
+  clearStageTimer()
+  const stage = stageRef.value
+  if (!stage) return
+  stage.style.height = ''
+  stage.style.overflow = ''
+}
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  )
+}
+
+function onBeforeLeave(): void {
+  if (prefersReducedMotion()) return
+  const stage = stageRef.value
+  if (!stage) return
+  clearStageTimer()
+  stage.style.height = `${stage.offsetHeight}px`
+  stage.style.overflow = 'hidden'
+}
+
+function onEnter(el: Element): void {
+  if (prefersReducedMotion()) {
+    resetStageHeight()
+    return
+  }
+  const stage = stageRef.value
+  if (!stage) return
+  clearStageTimer()
+  const targetHeight = (el as HTMLElement).scrollHeight
+  // Force reflow so the browser interpolates cleanly from previous locked height
+  void stage.offsetHeight
+  stage.style.height = `${targetHeight}px`
+  stageTimer = setTimeout(() => {
+    resetStageHeight()
+  }, 460)
+}
+
+function onAfterEnter(): void {
+  resetStageHeight()
+}
+
 onBeforeUnmount(() => {
+  resetStageHeight()
   setBodyScrollLocked(false)
   if (typeof window !== 'undefined') {
     window.removeEventListener('keydown', onKeydown)
@@ -165,14 +235,19 @@ async function handleAuthenticated(): Promise<void> {
 <style scoped>
 .vsve-modal-enter-active,
 .vsve-modal-leave-active {
-  transition: opacity 0.16s ease;
+  transition: opacity 0.2s ease;
 }
 
-.vsve-modal-enter-active .vsve-auth-card,
+.vsve-modal-enter-active .vsve-auth-card {
+  transition:
+    transform 0.34s cubic-bezier(0.22, 1.08, 0.36, 1),
+    opacity 0.22s ease;
+}
+
 .vsve-modal-leave-active .vsve-auth-card {
   transition:
-    transform 0.16s ease,
-    opacity 0.16s ease;
+    transform 0.18s ease-in,
+    opacity 0.18s ease-in;
 }
 
 .vsve-modal-enter-from,
@@ -183,6 +258,51 @@ async function handleAuthenticated(): Promise<void> {
 .vsve-modal-enter-from .vsve-auth-card,
 .vsve-modal-leave-to .vsve-auth-card {
   opacity: 0;
-  transform: scale(0.97) translateY(6px);
+  transform: scale(0.96) translateY(8px);
+}
+
+/* Silky spring ("jelly") container height morph */
+.vsve-auth-stage {
+  transition: height 0.42s cubic-bezier(0.22, 1.12, 0.36, 1);
+  will-change: height;
+}
+
+/* Smooth cross-fade + micro-scale pane transition */
+.vsve-auth-pane-enter-active {
+  transition:
+    opacity 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.34s cubic-bezier(0.22, 1.1, 0.36, 1),
+    filter 0.24s ease-out;
+}
+
+.vsve-auth-pane-leave-active {
+  transition:
+    opacity 0.14s ease-in,
+    transform 0.14s ease-in,
+    filter 0.14s ease-in;
+}
+
+.vsve-auth-pane-enter-from {
+  opacity: 0;
+  transform: translateY(8px) scale(0.985);
+  filter: blur(2.5px);
+}
+
+.vsve-auth-pane-leave-to {
+  opacity: 0;
+  transform: translateY(-6px) scale(0.985);
+  filter: blur(2px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vsve-auth-stage,
+  .vsve-auth-pane-enter-active,
+  .vsve-auth-pane-leave-active,
+  .vsve-modal-enter-active,
+  .vsve-modal-leave-active,
+  .vsve-modal-enter-active .vsve-auth-card,
+  .vsve-modal-leave-active .vsve-auth-card {
+    transition: none !important;
+  }
 }
 </style>

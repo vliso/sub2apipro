@@ -796,6 +796,7 @@ export interface SystemSettings {
   model_plaza_enabled: boolean;
   model_plaza_require_auth: boolean;
   model_plaza_description: string;
+  site_changes_enabled: boolean;
   plugin_management_enabled: boolean;
 
   // Affiliate (邀请返利) feature switch
@@ -1132,6 +1133,7 @@ export interface UpdateSettingsRequest {
   model_plaza_enabled?: boolean;
   model_plaza_require_auth?: boolean;
   model_plaza_description?: string;
+  site_changes_enabled?: boolean;
   plugin_management_enabled?: boolean;
 
   // Affiliate (邀请返利) feature switch

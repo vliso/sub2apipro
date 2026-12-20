@@ -58,10 +58,15 @@ const messages: Record<string, string> = {
   'keys.usage': 'Usage',
 }
 
+vi.mock('@/api/modelPlaza', () => ({
+  getModelPlaza: vi.fn().mockResolvedValue({ description: '', groups: [] }),
+}))
+
 vi.mock('@/api', () => ({
   keysAPI: {
     list: listKeys,
     create: vi.fn(),
+    createWithPayload: vi.fn(),
     update: updateKey,
     delete: vi.fn(),
     toggleStatus: vi.fn(),
@@ -276,6 +281,7 @@ describe('user KeysView column settings', () => {
     listKeys.mockReset()
     updateKey.mockReset()
     vi.mocked(keysAPI.create).mockReset()
+    vi.mocked(keysAPI.createWithPayload).mockReset()
     getPublicSettings.mockReset()
     getDashboardApiKeysUsage.mockReset()
     getAvailableGroups.mockReset()
@@ -322,14 +328,24 @@ describe('user KeysView column settings', () => {
     })
 
     try {
-      const importButton = getButtonByText(wrapper, 'keys.importToCcSwitch')
-      await importButton.trigger('click')
+      const openImportModal = async () => {
+        await wrapper.get('[data-test="key-row-actions-menu"]').trigger('click')
+        await nextTick()
+        await getButtonByText(wrapper, 'keys.importToCcSwitch').trigger('click')
+        await nextTick()
+      }
+
+      await openImportModal()
       expect(wrapper.find('[role="dialog"]').exists()).toBe(true)
       await wrapper.get('[data-test="close-dialog"]').trigger('click')
       expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
       expect(launchedLinks).toHaveLength(0)
 
-      await importButton.trigger('click')
+      await openImportModal()
+      if (!wrapper.find(`[data-ccs-client="${clientType}"]`).exists()) {
+        await wrapper.get('[data-test="toggle-more-ccs-clients"]').trigger('click')
+        await nextTick()
+      }
       await wrapper.get(`[data-ccs-client="${clientType}"]`).trigger('click')
       await wrapper.get('[data-test="confirm-ccs-import"]').trigger('click')
       // Modal remains open with target-tab confirmation banner so user can verify tab or retry
@@ -387,15 +403,18 @@ describe('user KeysView column settings', () => {
       status: initialStatus,
     }
     listKeys.mockResolvedValueOnce({ items: [key], total: 1, page: 1, page_size: 20, pages: 1 })
+    getAvailableGroups.mockResolvedValueOnce([{ id: 1, name: 'Default', platform: 'anthropic', rate_multiplier: 1, subscription_type: 'standard' }])
     updateKey.mockResolvedValue({ ...key, status, quota_used: 0 })
     const wrapper = await mountView()
-    await getButtonByText(wrapper, 'common.edit').trigger('click')
+    await wrapper.get('[data-test="key-row-actions-menu"]').trigger('click')
+    await nextTick()
+    await wrapper.get('[data-test="key-action-edit"]').trigger('click')
+    await nextTick()
     await wrapper.get('[data-tour="key-form-name"]').setValue('Unsaved name')
-    const statusSelect = wrapper.findAllComponents({ name: 'Select' })
-      .find((select) => select.props('options').length === 2 &&
-        select.props('options')[0].value === 'active')!
-    statusSelect.vm.$emit('update:modelValue', 'inactive')
-    await wrapper.get('button[title="keys.resetQuotaUsed"]').trigger('click')
+    await wrapper.get('[data-test="toggle-advanced-settings"]').trigger('click')
+    await nextTick()
+    await wrapper.get('[data-test="key-status-inactive"]').trigger('click')
+    await wrapper.get('[data-test="reset-quota-btn"]').trigger('click')
     const confirmation = wrapper.findAllComponents({ name: 'ConfirmDialog' })
       .find((dialog) => dialog.props('title') === 'keys.resetQuotaTitle')!
     confirmation.vm.$emit('confirm')
@@ -404,7 +423,6 @@ describe('user KeysView column settings', () => {
     expect(updateKey).toHaveBeenNthCalledWith(1, key.id, { reset_quota: true })
     expect(wrapper.findComponent({ name: 'DataTable' }).props('data')[0])
       .toMatchObject({ status, quota_used: 0 })
-    expect(statusSelect.props('modelValue')).toBe(formStatus)
     expect((wrapper.get('[data-tour="key-form-name"]').element as HTMLInputElement).value)
       .toBe('Unsaved name')
 
@@ -640,22 +658,19 @@ describe('user KeysView column settings', () => {
     )
   })
 
-  describe('create provider selection', () => {
+  describe('create and edit API key modal', () => {
     const platforms = ['anthropic', 'openai', 'kimi', 'zhipu', 'deepseek', 'minimax', 'gemini', 'grok', 'antigravity', 'composite', 'opencode_go', 'typesafe']
     const availableGroups = platforms.map((platform, index) => ({
       id: index + 1,
-      // Deliberately ambiguous names: classification must follow the platform.
       name: `Shared group ${index + 1}`,
       platform,
       rate_multiplier: 1,
       subscription_type: 'standard',
     }))
-    const groupSelect = (wrapper: VueWrapper) => wrapper.findComponent('[data-tour="key-form-group"]')
-    const optionIds = (wrapper: VueWrapper) => groupSelect(wrapper).props('options').map((option: { value: number }) => option.value)
-    const chooseProvider = (wrapper: VueWrapper, value: string) => wrapper.get(`input[name="key-provider"][value="${value}"]`).setValue()
     const openCreate = async () => {
       const wrapper = await mountView()
       await wrapper.get('[data-tour="keys-create-btn"]').trigger('click')
+      await nextTick()
       return wrapper
     }
 
@@ -663,75 +678,90 @@ describe('user KeysView column settings', () => {
       getAvailableGroups.mockResolvedValue(availableGroups)
     })
 
-    it('classifies all configured platforms and retains the complete table filter', async () => {
+    it('pre-selects composite group by default and lets users create with only a name', async () => {
+      vi.mocked(keysAPI.createWithPayload).mockResolvedValue({ ...createApiKey(), group_id: 10 })
       const wrapper = await openCreate()
-      expect(wrapper.findAll('input[name="key-provider"]')).toHaveLength(4)
-      expect(optionIds(wrapper)).toEqual([1])
-      await chooseProvider(wrapper, 'openai')
-      expect(optionIds(wrapper)).toEqual([2])
-      await chooseProvider(wrapper, 'domestic')
-      expect(optionIds(wrapper)).toEqual([3, 4, 5, 6])
-      await chooseProvider(wrapper, 'other')
-      expect(optionIds(wrapper)).toEqual([7, 8, 9, 10, 11, 12])
-      expect(wrapper.findAllComponents({ name: 'Select' })[0].props('options')).toHaveLength(14)
-    })
 
-    it('clears the previous group on provider change and submits only the newly selected group', async () => {
-      const wrapper = await openCreate()
-      await wrapper.get('[data-tour="key-form-name"]').setValue('My key')
-      await groupSelect(wrapper).vm.$emit('update:modelValue', 1)
-      await chooseProvider(wrapper, 'domestic')
-      expect(groupSelect(wrapper).props('modelValue')).toBeNull()
-      await wrapper.get('#key-form').trigger('submit')
-      expect(keysAPI.create).not.toHaveBeenCalled()
-      expect(showError).toHaveBeenCalledWith('keys.groupRequired')
-
-      await groupSelect(wrapper).vm.$emit('update:modelValue', 5)
-      vi.mocked(keysAPI.create).mockResolvedValue({ ...createApiKey(), group_id: 5 })
+      expect(wrapper.get('[data-test="key-form-live-summary"]').text()).toContain('keys.unlimited')
+      await wrapper.get('[data-tour="key-form-name"]').setValue('Quick Key')
       await wrapper.get('#key-form').trigger('submit')
       await flushPromises()
-      expect(keysAPI.create).toHaveBeenCalledOnce()
-      expect(vi.mocked(keysAPI.create).mock.calls[0].slice(0, 2)).toEqual(['My key', 5])
+
+      expect(keysAPI.createWithPayload).toHaveBeenCalledOnce()
+      // composite group is index 9 => id 10
+      expect(vi.mocked(keysAPI.createWithPayload)).toHaveBeenCalledWith(
+        expect.objectContaining({ name: 'Quick Key', group_id: 10 })
+      )
     })
 
-    it('defaults to a provider with available groups and disables empty categories', async () => {
-      getAvailableGroups.mockResolvedValue([availableGroups[5]])
+    it('supports spending limit toggle, expiry presets, notes, and 2-column group selection in advanced settings', async () => {
+      vi.mocked(keysAPI.createWithPayload).mockResolvedValue({ ...createApiKey(), group_id: 5 })
       const wrapper = await openCreate()
-      expect(wrapper.get<HTMLInputElement>('input[value="domestic"]').element.checked).toBe(true)
-      expect(wrapper.get<HTMLInputElement>('input[value="anthropic"]').element.disabled).toBe(true)
-      expect(optionIds(wrapper)).toEqual([6])
+
+      await wrapper.get('[data-tour="key-form-name"]').setValue('Cursor Key')
+      await wrapper.get('[data-test="quota-mode-limited"]').trigger('click')
+      await wrapper.get('[data-test="quota-amount-input"]').setValue('50')
+      await wrapper.get('[data-test="expiry-mode-30"]').trigger('click')
+      expect(wrapper.get('[data-test="key-form-live-summary"]').text()).toContain('50')
+
+      await wrapper.get('[data-test="toggle-advanced-settings"]').trigger('click')
+      await nextTick()
+      await wrapper.get('[data-test="key-notes-input"]').setValue('For Cursor IDE')
+      await wrapper.get('[data-group-card="5"]').trigger('click')
+
+      await wrapper.get('#key-form').trigger('submit')
+      await flushPromises()
+
+      expect(keysAPI.createWithPayload).toHaveBeenCalledOnce()
+      const payload = vi.mocked(keysAPI.createWithPayload).mock.calls[0][0]
+      expect(payload.name).toBe('Cursor Key')
+      expect(payload.group_id).toBe(5)
+      expect(payload.quota).toBeGreaterThan(0)
+      expect(payload.expires_in_days).toBe(30)
+      expect(payload.notes).toBe('For Cursor IDE')
     })
 
     it('shows the empty state when no groups are available', async () => {
       getAvailableGroups.mockResolvedValue([])
       const wrapper = await openCreate()
-      expect(wrapper.get('[data-tour="key-form-provider"]').text()).toContain('common.noGroupsAvailable')
-      expect(optionIds(wrapper)).toEqual([])
-      expect(wrapper.findAll<HTMLInputElement>('input[name="key-provider"]').every((input) => input.element.disabled)).toBe(true)
+      await wrapper.get('[data-test="toggle-advanced-settings"]').trigger('click')
+      await nextTick()
+      expect(wrapper.get('[data-tour="key-form-group"]').text()).toContain('common.noGroupsAvailable')
+      expect((wrapper.get('[data-tour="key-form-submit"]').element as HTMLButtonElement).disabled).toBe(true)
     })
 
-    it('selects an available provider when groups arrive after opening', async () => {
+    it('selects an available group when groups arrive after opening', async () => {
       let resolveGroups!: (value: typeof availableGroups) => void
       getAvailableGroups.mockReturnValue(new Promise((resolve) => { resolveGroups = resolve }))
       const wrapper = await openCreate()
       resolveGroups([availableGroups[1]])
       await flushPromises()
-      expect(wrapper.get<HTMLInputElement>('input[value="openai"]').element.checked).toBe(true)
-      expect(optionIds(wrapper)).toEqual([2])
+      await wrapper.get('[data-tour="key-form-name"]').setValue('Late Group Key')
+      vi.mocked(keysAPI.createWithPayload).mockResolvedValue({ ...createApiKey(), group_id: 2 })
+      await wrapper.get('#key-form').trigger('submit')
+      await flushPromises()
+      expect(vi.mocked(keysAPI.createWithPayload)).toHaveBeenCalledWith(
+        expect.objectContaining({ name: 'Late Group Key', group_id: 2 })
+      )
     })
 
-    it('resets provider and group when reopening create, and preserves edit options', async () => {
-      const wrapper = await openCreate()
-      await chooseProvider(wrapper, 'domestic')
-      await groupSelect(wrapper).vm.$emit('update:modelValue', 5)
-      await wrapper.get('[data-test="close-dialog"]').trigger('click')
-      await wrapper.get('[data-tour="keys-create-btn"]').trigger('click')
-      expect(optionIds(wrapper)).toEqual([1])
-      expect(groupSelect(wrapper).props('modelValue')).toBeNull()
-      await wrapper.get('[data-test="close-dialog"]').trigger('click')
-      await getButtonByText(wrapper, 'common.edit').trigger('click')
-      expect(wrapper.find('[data-tour="key-form-provider"]').exists()).toBe(false)
-      expect(optionIds(wrapper)).toHaveLength(12)
+    it('closes row overflow menu on Escape and viewport scroll', async () => {
+      const wrapper = await mountView()
+      await wrapper.get('[data-test="key-row-actions-menu"]').trigger('click')
+      await nextTick()
+      expect(wrapper.find('[role="menu"]').exists()).toBe(true)
+
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+      await nextTick()
+      expect(wrapper.find('[role="menu"]').exists()).toBe(false)
+
+      await wrapper.get('[data-test="key-row-actions-menu"]').trigger('click')
+      await nextTick()
+      expect(wrapper.find('[role="menu"]').exists()).toBe(true)
+
+      window.dispatchEvent(new Event('scroll'))
+      await nextTick()
+      expect(wrapper.find('[role="menu"]').exists()).toBe(false)
     })
   })
 

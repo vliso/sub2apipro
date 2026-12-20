@@ -317,6 +317,58 @@ describe('ccswitchImport utils', () => {
     expect(deepseekOc.get('endpoint')).toBe('https://open.vsve.cn/v1')
   })
 
+  it('supports explicit independent Claude Haiku, Sonnet, and Opus model tiers', () => {
+    const nativeWithTiers = paramsFromDeeplink(
+      buildCcSwitchImportDeeplink({
+        ...baseInput,
+        baseUrl: 'https://open.vsve.cn/v1',
+        platform: 'anthropic',
+        clientType: 'claude',
+        model: 'claude-sonnet-4-6',
+        haikuModel: 'claude-haiku-4-5-20251001',
+        sonnetModel: 'claude-sonnet-4-6',
+        opusModel: 'claude-opus-4-6'
+      })
+    )
+    expect(nativeWithTiers.get('model')).toBe('claude-sonnet-4-6')
+    expect(nativeWithTiers.get('haikuModel')).toBe('claude-haiku-4-5-20251001')
+    expect(nativeWithTiers.get('sonnetModel')).toBe('claude-sonnet-4-6')
+    expect(nativeWithTiers.get('opusModel')).toBe('claude-opus-4-6')
+
+    const deepseekPartialOverride = paramsFromDeeplink(
+      buildCcSwitchImportDeeplink({
+        ...baseInput,
+        baseUrl: 'https://open.vsve.cn/v1',
+        platform: 'deepseek',
+        clientType: 'claude',
+        model: 'deepseek-chat',
+        opusModel: 'deepseek-reasoner'
+      })
+    )
+    expect(deepseekPartialOverride.get('haikuModel')).toBe('deepseek-chat')
+    expect(deepseekPartialOverride.get('sonnetModel')).toBe('deepseek-chat')
+    expect(deepseekPartialOverride.get('opusModel')).toBe('deepseek-reasoner')
+
+    // Even with 4 very long model IDs + long key + iconUrl + notes, URL stays safely below Windows 2048-char limit
+    const longUrl = buildCcSwitchImportDeeplink({
+      baseUrl: 'https://gateway.enterprise-example-domain.com/v1',
+      platform: 'anthropic',
+      clientType: 'claude',
+      providerName: 'Enterprise Production Gateway - Anthropic Primary',
+      apiKey: 'sk-' + 'a'.repeat(64),
+      usageScript: CC_SWITCH_USAGE_SCRIPT,
+      model: 'claude-sonnet-4-6-20260514-thinking',
+      haikuModel: 'claude-haiku-4-5-20251001-fast',
+      sonnetModel: 'claude-sonnet-4-6-20260514-thinking',
+      opusModel: 'claude-opus-4-6-20260514-extended',
+      iconUrl: 'https://gateway.enterprise-example-domain.com/brand/vsve-logo-light.png',
+      notes: 'Long enterprise routing notes '.repeat(15)
+    })
+    expect(longUrl.length).toBeLessThan(2048)
+    const longParams = paramsFromDeeplink(longUrl)
+    expect(longParams.get('opusModel')).toBe('claude-opus-4-6-20260514-extended')
+  })
+
   it('launches ccswitch:// deeplinks via temporary anchor click and cleans up DOM', () => {
     let capturedHref = ''
     const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {

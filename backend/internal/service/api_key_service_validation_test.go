@@ -4,7 +4,9 @@ package service
 
 import (
 	"math"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/require"
 )
@@ -43,4 +45,14 @@ func TestValidateUpdateAPIKeyRequestNumericLimits(t *testing.T) {
 	} {
 		require.Error(t, validateUpdateAPIKeyRequest(req))
 	}
+}
+
+func TestNormalizeAPIKeyTextFields_PlainTextNoHTMLEscaping(t *testing.T) {
+	// Must preserve &, ', " verbatim instead of escaping to &amp; / &#39;, while stripping control chars.
+	require.Equal(t, `R&D "Cursor" 'Prod'`, normalizeAPIKeyName("  R&D \"Cursor\" 'Prod'\x00\n\t  "))
+	require.Equal(t, 100, utf8.RuneCountInString(normalizeAPIKeyName(strings.Repeat("键", 150))))
+
+	// Notes allow newlines and tabs, strip other control chars, and cap at 500 runes.
+	require.Equal(t, "Line 1 & Line 2\n\t\"Quoted\"", normalizeAPIKeyNotes("  Line 1 & Line 2\x00\n\t\"Quoted\"  "))
+	require.Equal(t, 500, utf8.RuneCountInString(normalizeAPIKeyNotes(strings.Repeat("注", 600))))
 }

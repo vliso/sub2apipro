@@ -223,7 +223,6 @@ const mountView = () =>
         ReasoningEffortPolicyFields: true,
         CodexManifestAccountsField: CodexManifestAccountsFieldStub,
         PricingEntryCard: true,
-        VueDraggable: true,
       },
     },
   });

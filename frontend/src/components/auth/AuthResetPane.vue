@@ -1,11 +1,11 @@
 <template>
-  <div class="space-y-5">
+  <div class="space-y-4">
     <!-- Header -->
     <div class="text-center">
-      <h2 class="text-xl font-semibold tracking-tight text-gray-900 dark:text-white">
+      <h2 class="text-lg font-semibold tracking-tight text-gray-900 dark:text-white">
         {{ t('auth.modal.resetTitle') }}
       </h2>
-      <p class="mt-1.5 text-sm text-gray-500 dark:text-dark-400">
+      <p class="mt-1 text-xs text-gray-500 dark:text-dark-400">
         {{ t('auth.modal.resetSubtitle') }}
       </p>
     </div>
@@ -58,7 +58,7 @@
         </p>
       </div>
 
-      <!-- Embedded Human Verification -->
+      <!-- Embedded Human Verification (flush, zero extra outer padding/border) -->
       <div v-if="resetCaptchaEnabled" class="space-y-1.5">
         <span
           v-if="hasInlineCaptchaWidget"
@@ -66,13 +66,7 @@
         >
           {{ t('auth.modal.humanVerification') }}
         </span>
-        <div
-          :class="
-            hasInlineCaptchaWidget
-              ? 'rounded-lg border border-gray-200 bg-gray-50/70 p-2.5 dark:border-dark-700 dark:bg-dark-800/60'
-              : ''
-          "
-        >
+        <div class="w-full">
           <CaptchaChallenge
             ref="captchaRef"
             :turnstile-enabled="turnstileEnabled"

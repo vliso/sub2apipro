@@ -114,6 +114,11 @@ export const FeatureFlags = {
     mode: 'opt-in',
     label: 'Model Plaza',
   }),
+  siteChanges: defineFlag({
+    key: 'site_changes_enabled',
+    mode: 'opt-out',
+    label: 'Site Changes',
+  }),
   pluginManagement: defineFlag({
     key: 'plugin_management_enabled',
     mode: 'opt-in',

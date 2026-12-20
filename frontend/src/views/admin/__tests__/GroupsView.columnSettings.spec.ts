@@ -209,7 +209,6 @@ const mountView = async () => {
         GroupCapacityBadge: true,
         GroupRateMultipliersModal: true,
         GroupRPMOverridesModal: true,
-        VueDraggable: { template: '<div><slot /></div>' },
       },
     },
   })

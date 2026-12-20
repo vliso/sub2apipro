@@ -1,6 +1,6 @@
 # VSVE 开发与架构指南 (DEV_GUIDE)
 
-> 本文档说明 VSVE 的目录、构建与开发约定。v2.1.3 与 v2.1.4 的修复范围、本地验证结果和待验证事项见[上线反馈评审与回归记录](./docs/ONLINE_FEEDBACK_REVIEW_CN.md)。历史记录见[文档索引](./docs/README.md)。每次发布以待发布版本的复跑结果为准。
+> 本文档说明 VSVE 的目录、构建与开发约定。v2.1.3 ~ v2.1.5 的修复范围、本地验证结果和待验证事项见[上线反馈评审与回归记录](./docs/ONLINE_FEEDBACK_REVIEW_CN.md)。历史记录见[文档索引](./docs/README.md)。每次发布以待发布版本的复跑结果为准。
 
 ---
 
@@ -11,7 +11,7 @@
 | **后端服务** | Go + Gin + Ent ORM + Wire 依赖注入 | `backend/` |
 | **前端应用** | Vue 3 (`<script setup>`) + TypeScript + Pinia + Vue I18n + Tailwind CSS + Vite | `frontend/` |
 | **嵌入式分发** | 前端编译产物输出至 `backend/internal/web/dist`，通过 `-tags embed` 打入单文件 | `backend/internal/web/` |
-| **持久化与缓存** | PostgreSQL 16 + Redis | `backend/migrations/` |
+| **持久化与缓存** | PostgreSQL 16/17（单容器默认内置 PostgreSQL 17）+ Redis | `backend/migrations/` |
 | **品牌资产脚本** | 从源 Logo 生成裁切透明底图标与 `.ico` | `tools/brand-assets/main.go` |
 
 ---
@@ -29,10 +29,16 @@
 - **模型广场**：`frontend/src/views/portal/PortalPricingView.vue`、`frontend/src/components/modelPlaza/VsveModelPlazaCatalog.vue`
   - 子组件：`PlazaHeroBanner.vue`、`PlazaSidebarFilters.vue`、`PlazaToolbar.vue`、`PlazaModelCard.vue`、`PlazaModelCompactTable.vue`、`PlazaModelDetailDrawer.vue`、`catalogUtils.ts`
   - 厂商彩色 SVG 图标：`frontend/src/components/icons/ModelVendorIcon.vue`
-- **其他门户页**：`PortalQuickstartView.vue`（`/quickstart`）、`PortalDocsView.vue`（`/docs`）、`PortalStatusView.vue`（`/status`）
+  - 控制台内嵌入口：复用 `/pricing?embedded=1`，嵌入态默认以表格视图展示并遵守模型广场开关
+- **其他门户页与代码高亮**：`PortalQuickstartView.vue`（`/quickstart`）、`PortalDocsView.vue`（`/docs`）、`PortalStatusView.vue`（`/status`）；示例请求代码统一通过 `frontend/src/components/portal/PortalCode.vue` 本地词法高亮渲染
 
 ### 2. 控制台与核心交互页面
 - **控制台框架**：`frontend/src/components/layout/AppLayout.vue`（支持 `compact-top` 与 `full-bleed`）、`AppHeader.vue`、`AppSidebar.vue`
+- **站内变动（Site Changes）**：`backend/migrations/257_site_model_changes.sql`、`backend/internal/service/site_change_service.go`、`backend/internal/repository/site_change_repo.go`、`backend/internal/handler/site_change_handler.go`、`frontend/src/composables/useSiteChangesState.ts`、`frontend/src/components/common/SiteChangesPopover.vue`、`frontend/src/components/common/SiteChangesFeed.vue`、`frontend/src/views/user/SiteChangesView.vue`
+  - 后端通过目录快照 diff 与 `pg_advisory_xact_lock` 自动落库模型新增/下线/调价记录，读路径采用后台 SWR 非阻塞刷新，仅管理员支持 `?refresh=1`（5s 限频）；顶栏 `VsveTopNavbar.vue` 单实例挂载 `SiteChangesPopover` 并与 `/changes` 页共享未读状态与 `AbortController`
+- **API 密钥与 CC Switch 导入**：`backend/migrations/258_api_key_notes.sql`、`frontend/src/views/user/KeysView.vue`、`frontend/src/components/keys/ApiKeyFormModal.vue`、`frontend/src/components/keys/ApiKeyGroupPicker.vue`、`frontend/src/components/keys/ModelCombobox.vue`、`frontend/src/components/keys/CcSwitchImportModal.vue`、`frontend/src/utils/ccswitchImport.ts`
+  - API Key 支持 Ent 原生 `notes` 备注字段、创建/编辑分层表单（非 USD 编辑采用脏标记保留精确 USD 限额）、`keysAPI.createWithPayload` 具名入参与 `...` 悬浮操作菜单
+  - CC Switch 导入接入模型广场分组真实模型（可搜索下拉 + Claude Haiku/Sonnet/Opus 分层模型 + 多端点切换），内置精简版用量脚本以控制深度链接长度低于 Windows `ShellExecute` 2,048 字符上限，采用纯 `%20` 编码与同步 `<a>` 标签跨平台唤起，拦截 Claude Desktop 代理卡片误带 `enabled=true`，并在弹窗顶部常驻展示目标标签页引导与复制兜底
 - **Playground（在线对话实验室）**：`frontend/src/views/user/PlaygroundView.vue`
   - 参数抽屉默认收起（`showParamsDrawer = ref(false)`）
   - 请求直连 `/v1/chat/completions`；支持流式 SSE / 非流式 JSON 多模态图片解析、灯箱预览与本地一键下载；**后端仅内存透传，不落盘存储生成图片/文件**
@@ -42,29 +48,43 @@
   - 静态资源：`frontend/public/avatars/tx01.jpg` ~ `tx05.jpg`
   - 前端选择组件：`frontend/src/constants/builtinAvatars.ts`、`frontend/src/components/user/profile/ProfileAvatarCard.vue`
   - 后端白名单与注册随机分配：`backend/internal/service/builtin_avatars.go`、`user_service.go`、`auth_service.go`
+- **后台拖拽排序体系（双路径，避免混淆）**：
+  - 通用表格拖拽能力：`frontend/src/components/common/DataTable.vue`（`rowDraggable` / `dragHandleSelector` / `@reorder` / `resetSort`）
+  - **账号列表**（`AccountsView.vue`）：使用独立字段 `accounts.sort_order`（迁移 `255_add_account_sort_order.sql`）与接口 `PUT /api/v1/admin/accounts/sort-order`，首列展示连续序号与 `⋮⋮` 手柄，默认隐藏真实数据库 `账号ID`（列设置中仍可勾选排查）
+  - **分组 / 用户 / 渠道 / 代理列表**（`GroupsView.vue`、`UsersView.vue`、`ChannelsView.vue`、`ProxiesView.vue`）：共用 `frontend/src/composables/useDisplayOrder.ts`，调用 `PUT /api/v1/admin/{groups|users|channels|proxies}/display-order`（`backend/internal/handler/admin/display_order.go`、`backend/internal/repository/display_order.go`）；分组沿用 `groups.sort_order`，其余三表使用迁移 `256_admin_display_order.sql` 的 `display_order`，仅在可见行槽位间交换并校验过期顺序（409）；`UsersView.vue` 在非手动排序态提供一键「开启拖拽排序」按钮。**旧版 `PUT /api/v1/admin/groups/sort-order` 及分组排序弹窗已于 v2.1.4 移除**
+- **备份管理与恢复加固**：`backend/internal/service/backup_service.go`、`backend/internal/handler/admin/backup_handler.go`、`backend/internal/repository/backup_pg_dumper.go`、`frontend/src/views/admin/BackupView.vue`、`frontend/src/api/admin/backup.ts`
+  - 未配置 S3 时自动回退至 `config.GetDataDir()/backups` 本地存储（`GET /api/v1/admin/backups/:id/download`，需 step-up 2FA）；S3 配置不完整时拒绝创建备份并返回 `BACKUP_S3_CONFIG_INCOMPLETE`；S3 接口通过 `secret_configured` 明确告知前端密钥状态
+  - PostgreSQL 恢复强制 `--single-transaction -v ON_ERROR_STOP=1`，SQL 报错即完整回滚；备份与恢复互斥，重启自动清理本地临时文件与孤立归档；前端 `frontend/src/api/client.ts` 支持解析 Blob 响应中的 JSON 错误信封以识别 `STEP_UP_REQUIRED`
+- **公告管理校验**：`backend/ent/schema/announcement.go` 与 `backend/internal/service/announcement_service.go` 按 UTF-8 字符数 `MaxRuneLen(200)` 校验标题，`frontend/src/views/admin/AnnouncementsView.vue` 内联展示校验与接口错误
 
 ### 3. 动效、加载页与错误状态页（全部纯本地实现，零外部依赖）
-- **设计令牌与 Apple HIG 动效系统**：`frontend/src/styles/tokens.css`、`frontend/src/style.css`、`frontend/src/composables/useJellyScroll.ts`
+- **设计令牌与 Apple HIG 动效系统**：`frontend/src/styles/tokens.css`（`.vsve-target-cursor` 层级高于引导气泡）、`frontend/src/style.css`、`frontend/src/composables/useJellyScroll.ts`
 - **Meta Balls 液态融球**：`frontend/src/components/common/VsveMetaBalls.vue`（原生 WebGL + SVG 降级）
 - **弱网加载**：
-  - 首屏零 JS 过渡：`frontend/index.html` 内置 `#vsve-boot-loader`（注意所有内联 `<style>` / `<script>` 必须保留 `nonce="__CSP_NONCE_VALUE__"`）
+  - 首屏零 JS 过渡：`frontend/index.html` 内置 `#vsve-boot-loader`（位于应用根节点外，Vue 挂载后在 `requestAnimationFrame` 中淡出；注意所有内联 `<style>` / `<script>` 必须保留 `nonce="__CSP_NONCE_VALUE__"`）
   - 路由切换弱网遮罩：`frontend/src/components/common/VsveRouteLoader.vue`（挂载于 `App.vue`，超过 260ms 显示、超过 3.2s 切换弱网提示）
   - 实时预览页：`frontend/src/views/LoadingPreviewView.vue`（`/loading`）
 - **专属无卡片毛玻璃错误页**：`frontend/src/views/ErrorStatusView.vue` + `NotFoundView.vue`（路由 `/error/:code(403|404|500|503)` 与 `/:pathMatch(.*)*`，均设为 `requiresAuth: false`）
-- **悬浮返回顶部**：`frontend/src/components/common/VsveBackToTop.vue`（同时挂载在 `PortalLayout.vue` 与 `AppLayout.vue`）
+- **悬浮返回顶部**：`frontend/src/components/common/VsveBackToTop.vue`（同时挂载在 `PortalLayout.vue` 与 `AppLayout.vue`，自动避让设置页底部保存栏与客服按钮）
 
-### 4. 全局多币种展示（后端 USD 账本绝对隔离）
+### 4. 全局多币种展示、参考汇率与多地区语言（后端 USD 账本绝对隔离）
 - **核心原则**：数据库余额、消费日志、额度、模型单价**全部保持 USD 存储与计算**；多币种仅作用于展示换算，切换币种不会影响任何后端账务数据。
-- **后端配置**：`backend/internal/service/setting_vsve.go`（`site_currency`、`site_currency_rate`）、`setting_parse.go`、`setting_update.go`、`setting_public.go`、`handler/dto/settings.go`
-- **前端换算与顶栏切换器**：`frontend/src/composables/useSiteCurrency.ts`、`frontend/src/components/common/CurrencySwitcher.vue`
+- **后端配置与参考汇率**：`backend/internal/service/setting_vsve.go`（`site_currency`、`site_currency_rate`）、`setting_parse.go`、`setting_update.go`、`setting_public.go`、`handler/dto/settings.go`；公开接口 `GET /api/v1/settings/exchange-rates`（`backend/internal/handler/exchange_rates.go`）提供 9 种非 CNY 外币美元参考价（进程缓存 6 小时、失败 10 分钟重试、超期/缺项拒绝，禁止用于支付结算）
+- **前端换算与顶栏切换器**：`frontend/src/composables/useSiteCurrency.ts`、`frontend/src/components/common/CurrencySwitcher.vue`（汇率日期或离线估算提示位于后台 `SettingsView.vue`）
+- **多地区语言按需加载**：`frontend/src/i18n/index.ts`、`frontend/src/i18n/locales/regional.ts`（简中、繁中通过 `opencc-js` 本地转换简中语言包、英文，以及日/韩/德/俄/越常用短语映射，未覆盖文案回退英文）
 
 ### 5. 认证弹层与人机验证
-- **认证弹层**：`frontend/src/components/auth/AuthModalHost.vue`、`AuthLoginPane.vue`、`AuthRegisterPane.vue`、`AuthResetPane.vue`、`frontend/src/composables/useAuthModal.ts`
+- **认证弹层**：`frontend/src/components/auth/AuthModalHost.vue`、`AuthLoginPane.vue`、`AuthRegisterPane.vue`、`AuthResetPane.vue`、`frontend/src/composables/useAuthModal.ts`（区分登录 401 与会话失效，弹窗内原位展示错误提示）
 - **人机验证**：
-  - Cloudflare Turnstile：`frontend/src/components/CaptchaChallenge.vue`
+  - Cloudflare Turnstile：`frontend/src/components/CaptchaChallenge.vue`、`TurnstileWidget.vue`（窄屏 `< 300px` 自动切换 `compact` 尺寸并重置校验结果）
   - 极验 v4 行为验证：`frontend/src/components/GeetestCaptchaWidget.vue` + `backend/internal/service/geetest_captcha_service.go` + `backend/internal/repository/geetest_captcha_verifier.go`
   - 极验一键认证：`frontend/src/utils/geetestOneLogin.ts` + `backend/internal/handler/auth_geetest_onelogin.go` + `backend/internal/service/geetest_onelogin_service.go`
   - 数据库迁移：`backend/migrations/253_users_username_unique_active.sql`、`254_users_phone_unique_active.sql`
+
+### 6. 钱包资金安全与统一数据目录
+- **零负数扣款保护**：`backend/internal/repository/usage_billing_repo.go`、`usage_billing_batch_repo.go`、`billing_cache.go`、`backend/internal/service/gateway_usage_billing.go`
+  - 单笔与批量钱包扣款在事务内锁行并使用 `LEAST($1::numeric, GREATEST(balance, 0))`，实扣额回写 `usageLog.ActualCost = result.BalanceCharged`，保留历史欠款且不再扣出新负数；Redis 缓存同步使用 `math.max(0, ...)` 并在余额归零后失效，促使下次请求回源校验
+- **统一持久化数据目录**：`backend/internal/config/config.go` 中的 `config.GetDataDir()`（优先级：`DATA_DIR` > 可写 `/app/data` > `.`），`backend/internal/setup/setup.go` 中的 `setup.GetDataDir()` 已委托至该函数，供初始化配置、密钥与本地备份目录共享
 
 ---
 
@@ -122,12 +142,18 @@ go run github.com/google/wire/cmd/wire ./cmd/server
 2. **CSP Nonce 约束**
    - `backend/internal/web/embed_on.go` 会在请求时把 HTML 中所有 `__CSP_NONCE_VALUE__` 替换为当次请求的随机 Nonce。
    - 任何写入 `frontend/index.html` 的内联 `<script>` 或 `<style>` 都必须携带 `nonce="__CSP_NONCE_VALUE__"`。
-3. **USD 账本不可破坏**
-   - 切勿在后端数据库字段或计费计算中混入人民币/多币种换算值；仅在前端使用 `formatSiteMoney` / `useSiteCurrency` 做显示层格式化。
-4. **视觉与风格红线**
+3. **USD 账本与钱包资金安全不可破坏**
+   - 切勿在后端数据库字段或计费计算中混入人民币/多币种换算值；仅在前端使用 `formatSiteMoney` / `useSiteCurrency` 做显示层格式化，`GET /api/v1/settings/exchange-rates` 禁止用于支付或计费结算。
+   - 钱包扣款 SQL 与 Redis 缓存必须保留可用余额封顶（零新负数保护）与 `usageLog.ActualCost = result.BalanceCharged` 实扣回写，切勿改回可把余额扣成负数的逻辑。
+4. **备份、恢复与数据目录红线**
+   - `BackupService` 读取 S3 设置时仅将 `ErrSettingNotFound` 视为未配置，其他读取错误必须向上返回；部分填写 S3 字段时必须返回 `BACKUP_S3_CONFIG_INCOMPLETE`，不得静默回退本地备份。
+   - PostgreSQL 恢复命令必须保留 `--single-transaction -v ON_ERROR_STOP=1`；数据目录统一通过 `config.GetDataDir()` 获取，不要各处手写 `/app/data` 探测逻辑。
+5. **后台排序 API 约定**
+   - 账号列表排序走 `PUT /api/v1/admin/accounts/sort-order`（维护 `accounts.sort_order`，严禁修改不可变主键 `accounts.id`）；分组、用户、渠道、代理列表统一走 `PUT /api/v1/admin/{groups|users|channels|proxies}/display-order`。不要重新引入已删除的 `PUT /api/v1/admin/groups/sort-order` 或分组独立排序弹窗。
+6. **视觉与风格红线**
    - 保持 VSVE 极简黑白 + 苹果毛玻璃审美，避免彩虹渐变和过重阴影；所有视觉特效必须本地原生实现，不得引入第三方外部脚本或在线动画 CDN。
    - 门户页保持平滑极细实线分割，不要重新引入 `border-dashed` 锯齿虚线或外框小方框锚点。
-5. **支付与测试兼容性**
+7. **支付与测试兼容性**
    - 修改 `PaymentView.vue`、`SettingsView.vue`、`KeysView.vue`、`ProfileInfoCard.vue` 等核心页面后，务必执行 `make test-frontend-critical` 确认全部关键测试通过。
-6. **避免提交临时构建产物**
-   - 服务端二进制统一输出到 `backend/bin/sub2apipro`，勿在 `backend/` 根目录遗留临时编译文件（如 `backend/server`）。
+8. **避免提交临时构建产物**
+   - 服务端二进制统一输出到 `backend/bin/sub2apipro`，勿在 `backend/` 根目录遗留临时编译文件（如 `backend/server`）或旧命名产物（如 `backend/bin/sub2api*`）。

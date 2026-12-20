@@ -1,7 +1,10 @@
 <template>
-  <div v-if="product !== 'bind'" class="geetest-captcha-container flex min-h-[44px] w-full items-center justify-center">
+  <div v-if="product !== 'bind'" class="geetest-captcha-container relative min-h-[42px] w-full">
     <div ref="containerRef" class="w-full" />
-    <div v-if="isLoading" class="flex items-center gap-2 py-2 text-xs text-gray-500 dark:text-dark-400">
+    <div
+      v-if="isLoading"
+      class="flex h-[42px] w-full items-center justify-center gap-2 rounded-lg border border-gray-200/90 bg-gray-50/80 text-xs text-gray-500 dark:border-dark-700 dark:bg-dark-800/80 dark:text-dark-400"
+    >
       <svg class="h-4 w-4 animate-spin text-gray-500" fill="none" viewBox="0 0 24 24">
         <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
         <path
@@ -255,3 +258,11 @@ onUnmounted(() => {
 
 defineExpose({ reset, verify })
 </script>
+
+<style scoped>
+.geetest-captcha-container :deep(.geetest_captcha),
+.geetest-captcha-container :deep(.geetest_holder) {
+  width: 100% !important;
+  min-width: 0 !important;
+}
+</style>

@@ -307,17 +307,17 @@ onUnmounted(() => {
 .aliyun-captcha-button {
   display: flex;
   width: 100%;
-  min-height: 44px;
+  min-height: 40px;
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
   border-radius: 0.5rem;
-  border: 1px solid rgb(209 213 219);
-  background-color: rgb(249 250 251);
+  border: 1px solid rgb(229 231 235);
+  background-color: rgb(255 255 255);
   padding: 0.5rem 0.75rem;
-  font-size: 0.875rem;
+  font-size: 0.8125rem;
   font-weight: 500;
-  color: rgb(55 65 81);
+  color: rgb(24 24 27);
   transition:
     border-color 0.15s ease,
     background-color 0.15s ease,

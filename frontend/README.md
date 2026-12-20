@@ -4,11 +4,11 @@
 
 | 功能 | 实现 |
 | --- | --- |
-| 门户首页 | `src/views/portal/PortalHomeView.vue` 对应 /，/home 重定向到 / |
-| 价格 | `src/views/portal/PortalPricingView.vue` 对应 /pricing，保留 /model-plaza 别名 |
+| 门户首页与代码高亮 | `src/views/portal/PortalHomeView.vue` 对应 /，/home 重定向到 /；门户代码示例统一用 `src/components/portal/PortalCode.vue` 渲染 |
+| 价格与内嵌广场 | `src/views/portal/PortalPricingView.vue` 对应 /pricing，保留 /model-plaza 别名；控制台通过 `/pricing?embedded=1` 嵌入表格视图 |
 | 登录、注册、找回密码 | 标准模式使用 /?auth=login、/?auth=register、/?auth=reset。检查 AuthModalHost 和 src/components/auth，后台模式和部分认证流程仍使用 src/views/auth |
-| 布局 | PortalLayout 负责门户，AppLayout 负责控制台。菜单和角色显示在 AppSidebar，路由访问条件还需检查守卫 |
-| 状态、接口和文案 | src/stores、src/api、src/i18n。修改用户界面时同步中英文和对应测试 |
+| 布局与拖拽排序 | PortalLayout 负责门户，AppLayout 负责控制台。菜单和角色显示在 AppSidebar，路由访问条件还需检查守卫；分组/用户/渠道/代理拖拽共用 `src/composables/useDisplayOrder.ts`，账号排序在 `AccountsView.vue` |
+| 状态、接口和文案 | src/stores、src/api（`client.ts` 支持 Blob 下载响应的 JSON 错误解包）、src/i18n（多地区语言按需加载见 `src/i18n/locales/regional.ts`）。修改用户界面时同步中英文和对应测试 |
 
 在仓库根目录执行以下命令。
 

@@ -41,13 +41,10 @@
         </button>
       </nav>
 
-      <!-- Right Desktop Utility Controls + Primary Pill CTA -->
-      <div class="hidden shrink-0 lg:flex lg:items-center lg:justify-end">
-        <!-- Utility Icon Cluster: Currency | 3-State Theme | Language | Notification Bell -->
-        <div class="flex items-center gap-1.5">
-          <CurrencySwitcher />
-          <VsveThemeSwitcher />
-          <LocaleSwitcher />
+      <!-- Right Utility Controls (Single mount across desktop & mobile to avoid duplicate fetches/listeners) -->
+      <div class="flex shrink-0 items-center justify-end gap-1.5">
+        <!-- Desktop-only Notification Bell -->
+        <div class="hidden items-center lg:flex">
           <AnnouncementBell v-if="isAuthenticated" />
           <button
             v-else
@@ -61,36 +58,38 @@
           </button>
         </div>
 
-        <!-- Vertical Hairline Divider -->
-        <div class="mx-3 h-4 w-px bg-gray-200 dark:bg-dark-700" aria-hidden="true" />
-
-        <!-- Full-Pill Primary CTA (Star Border Monochrome) -->
-        <button
-          type="button"
-          class="vsve-star-btn"
-          @click="handlePrimaryCta"
-        >
-          <span class="vsve-star-inner h-9 px-4 text-xs">
-            <span>
-              {{
-                isAuthenticated
-                  ? t('portal.nav.enterConsole')
-                  : t('portal.nav.loginOrRegister')
-              }}
-            </span>
-            <span aria-hidden="true" class="text-[11px] leading-none">&rarr;</span>
-          </span>
-        </button>
-      </div>
-
-      <!-- Mobile Right Controls (< lg) -->
-      <div class="flex items-center gap-1.5 lg:hidden">
+        <!-- Shared Utility Controls (mounted once across breakpoints) -->
+        <SiteChangesPopover />
         <CurrencySwitcher />
         <VsveThemeSwitcher />
+
+        <!-- Desktop-only Locale Switcher + Hairline Divider + Primary Pill CTA -->
+        <div class="hidden items-center lg:flex">
+          <LocaleSwitcher />
+          <div class="mx-3 h-4 w-px bg-gray-200 dark:bg-dark-700" aria-hidden="true" />
+          <button
+            type="button"
+            class="vsve-star-btn"
+            @click="handlePrimaryCta"
+          >
+            <span class="vsve-star-inner h-9 px-4 text-xs">
+              <span>
+                {{
+                  isAuthenticated
+                    ? t('portal.nav.enterConsole')
+                    : t('portal.nav.loginOrRegister')
+                }}
+              </span>
+              <span aria-hidden="true" class="text-[11px] leading-none">&rarr;</span>
+            </span>
+          </button>
+        </div>
+
+        <!-- Mobile-only Menu Trigger (< lg) -->
         <button
           type="button"
           :aria-label="t('portal.nav.openMenu')"
-          class="inline-flex h-9 w-9 items-center justify-center rounded-lg text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900 dark:text-dark-300 dark:hover:bg-dark-800 dark:hover:text-white"
+          class="inline-flex h-9 w-9 items-center justify-center rounded-lg text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900 dark:text-dark-300 dark:hover:bg-dark-800 dark:hover:text-white lg:hidden"
           @click="mobileDrawerOpen = true"
         >
           <Icon name="menu" size="md" />
@@ -117,6 +116,7 @@ import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import AnnouncementBell from '@/components/common/AnnouncementBell.vue'
+import SiteChangesPopover from '@/components/common/SiteChangesPopover.vue'
 import CurrencySwitcher from '@/components/common/CurrencySwitcher.vue'
 import LocaleSwitcher from '@/components/common/LocaleSwitcher.vue'
 import Icon from '@/components/icons/Icon.vue'

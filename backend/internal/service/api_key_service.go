@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"html"
 	"log/slog"
 	"math"
 	"sort"
@@ -75,6 +74,7 @@ const (
 // 因此调用方必须显式声明要改的列。
 type APIKeyUpdateFields struct {
 	Name      bool
+	Notes     bool
 	Status    bool
 	Quota     bool
 	GroupID   bool
@@ -225,14 +225,16 @@ type APIKeyAuthCacheInvalidator interface {
 // CreateAPIKeyRequest 创建API Key请求
 type CreateAPIKeyRequest struct {
 	Name        string   `json:"name"`
+	Notes       string   `json:"notes"`
 	GroupID     *int64   `json:"group_id"`
 	CustomKey   *string  `json:"custom_key"`   // 可选的自定义key
 	IPWhitelist []string `json:"ip_whitelist"` // IP 白名单
 	IPBlacklist []string `json:"ip_blacklist"` // IP 黑名单
 
 	// Quota fields
-	Quota         float64 `json:"quota"`           // Quota limit in USD (0 = unlimited)
-	ExpiresInDays *int    `json:"expires_in_days"` // Days until expiry (nil = never expires)
+	Quota         float64    `json:"quota"`           // Quota limit in USD (0 = unlimited)
+	ExpiresInDays *int       `json:"expires_in_days"` // Days until expiry (nil = never expires)
+	ExpiresAt     *time.Time `json:"expires_at"`      // Explicit expiration timestamp (takes precedence over expires_in_days)
 
 	// Rate limit fields (0 = unlimited)
 	RateLimit5h float64 `json:"rate_limit_5h"`
@@ -243,6 +245,7 @@ type CreateAPIKeyRequest struct {
 // UpdateAPIKeyRequest 更新API Key请求
 type UpdateAPIKeyRequest struct {
 	Name        *string   `json:"name"`
+	Notes       *string   `json:"notes"`
 	GroupID     *int64    `json:"group_id"`
 	Status      *string   `json:"status"`
 	IPWhitelist *[]string `json:"ip_whitelist"` // IP 白名单（nil 不修改，空数组清空）
@@ -268,6 +271,40 @@ func validateAPIKeyLimit(v float64) error {
 	return nil
 }
 
+const (
+	maxAPIKeyNameRunes  = 100
+	maxAPIKeyNotesRunes = 500
+)
+
+func sanitizePlainText(raw string, maxRunes int, allowNewline bool) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	cleaned := strings.Map(func(r rune) rune {
+		if r >= 0x20 && r != 0x7f {
+			return r
+		}
+		if allowNewline && (r == '\n' || r == '\t') {
+			return r
+		}
+		return -1
+	}, trimmed)
+	runes := []rune(cleaned)
+	if len(runes) > maxRunes {
+		return string(runes[:maxRunes])
+	}
+	return cleaned
+}
+
+func normalizeAPIKeyName(raw string) string {
+	return sanitizePlainText(raw, maxAPIKeyNameRunes, false)
+}
+
+func normalizeAPIKeyNotes(raw string) string {
+	return sanitizePlainText(raw, maxAPIKeyNotesRunes, true)
+}
+
 func validateCreateAPIKeyRequest(req CreateAPIKeyRequest) error {
 	for _, v := range []float64{req.Quota, req.RateLimit5h, req.RateLimit1d, req.RateLimit7d} {
 		if err := validateAPIKeyLimit(v); err != nil {
@@ -276,6 +313,9 @@ func validateCreateAPIKeyRequest(req CreateAPIKeyRequest) error {
 	}
 	if req.ExpiresInDays != nil && *req.ExpiresInDays <= 0 {
 		return infraerrors.BadRequest("API_KEY_EXPIRY_INVALID", "expires_in_days must be greater than zero")
+	}
+	if req.ExpiresAt != nil && !req.ExpiresAt.After(time.Now()) {
+		return infraerrors.BadRequest("API_KEY_EXPIRY_INVALID", "expires_at must be in the future")
 	}
 	return nil
 }
@@ -586,7 +626,8 @@ func (s *APIKeyService) Create(ctx context.Context, userID int64, req CreateAPIK
 	apiKey := &APIKey{
 		UserID:      userID,
 		Key:         key,
-		Name:        html.EscapeString(req.Name),
+		Name:        normalizeAPIKeyName(req.Name),
+		Notes:       normalizeAPIKeyNotes(req.Notes),
 		GroupID:     req.GroupID,
 		Status:      StatusActive,
 		IPWhitelist: req.IPWhitelist,
@@ -598,8 +639,11 @@ func (s *APIKeyService) Create(ctx context.Context, userID int64, req CreateAPIK
 		RateLimit7d: req.RateLimit7d,
 	}
 
-	// Set expiration time if specified
-	if req.ExpiresInDays != nil && *req.ExpiresInDays > 0 {
+	// Set expiration time if specified (explicit expires_at takes precedence over expires_in_days)
+	if req.ExpiresAt != nil {
+		expiresAt := req.ExpiresAt.UTC()
+		apiKey.ExpiresAt = &expiresAt
+	} else if req.ExpiresInDays != nil && *req.ExpiresInDays > 0 {
 		expiresAt := time.Now().AddDate(0, 0, *req.ExpiresInDays)
 		apiKey.ExpiresAt = &expiresAt
 	}
@@ -850,8 +894,13 @@ func (s *APIKeyService) Update(ctx context.Context, id int64, userID int64, req 
 
 	// 更新字段
 	if req.Name != nil {
-		apiKey.Name = html.EscapeString(*req.Name)
+		apiKey.Name = normalizeAPIKeyName(*req.Name)
 		fields.Name = true
+	}
+
+	if req.Notes != nil {
+		apiKey.Notes = normalizeAPIKeyNotes(*req.Notes)
+		fields.Notes = true
 	}
 
 	if req.GroupID != nil {

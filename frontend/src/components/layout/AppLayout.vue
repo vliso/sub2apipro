@@ -21,13 +21,17 @@
         <div
           v-else
           class="vsve-view-enter mx-auto w-full max-w-[1440px]"
-          :class="compactTop ? 'px-4 pb-6 pt-3 sm:px-6 xl:px-10 xl:pt-4' : 'px-4 py-5 sm:px-6 xl:px-10 xl:py-8'"
+          :class="
+            compactTop
+              ? 'px-4 pb-6 pt-3 sm:px-6 xl:px-8 xl:pb-7 xl:pt-4'
+              : 'px-4 py-4 sm:px-6 xl:px-8 xl:py-5'
+          "
         >
           <VsvePageHeader
             v-if="!hidePageHeader && pageTitle"
             :title="pageTitle"
             :subtitle="pageDescription"
-            class="mb-6"
+            class="mb-4"
           />
           <slot />
         </div>

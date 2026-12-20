@@ -1,9 +1,34 @@
 # 上线反馈评审与回归记录
 
-记录 v2.1.3 在 v2.1.2（fb1e090eb）基础上的改动，含迁移 256。v2.1.4 追加修复及本地验证结果见下方。此记录不证明线上已更新。部署办法以 [部署手册](../deploy/MANUAL_DEPLOY.md) 为准。账号、密码、实际订单和密钥不得放进本文件。
+记录 v2.1.3 在 v2.1.2（fb1e090eb）基础上的改动（含迁移 256），以及 v2.1.4、v2.1.5 追加功能、修复与本地验证结果。此记录不证明线上已更新。部署办法以 [部署手册](../deploy/MANUAL_DEPLOY.md) 为准。账号、密码、实际订单和密钥不得放进本文件。
 
-## v2.1.4 发布前追加修复
+## v2.1.5 改动与发布记录
 
+**站内变动（Site Changes）全栈功能（迁移 `257_site_model_changes.sql`）**：
+- 新增目录快照对比引擎与持久化表 `site_model_changes`（含复合索引 `idx_site_model_changes_order_group` 与事务咨询锁 `pg_advisory_xact_lock`），自动记录各分组的新增模型、下线模型与价格变动（涨价 / 降价 / 综合调整），并通过实时 `JOIN groups` 返回最新分组名与平台。
+- 读路径采用后台 SWR 非阻塞刷新机制（`TriggerBackgroundRefresh`），普通读请求不阻塞；仅管理员可通过 `?refresh=1` 触发 5 秒限频强制同步。
+- 顶部导航栏新增单实例「站内变动」快捷弹窗（`SiteChangesPopover`），控制台新增 `/changes` 时间线页（`SiteChangesView`），共用共享未读状态（`useSiteChangesState`）并全面接入 `AbortController` 取消过时请求；后台系统设置支持开关控制 `site_changes_enabled`。
+
+**API Key 表单 / 列表改版与 CC Switch 升级（迁移 `258_api_key_notes.sql`）**：
+- 新增 `api_keys.notes` 备注字段并纳入 Ent 原生模型；列表名称列下方展示备注摘要，操作列收拢为极简图标与 `...` 悬浮菜单（支持 Escape、滚动与窗口缩放自动关闭）。
+- 拆分并重构 `ApiKeyFormModal.vue` 与 `ApiKeyGroupPicker.vue`（复用共享 `Toggle` 组件）：名称、消费上限与有效期直达操作，备注/分组路由/速率限制/IP 黑白名单/自定义 Key 收纳至可折叠「高级设置」，底部展示实时摘要。非 USD 币种下编辑采用脏标记保留底层 USD 精确值，弹窗内切换币种实时换算；支持编辑无分组或原专属分组被撤销的 Key。
+- 升级 `CcSwitchImportModal.vue` 与 `ModelCombobox.vue`：接入模型广场真实分组模型列表（带 60s TTL 缓存），支持 Claude Haiku / Sonnet / Opus 分层模型与多自定义端点切换，超长 URL 自动精简以兼容 Windows 深度链接上限。
+
+**上线反馈（12-17）修复与安全加固**：
+- 修正窄屏/弹窗响应式细节、验证码组件尺寸观察与门户/控制台页面标题及交互一致性。
+- 后端 `POST /api/v1/keys` 拒绝过去时间与非法格式的 `expires_at`；搜索关键词统一按 Unicode rune 截断防止多字节 UTF-8 乱码；统一 API Key 名称与备注纯文本清洗，避免 `&` / `"` / `'` HTML 实体双重转义；前端 `keysAPI.createWithPayload` 改用具名对象入参与 `catch (error: unknown)` 类型安全错误处理。
+
+本轮验证通过：后端 `go vet ./...`、`go vet -tags=unit`、相关包单元测试（`migrations`、`handler/...`、`server/...`、`cmd/server/...`、`service`、`repository`）与 `go build -mod=readonly ./cmd/server` 全部通过；前端针对性单测（7/7 文件，75/75 用例）、`make test-frontend-critical`（36/36 文件，691/691 用例）、`pnpm run check:i18n`、`vue-tsc --noEmit`、ESLint 与 `pnpm run build` 全部通过。
+
+## v2.1.4 改动与发布前加固
+
+**本地备份与管理后台修复（`33a493928`）**：
+- 未配置 S3 时自动降级至应用数据目录 `backups/` 进行本地备份（统一通过 `config.GetDataDir()` 解析），新增 `GET /api/v1/admin/backups/:id/download` 本地流式下载（需 step-up 2FA）；S3 仅填写部分字段时拒绝创建并返回 `BACKUP_S3_CONFIG_INCOMPLETE`；`GET /api/v1/admin/backups/s3-config` 返回 `secret_configured` 状态。
+- 移除已废弃的旧版分组排序接口 `PUT /api/v1/admin/groups/sort-order` 及分组弹窗排序组件，分组列表统一使用 `PUT /api/v1/admin/groups/display-order`；`UsersView` 非手动排序态新增一键「开启拖拽排序」按钮（配合 `DataTable.resetSort`）。
+- 公告标题校验改为按 UTF-8 字符数 `MaxRuneLen(200)`，`AnnouncementsView` 内联展示校验与接口错误。
+- 新增 `PortalCode.vue` 本地词法高亮组件（用于门户首页、快速开始与接口文档）；将参考汇率日期/离线估算提示从顶栏 `CurrencySwitcher` 移至后台 `SettingsView`；修正 `AppSidebar` 运维监控图标与 `.vsve-target-cursor` 引导层叠顺序。
+
+**备份恢复与安全加固（`ddfb4ed8e`）**：
 - PostgreSQL 恢复命令启用 `ON_ERROR_STOP=1`。SQL 失败会返回错误，事务保持回滚状态。
 - S3 设置读取只把“未找到”视为未配置。其他存储读取错误会向上返回，更新配置时不会用空密钥覆盖旧密钥。
 - S3 客户端缓存按完整连接配置复用。端点、桶、区域、密钥或前缀改变后会创建新客户端。
@@ -25,9 +50,9 @@
 | 布局 | 设置页的悬浮按钮遮住底部保存操作 | 为设置页预留底部空间，返回顶部采用 `footerClearance + (contactInfo ? 76 : 24)`，客服按钮同步上移 |
 | 窄屏 | 注册窗口过窄时强制拉伸验证框会裁切组件 | 观察容器尺寸，使用 `width > 0 && width < 300 ? 'compact' : props.size`。切换尺寸后废弃原验证结果，卸载时断开观察器 |
 | 首屏性能 | 加载层延迟淡入，Vue 挂载会提前清空占位内容 | 加载层移至应用根节点外，挂载后在 `requestAnimationFrame` 中淡出。保留按需加载路由与语言资源 |
-| 外币 | 日元等显示汇率长期使用固定值 | 公开接口 `GET /api/v1/settings/exchange-rates` 读取 currency-api 的美元日参考价，进程缓存 6 小时，失败后 10 分钟再试，服务端拒绝超期或缺项数据。菜单显示日期或离线估算。CNY 沿用站点汇率，USD 为 1，禁止用于支付结算 |
+| 外币 | 日元等显示汇率长期使用固定值 | 公开接口 `GET /api/v1/settings/exchange-rates` 读取 currency-api 的美元日参考价，进程缓存 6 小时，失败后 10 分钟再试，服务端拒绝超期或缺项数据。参考汇率日期或离线估算提示已于 v2.1.4 移至后台系统设置页（`SettingsView`）。CNY 沿用站点汇率，USD 为 1，禁止用于支付结算 |
 | 金额规范 | 在线分组列表选择人民币后仍能看到美元用量 | 用 `formatSiteMoney(usageMap.get(row.id)?.today_cost ?? 0)` 替代模板美元前缀。订阅、账号统计、分组价格预览和余额也接入公共格式化。支付原币和录入单位保留业务含义 |
-| 排序 | 用户、渠道、IP 和分组列表无法直接拖拽 | 复用 `DataTable` 的 `@reorder`。按 # 升序启用，提交前后两组 ID。只交换选中记录的位置，服务端发现过期顺序返回 409。分组仍用既有 sort_order，另外三表使用迁移 256 的 display_order |
+| 排序 | 用户、渠道、IP 和分组列表无法直接拖拽 | 复用 `DataTable` 的 `@reorder`。按 # 升序启用，提交前后两组 ID。只交换选中记录的位置，服务端发现过期顺序返回 409。分组仍用既有 `sort_order`，另外三表使用迁移 256 的 `display_order`；v2.1.4 已移除旧版 `PUT /api/v1/admin/groups/sort-order` 及分组排序弹窗 |
 | 模型广场 | 从控制台打开模型页面会离开控制台布局 | 复用 `/pricing?embedded=1`，按 `props.embedded ? 'table' : 'cards'` 决定默认视图，遵守模型广场开关 |
 | 国际化 | 菜单和个人设置只接受中英文 | 共用 `availableLocales` 并按需加载。繁体使用本地 OpenCC 转换简中语言包，日、韩、德、俄、越仅覆盖部分常用短语，其他文案回退英文。组件内直接写入的双语文案尚需逐页迁移 |
 | 部署 | 标准 Compose 挂载 /app/data 时，入口脚本可能将密钥写至卷外或尝试移除挂载目录 | 检测已挂载目录，选用 `APP_DATA_DIR=/app/data`。宝塔单卷仍以 /data/app 为准。旧部署更新前核对原配置和密钥实际位置并备份 |

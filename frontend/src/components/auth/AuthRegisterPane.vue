@@ -1,11 +1,11 @@
 <template>
-  <div class="space-y-5">
+  <div class="space-y-3.5">
     <!-- Header -->
     <div class="text-center">
-      <h2 class="text-xl font-semibold tracking-tight text-gray-900 dark:text-white">
+      <h2 class="text-lg font-semibold tracking-tight text-gray-900 dark:text-white">
         {{ t('auth.modal.registerTitle') }}
       </h2>
-      <p class="mt-1.5 text-sm text-gray-500 dark:text-dark-400">
+      <p class="mt-1 text-xs text-gray-500 dark:text-dark-400">
         {{ t('auth.modal.registerSubtitle') }}
       </p>
     </div>
@@ -29,120 +29,56 @@
         @onelogin="handleGeetestOneLogin"
       />
 
-      <!-- 5-Field Registration Form -->
-      <form class="space-y-3.5" @submit.prevent="handleRegister">
-        <!-- 1. Username -->
-        <div>
-          <label for="vsve-reg-username" class="mb-1 block text-xs font-medium text-gray-700 dark:text-dark-200">
-            {{ t('auth.modal.usernameLabel') }}
-          </label>
-          <input
-            id="vsve-reg-username"
-            v-model="formData.username"
-            type="text"
-            required
-            autofocus
-            autocomplete="username"
-            maxlength="32"
-            :disabled="registrationActionDisabled"
-            class="input h-10 text-sm"
-            :class="{ 'input-error': Boolean(errors.username) }"
-            :placeholder="t('auth.modal.usernamePlaceholder')"
-          />
-          <p v-if="errors.username" class="mt-1 text-xs text-red-600 dark:text-red-400">
-            {{ errors.username }}
-          </p>
-        </div>
-
-        <!-- 2. Password -->
-        <div>
-          <label for="vsve-reg-password" class="mb-1 block text-xs font-medium text-gray-700 dark:text-dark-200">
-            {{ t('auth.passwordLabel') }}
-          </label>
-          <div class="relative">
+      <!-- Compact Responsive Registration Form -->
+      <form class="space-y-2.5" @submit.prevent="handleRegister">
+        <!-- Row 1: Username + Email -->
+        <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          <!-- 1. Username -->
+          <div class="min-w-0">
+            <label for="vsve-reg-username" class="mb-1 block text-xs font-medium text-gray-700 dark:text-dark-200">
+              {{ t('auth.modal.usernameLabel') }}
+            </label>
             <input
-              id="vsve-reg-password"
-              v-model="formData.password"
-              :type="showPassword ? 'text' : 'password'"
+              id="vsve-reg-username"
+              v-model="formData.username"
+              type="text"
               required
-              autocomplete="new-password"
+              autofocus
+              autocomplete="username"
+              maxlength="32"
               :disabled="registrationActionDisabled"
-              class="input h-10 pr-10 text-sm"
-              :class="{ 'input-error': Boolean(errors.password) }"
-              :placeholder="
-                t('auth.modal.passwordRangePlaceholder', {
-                  min: passwordMinLength,
-                  max: passwordMaxLength,
-                })
-              "
+              class="input h-[38px] text-sm"
+              :class="{ 'input-error': Boolean(errors.username) }"
+              :placeholder="t('auth.modal.usernamePlaceholder')"
             />
-            <button
-              type="button"
-              :disabled="registrationActionDisabled"
-              class="absolute inset-y-0 right-0 flex items-center pr-3 text-gray-400 transition-colors hover:text-gray-700 dark:hover:text-dark-200"
-              @click="showPassword = !showPassword"
-            >
-              <Icon :name="showPassword ? 'eyeOff' : 'eye'" size="sm" />
-            </button>
+            <p v-if="errors.username" class="mt-1 text-[11px] text-red-600 dark:text-red-400">
+              {{ errors.username }}
+            </p>
           </div>
-          <p v-if="errors.password" class="mt-1 text-xs text-red-600 dark:text-red-400">
-            {{ errors.password }}
-          </p>
-        </div>
 
-        <!-- 3. Confirm Password -->
-        <div>
-          <label for="vsve-reg-confirm-password" class="mb-1 block text-xs font-medium text-gray-700 dark:text-dark-200">
-            {{ t('auth.confirmPassword') }}
-          </label>
-          <div class="relative">
+          <!-- 2. Email -->
+          <div class="min-w-0">
+            <label for="vsve-reg-email" class="mb-1 block text-xs font-medium text-gray-700 dark:text-dark-200">
+              {{ t('auth.emailLabel') }}
+            </label>
             <input
-              id="vsve-reg-confirm-password"
-              v-model="formData.confirm_password"
-              :type="showConfirmPassword ? 'text' : 'password'"
+              id="vsve-reg-email"
+              v-model="formData.email"
+              type="email"
               required
-              autocomplete="new-password"
+              autocomplete="email"
               :disabled="registrationActionDisabled"
-              class="input h-10 pr-10 text-sm"
-              :class="{ 'input-error': Boolean(errors.confirmPassword) }"
-              :placeholder="t('auth.modal.confirmPasswordPlaceholder')"
+              class="input h-[38px] text-sm"
+              :class="{ 'input-error': Boolean(errors.email) }"
+              :placeholder="t('auth.emailPlaceholder')"
             />
-            <button
-              type="button"
-              :disabled="registrationActionDisabled"
-              class="absolute inset-y-0 right-0 flex items-center pr-3 text-gray-400 transition-colors hover:text-gray-700 dark:hover:text-dark-200"
-              @click="showConfirmPassword = !showConfirmPassword"
-            >
-              <Icon :name="showConfirmPassword ? 'eyeOff' : 'eye'" size="sm" />
-            </button>
+            <p v-if="errors.email" class="mt-1 text-[11px] text-red-600 dark:text-red-400">
+              {{ errors.email }}
+            </p>
           </div>
-          <p v-if="errors.confirmPassword" class="mt-1 text-xs text-red-600 dark:text-red-400">
-            {{ errors.confirmPassword }}
-          </p>
         </div>
 
-        <!-- 4. Email -->
-        <div>
-          <label for="vsve-reg-email" class="mb-1 block text-xs font-medium text-gray-700 dark:text-dark-200">
-            {{ t('auth.emailLabel') }}
-          </label>
-          <input
-            id="vsve-reg-email"
-            v-model="formData.email"
-            type="email"
-            required
-            autocomplete="email"
-            :disabled="registrationActionDisabled"
-            class="input h-10 text-sm"
-            :class="{ 'input-error': Boolean(errors.email) }"
-            :placeholder="t('auth.emailPlaceholder')"
-          />
-          <p v-if="errors.email" class="mt-1 text-xs text-red-600 dark:text-red-400">
-            {{ errors.email }}
-          </p>
-        </div>
-
-        <!-- 5. Email Verification Code + Inline "获取验证码" Button -->
+        <!-- Row 2: Email Verification Code + Inline "获取验证码" Button -->
         <div v-if="emailVerifyEnabled">
           <label for="vsve-reg-verify-code" class="mb-1 block text-xs font-medium text-gray-700 dark:text-dark-200">
             {{ t('auth.verificationCode') }}
@@ -157,14 +93,14 @@
               autocomplete="one-time-code"
               maxlength="6"
               :disabled="registrationActionDisabled"
-              class="input h-10 flex-1 font-mono text-sm tracking-wider"
+              class="input h-[38px] flex-1 font-mono text-sm tracking-wider"
               :class="{ 'input-error': Boolean(errors.verifyCode) }"
               :placeholder="t('auth.modal.verifyCodePlaceholder')"
             />
             <button
               type="button"
               :disabled="sendCodeButtonDisabled"
-              class="inline-flex h-10 shrink-0 items-center justify-center whitespace-nowrap rounded-lg border border-gray-200 bg-white px-3.5 text-xs font-medium text-gray-900 transition-colors hover:border-gray-400 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-dark-700 dark:bg-dark-800 dark:text-dark-100 dark:hover:border-dark-500 dark:hover:bg-dark-700"
+              class="inline-flex h-[38px] shrink-0 items-center justify-center whitespace-nowrap rounded-lg border border-gray-200 bg-white px-3 text-xs font-medium text-gray-900 transition-colors hover:border-gray-400 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-dark-700 dark:bg-dark-800 dark:text-dark-100 dark:hover:border-dark-500 dark:hover:bg-dark-700"
               @click="handleSendVerifyCode"
             >
               <span v-if="isSendingCode">{{ t('auth.sendingCode') }}</span>
@@ -174,91 +110,166 @@
               <span v-else>{{ t('auth.modal.getVerifyCode') }}</span>
             </button>
           </div>
-          <p v-if="errors.verifyCode" class="mt-1 text-xs text-red-600 dark:text-red-400">
+          <p v-if="errors.verifyCode" class="mt-1 text-[11px] text-red-600 dark:text-red-400">
             {{ errors.verifyCode }}
           </p>
         </div>
 
-        <!-- Optional Invitation Code (Required when invitation_code_enabled) -->
-        <div v-if="invitationCodeEnabled">
-          <label for="vsve-reg-invitation" class="mb-1 block text-xs font-medium text-gray-700 dark:text-dark-200">
-            {{ t('auth.invitationCodeLabel') }}
-          </label>
-          <input
-            id="vsve-reg-invitation"
-            v-model="formData.invitation_code"
-            type="text"
-            :disabled="registrationActionDisabled"
-            class="input h-10 text-sm"
-            :class="{
-              'input-error': invitationValidation.invalid || Boolean(errors.invitationCode),
-            }"
-            :placeholder="t('auth.invitationCodePlaceholder')"
-            @input="handleInvitationCodeInput"
-          />
-          <p
-            v-if="invitationValidation.invalid || errors.invitationCode"
-            class="mt-1 text-xs text-red-600 dark:text-red-400"
-          >
-            {{ invitationValidation.message || errors.invitationCode }}
-          </p>
+        <!-- Row 3: Password + Confirm Password -->
+        <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          <!-- 3. Password -->
+          <div class="min-w-0">
+            <label for="vsve-reg-password" class="mb-1 block text-xs font-medium text-gray-700 dark:text-dark-200">
+              {{ t('auth.passwordLabel') }}
+            </label>
+            <div class="relative">
+              <input
+                id="vsve-reg-password"
+                v-model="formData.password"
+                :type="showPassword ? 'text' : 'password'"
+                required
+                autocomplete="new-password"
+                :disabled="registrationActionDisabled"
+                class="input h-[38px] pr-9 text-sm"
+                :class="{ 'input-error': Boolean(errors.password) }"
+                :placeholder="
+                  t('auth.modal.passwordRangePlaceholder', {
+                    min: passwordMinLength,
+                    max: passwordMaxLength,
+                  })
+                "
+              />
+              <button
+                type="button"
+                :disabled="registrationActionDisabled"
+                class="absolute inset-y-0 right-0 flex items-center pr-2.5 text-gray-400 transition-colors hover:text-gray-700 dark:hover:text-dark-200"
+                @click="showPassword = !showPassword"
+              >
+                <Icon :name="showPassword ? 'eyeOff' : 'eye'" size="sm" />
+              </button>
+            </div>
+            <p v-if="errors.password" class="mt-1 text-[11px] text-red-600 dark:text-red-400">
+              {{ errors.password }}
+            </p>
+          </div>
+
+          <!-- 4. Confirm Password -->
+          <div class="min-w-0">
+            <label for="vsve-reg-confirm-password" class="mb-1 block text-xs font-medium text-gray-700 dark:text-dark-200">
+              {{ t('auth.confirmPassword') }}
+            </label>
+            <div class="relative">
+              <input
+                id="vsve-reg-confirm-password"
+                v-model="formData.confirm_password"
+                :type="showConfirmPassword ? 'text' : 'password'"
+                required
+                autocomplete="new-password"
+                :disabled="registrationActionDisabled"
+                class="input h-[38px] pr-9 text-sm"
+                :class="{ 'input-error': Boolean(errors.confirmPassword) }"
+                :placeholder="t('auth.modal.confirmPasswordPlaceholder')"
+              />
+              <button
+                type="button"
+                :disabled="registrationActionDisabled"
+                class="absolute inset-y-0 right-0 flex items-center pr-2.5 text-gray-400 transition-colors hover:text-gray-700 dark:hover:text-dark-200"
+                @click="showConfirmPassword = !showConfirmPassword"
+              >
+                <Icon :name="showConfirmPassword ? 'eyeOff' : 'eye'" size="sm" />
+              </button>
+            </div>
+            <p v-if="errors.confirmPassword" class="mt-1 text-[11px] text-red-600 dark:text-red-400">
+              {{ errors.confirmPassword }}
+            </p>
+          </div>
         </div>
 
-        <!-- Optional Affiliate Code -->
-        <div v-else-if="affiliateEnabled">
-          <label for="vsve-reg-affiliate" class="mb-1 block text-xs font-medium text-gray-700 dark:text-dark-200">
-            {{ t('auth.invitationCodeLabel') }}
-            <span class="ml-1 font-normal text-gray-400 dark:text-dark-400">({{ t('common.optional') }})</span>
-          </label>
-          <input
-            id="vsve-reg-affiliate"
-            v-model="formData.aff_code"
-            type="text"
-            :disabled="registrationActionDisabled"
-            class="input h-10 text-sm"
-            :placeholder="t('auth.invitationCodePlaceholder')"
-          />
+        <!-- Row 4: Optional Invitation / Affiliate Code + Promo Code (paired in 2 columns when both shown) -->
+        <div
+          v-if="invitationCodeEnabled || affiliateEnabled || promoCodeEnabled"
+          class="grid grid-cols-1 gap-2.5"
+          :class="
+            (invitationCodeEnabled || affiliateEnabled) && promoCodeEnabled
+              ? 'sm:grid-cols-2'
+              : ''
+          "
+        >
+          <!-- Optional Invitation Code (Required when invitation_code_enabled) -->
+          <div v-if="invitationCodeEnabled" class="min-w-0">
+            <label for="vsve-reg-invitation" class="mb-1 block text-xs font-medium text-gray-700 dark:text-dark-200">
+              {{ t('auth.invitationCodeLabel') }}
+            </label>
+            <input
+              id="vsve-reg-invitation"
+              v-model="formData.invitation_code"
+              type="text"
+              :disabled="registrationActionDisabled"
+              class="input h-[38px] text-sm"
+              :class="{
+                'input-error': invitationValidation.invalid || Boolean(errors.invitationCode),
+              }"
+              :placeholder="t('auth.invitationCodePlaceholder')"
+              @input="handleInvitationCodeInput"
+            />
+            <p
+              v-if="invitationValidation.invalid || errors.invitationCode"
+              class="mt-1 text-[11px] text-red-600 dark:text-red-400"
+            >
+              {{ invitationValidation.message || errors.invitationCode }}
+            </p>
+          </div>
+
+          <!-- Optional Affiliate Code -->
+          <div v-else-if="affiliateEnabled" class="min-w-0">
+            <label for="vsve-reg-affiliate" class="mb-1 block text-xs font-medium text-gray-700 dark:text-dark-200">
+              {{ t('auth.invitationCodeLabel') }}
+              <span class="ml-1 font-normal text-gray-400 dark:text-dark-400">({{ t('common.optional') }})</span>
+            </label>
+            <input
+              id="vsve-reg-affiliate"
+              v-model="formData.aff_code"
+              type="text"
+              :disabled="registrationActionDisabled"
+              class="input h-[38px] text-sm"
+              :placeholder="t('auth.invitationCodePlaceholder')"
+            />
+          </div>
+
+          <!-- Optional Promo Code -->
+          <div v-if="promoCodeEnabled" class="min-w-0">
+            <label for="vsve-reg-promo" class="mb-1 block text-xs font-medium text-gray-700 dark:text-dark-200">
+              {{ t('auth.promoCodeLabel') }}
+              <span class="ml-1 font-normal text-gray-400 dark:text-dark-400">({{ t('common.optional') }})</span>
+            </label>
+            <input
+              id="vsve-reg-promo"
+              v-model="formData.promo_code"
+              type="text"
+              :disabled="registrationActionDisabled"
+              class="input h-[38px] text-sm"
+              :class="{ 'input-error': promoValidation.invalid }"
+              :placeholder="t('auth.promoCodePlaceholder')"
+              @input="handlePromoCodeInput"
+            />
+            <p v-if="promoValidation.valid" class="mt-1 text-[11px] text-gray-700 dark:text-dark-200">
+              {{ t('auth.promoCodeValid', { amount: promoValidation.bonusAmount?.toFixed(2) }) }}
+            </p>
+            <p v-else-if="promoValidation.invalid" class="mt-1 text-[11px] text-red-600 dark:text-red-400">
+              {{ promoValidation.message }}
+            </p>
+          </div>
         </div>
 
-        <!-- Optional Promo Code -->
-        <div v-if="promoCodeEnabled">
-          <label for="vsve-reg-promo" class="mb-1 block text-xs font-medium text-gray-700 dark:text-dark-200">
-            {{ t('auth.promoCodeLabel') }}
-            <span class="ml-1 font-normal text-gray-400 dark:text-dark-400">({{ t('common.optional') }})</span>
-          </label>
-          <input
-            id="vsve-reg-promo"
-            v-model="formData.promo_code"
-            type="text"
-            :disabled="registrationActionDisabled"
-            class="input h-10 text-sm"
-            :class="{ 'input-error': promoValidation.invalid }"
-            :placeholder="t('auth.promoCodePlaceholder')"
-            @input="handlePromoCodeInput"
-          />
-          <p v-if="promoValidation.valid" class="mt-1 text-xs text-gray-700 dark:text-dark-200">
-            {{ t('auth.promoCodeValid', { amount: promoValidation.bonusAmount?.toFixed(2) }) }}
-          </p>
-          <p v-else-if="promoValidation.invalid" class="mt-1 text-xs text-red-600 dark:text-red-400">
-            {{ promoValidation.message }}
-          </p>
-        </div>
-
-        <!-- Embedded Human Verification -->
-        <div v-if="showCaptchaMount" class="space-y-1.5">
+        <!-- Embedded Human Verification (flush, zero extra outer padding/border) -->
+        <div v-if="showCaptchaMount" class="space-y-1">
           <span
             v-if="hasInlineCaptchaWidget"
             class="block text-xs font-medium text-gray-600 dark:text-dark-300"
           >
             {{ t('auth.modal.humanVerification') }}
           </span>
-          <div
-            :class="
-              hasInlineCaptchaWidget
-                ? 'rounded-lg border border-gray-200 bg-gray-50/70 p-2.5 dark:border-dark-700 dark:bg-dark-800/60'
-                : ''
-            "
-          >
+          <div class="w-full">
             <CaptchaChallenge
               ref="captchaRef"
               :turnstile-enabled="turnstileEnabled"
@@ -279,7 +290,7 @@
               @error="onCaptchaError"
             />
           </div>
-          <p v-if="errors.captcha" class="text-xs text-red-600 dark:text-red-400">
+          <p v-if="errors.captcha" class="text-[11px] text-red-600 dark:text-red-400">
             {{ errors.captcha }}
           </p>
         </div>
@@ -304,7 +315,7 @@
             registrationActionDisabled ||
             (registerCaptchaEnabled && inlineProofMissing)
           "
-          class="vsve-star-btn vsve-star-btn--rect w-full"
+          class="vsve-star-btn vsve-star-btn--rect mt-1 w-full"
         >
           <span class="vsve-star-inner h-10 px-4 text-sm">
             <svg
@@ -329,7 +340,7 @@
 
     <!-- Bottom Mode Switch -->
     <p
-      class="border-t border-gray-100 pt-4 text-center text-xs text-gray-500 dark:border-dark-800 dark:text-dark-400"
+      class="border-t border-gray-100 pt-3 text-center text-xs text-gray-500 dark:border-dark-800 dark:text-dark-400"
     >
       {{ t('auth.alreadyHaveAccount') }}
       <button

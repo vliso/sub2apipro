@@ -167,8 +167,7 @@ function mountView() {
         Icon: true,
         GroupCapacityBadge: true,
         GroupRateMultipliersModal: true,
-        GroupRPMOverridesModal: true,
-        VueDraggable: true
+        GroupRPMOverridesModal: true
       }
     }
   })

@@ -172,6 +172,9 @@ func runMainServer() {
 			log.Printf("Prompt Audit started in degraded state: %v", err)
 		}
 	}
+	if app.SiteChanges != nil {
+		app.SiteChanges.Start(context.Background())
+	}
 
 	// 启动服务器
 	go func() {

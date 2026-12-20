@@ -3,11 +3,18 @@
     <div
       v-if="loading"
       role="status"
-      class="absolute inset-0 flex items-center justify-center rounded-lg border border-gray-200 bg-gray-50 text-sm text-gray-500 dark:border-dark-600 dark:bg-dark-700 dark:text-gray-400"
+      class="absolute inset-0 z-10 flex items-center justify-center rounded-lg border border-gray-200/90 bg-gray-50/90 text-xs text-gray-500 dark:border-dark-700 dark:bg-dark-800/90 dark:text-dark-400"
     >
       {{ t('auth.captchaLoading') }}
     </div>
-    <div ref="containerRef" class="turnstile-container"></div>
+    <div
+      ref="containerRef"
+      class="turnstile-container"
+      :class="{
+        'turnstile-container--compact': isCompact,
+        'turnstile-container--loading': loading,
+      }"
+    ></div>
   </div>
 </template>
 
@@ -60,8 +67,17 @@ const loading = ref(true)
 const containerRef = ref<HTMLElement | null>(null)
 const widgetId = ref<string | null>(null)
 const scriptLoaded = ref(false)
+const isCompact = ref(false)
 let observer: ResizeObserver | undefined
 let renderedSize: TurnstileRenderOptions['size']
+
+function resolvedTheme(): 'light' | 'dark' | 'auto' {
+  if (props.theme !== 'auto') return props.theme
+  if (typeof document !== 'undefined') {
+    return document.documentElement.classList.contains('dark') ? 'dark' : 'light'
+  }
+  return 'auto'
+}
 
 function widgetSize() {
   const width = containerRef.value?.clientWidth ?? 0
@@ -124,6 +140,7 @@ const renderWidget = () => {
   containerRef.value.innerHTML = ''
 
   renderedSize = widgetSize()
+  isCompact.value = renderedSize === 'compact'
   widgetId.value = window.turnstile.render(containerRef.value, {
     sitekey: props.siteKey,
     callback: (token: string) => {
@@ -135,7 +152,7 @@ const renderWidget = () => {
     'error-callback': () => {
       emit('error')
     },
-    theme: props.theme,
+    theme: resolvedTheme(),
     size: renderedSize
   })
 }
@@ -201,9 +218,29 @@ watch(
 }
 
 .turnstile-container {
+  display: block;
   width: 100%;
   min-height: 65px;
+  line-height: 0;
+  border-radius: 0.5rem;
+  overflow: hidden;
+}
+
+.turnstile-container--loading {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.turnstile-container:not(.turnstile-container--compact) :deep(> div),
+.turnstile-container:not(.turnstile-container--compact) :deep(iframe) {
+  width: 100% !important;
+  max-width: 100% !important;
+  display: block !important;
+}
+
+.turnstile-container--compact {
   display: flex;
   justify-content: center;
+  min-height: 140px;
 }
 </style>
