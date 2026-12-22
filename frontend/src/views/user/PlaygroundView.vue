@@ -13,25 +13,6 @@
             {{ t('playground.subtitle') }}
           </p>
         </div>
-
-        <div class="flex items-center gap-2">
-          <button
-            type="button"
-            class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] px-3 text-xs font-medium text-gray-700 transition-colors hover:bg-[var(--vsve-kumo-elevated)] dark:text-dark-200"
-            @click="exportConfig"
-          >
-            <Icon :name="exported ? 'check' : 'copy'" size="xs" :class="exported ? 'text-emerald-600 dark:text-emerald-400' : ''" />
-            <span>{{ exported ? t('playground.exported') : t('playground.export') }}</span>
-          </button>
-          <button
-            type="button"
-            class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] px-3 text-xs font-medium text-gray-700 transition-colors hover:bg-[var(--vsve-kumo-elevated)] dark:text-dark-200"
-            @click="resetConversation"
-          >
-            <Icon name="plus" size="xs" />
-            <span>{{ t('playground.newChat') }}</span>
-          </button>
-        </div>
       </div>
 
       <!-- Secondary Toolbar: Model Command Picker + API Key Selector + Panel Toggles -->
@@ -42,8 +23,9 @@
           <!-- Model Selector Pill -->
           <button
             type="button"
-            class="inline-flex h-8 items-center gap-2 rounded-lg border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] px-2.5 text-xs font-medium text-gray-900 shadow-2xs transition-colors hover:border-gray-400 dark:text-white dark:hover:border-dark-500"
-            :disabled="catalogDisabled"
+            class="inline-flex h-8 items-center gap-2 rounded-lg border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] px-2.5 text-xs font-medium text-gray-900 shadow-2xs transition-colors hover:border-gray-400 disabled:cursor-not-allowed disabled:opacity-50 dark:text-white dark:hover:border-dark-500"
+            :disabled="modelPickerDisabled"
+            data-test="playground-model-picker"
             @click="openModelModal"
           >
             <ModelVendorIcon :vendor="currentVendor" size="xs" />
@@ -195,7 +177,7 @@
                 {{ t('playground.emptyHeading', { model: selectedModelName || 'VSVE AI' }) }}
               </h2>
               <p class="mt-1.5 text-xs text-gray-500 dark:text-dark-400">
-                {{ t(catalogDisabled ? 'playground.catalogDisabled' : 'playground.emptySubheading') }}
+                {{ t(modelPickerDisabled ? 'playground.catalogDisabled' : 'playground.emptySubheading') }}
               </p>
 
               <!-- Starter Prompt Chips -->
@@ -403,8 +385,8 @@
                   </div>
                   <div class="text-[11px] text-gray-500 dark:text-dark-400">
                     {{ currentModelItem?.vendorLabel || 'VSVE' }}
-                    <template v-if="currentModelItem">
-                      · {{ formatRateMultiplier(currentModelItem.defaultOffer.effectiveRate) }}
+                    <template v-if="currentModelItem?.effectiveRate != null">
+                      · {{ formatRateMultiplier(currentModelItem.effectiveRate) }}
                     </template>
                   </div>
                 </div>
@@ -558,14 +540,23 @@
               @keydown.escape="modelModalOpen = false"
             />
             <span class="vsve-mono-num font-mono text-[11px] text-gray-400">
-              {{ filteredModelsCount }} / {{ catalogModels.length }}
+              {{ filteredModelsCount }} / {{ availableModels.length }}
             </span>
           </div>
 
           <!-- Grouped Model List -->
           <div class="flex-1 overflow-y-auto p-2">
-            <div v-if="groupedModalModels.length === 0" class="py-12 text-center text-xs text-gray-400">
-              {{ t('modelPlaza.noSearchResult') }}
+            <div v-if="groupedModalModels.length === 0" class="space-y-3 py-10 text-center text-xs text-gray-400">
+              <p>{{ t('modelPlaza.noSearchResult') }}</p>
+              <button
+                v-if="modelSearch.trim()"
+                type="button"
+                data-test="playground-use-custom-model"
+                class="inline-flex items-center gap-1.5 rounded-lg border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)] px-3 py-1.5 font-mono text-xs font-medium text-gray-900 transition-colors hover:border-gray-400 dark:text-white"
+                @click="chooseModel(modelSearch.trim())"
+              >
+                {{ t('playground.useCustomModel', { model: modelSearch.trim() }) }}
+              </button>
             </div>
             <div v-for="group in groupedModalModels" :key="group.vendor" class="mb-3 last:mb-0">
               <div class="px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-gray-400 dark:text-dark-400">
@@ -588,10 +579,11 @@
                   <span class="truncate font-mono font-medium">{{ m.name }}</span>
                 </span>
                 <span
+                  v-if="m.effectiveRate != null"
                   class="vsve-mono-num shrink-0 font-mono text-[11px]"
                   :class="selectedModelName === m.name ? 'opacity-80' : 'text-gray-400 dark:text-dark-400'"
                 >
-                  {{ formatRateMultiplier(m.defaultOffer.effectiveRate) }}
+                  {{ formatRateMultiplier(m.effectiveRate) }}
                 </span>
               </button>
             </div>
@@ -654,7 +646,7 @@
 
 <script setup lang="ts">
 import { consumeSSE, throwResponseError } from '@/utils/playgroundStream'
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useAppStore } from '@/stores/app'
 import { useI18n } from 'vue-i18n'
@@ -667,11 +659,20 @@ import { getModelPlaza } from '@/api/modelPlaza'
 import type { ApiKey } from '@/types'
 import {
   buildAggregatedCatalog,
+  detectVendor,
   formatRateMultiplier,
+  getVendorLabel,
   getVendorWellClass,
   type AggregatedModelItem,
   type ModelVendorId,
 } from '@/components/modelPlaza/catalogUtils'
+
+interface PlaygroundModelItem {
+  name: string
+  vendor: ModelVendorId
+  vendorLabel: string
+  effectiveRate: number | null
+}
 
 interface GeneratedMedia {
   url: string
@@ -696,7 +697,8 @@ const catalogDisabled = computed(() => appStore.cachedPublicSettings?.model_plaz
 const { t } = useI18n()
 
 const loadingInit = ref(true)
-const catalogModels = ref<AggregatedModelItem[]>([])
+const plazaModels = ref<AggregatedModelItem[]>([])
+const liveKeyModelIds = ref<string[]>([])
 const activeKeys = ref<ApiKey[]>([])
 const selectedModelName = ref('')
 const selectedKeyId = ref<number | null>(null)
@@ -716,10 +718,10 @@ const systemPrompt = ref('')
 const inputText = ref('')
 const messages = ref<ChatMessage[]>([])
 const isStreaming = ref(false)
-const exported = ref(false)
 const copiedMsgId = ref<string | null>(null)
 const lightboxImage = ref<string | null>(null)
 let activeAbortController: AbortController | null = null
+let modelsAbortController: AbortController | null = null
 
 const activeStyle = ref<'strict' | 'balanced' | 'creative'>('balanced')
 const params = reactive({
@@ -744,15 +746,82 @@ const starterPrompts = computed(() => [
   t('playground.starters.p4'),
 ])
 
-const currentModelItem = computed<AggregatedModelItem | null>(
-  () => catalogModels.value.find((m) => m.name === selectedModelName.value) ?? null
-)
-const currentVendor = computed<ModelVendorId>(() => currentModelItem.value?.vendor ?? 'other')
-const currentVendorWellClass = computed(() => getVendorWellClass(currentVendor.value))
-
 const selectedApiKey = computed<ApiKey | null>(
   () => activeKeys.value.find((k) => k.id === selectedKeyId.value) ?? null
 )
+
+const plazaModelByName = computed(() => {
+  const map = new Map<string, AggregatedModelItem>()
+  for (const item of plazaModels.value) {
+    map.set(item.name, item)
+  }
+  return map
+})
+
+const availableModels = computed<PlaygroundModelItem[]>(() => {
+  const key = selectedApiKey.value
+  const keyPlatform = key?.group?.platform || ''
+  const keyGroupId = key?.group_id ?? null
+  const keyGroupRate = key?.group?.rate_multiplier ?? null
+
+  // 1. Primary source: live GET /v1/models returned by gateway for the active API Key
+  if (liveKeyModelIds.value.length > 0) {
+    return liveKeyModelIds.value.map((id) => {
+      const plazaItem = plazaModelByName.value.get(id)
+      const matchedOffer =
+        keyGroupId != null && plazaItem?.offers
+          ? plazaItem.offers.find((o) => o.groupId === keyGroupId)
+          : undefined
+      const vendor: ModelVendorId =
+        plazaItem?.vendor ?? (typeof detectVendor === 'function' ? detectVendor(id, keyPlatform) : 'other')
+      const vendorLabel =
+        plazaItem?.vendorLabel ?? (typeof getVendorLabel === 'function' ? getVendorLabel(vendor) : vendor)
+      const effectiveRate =
+        matchedOffer?.effectiveRate ?? plazaItem?.defaultOffer?.effectiveRate ?? keyGroupRate
+      return {
+        name: id,
+        vendor,
+        vendorLabel,
+        effectiveRate,
+      }
+    })
+  }
+
+  // 2. Fallback: Model Plaza catalog (filtered to selected key's group when matched)
+  const fallbackList =
+    keyGroupId != null
+      ? plazaModels.value.filter((m) => m.offers?.some((o) => o.groupId === keyGroupId))
+      : []
+  const source = fallbackList.length > 0 ? fallbackList : plazaModels.value
+  return source.map((item) => {
+    const matchedOffer =
+      keyGroupId != null && item.offers
+        ? item.offers.find((o) => o.groupId === keyGroupId)
+        : undefined
+    return {
+      name: item.name,
+      vendor: item.vendor,
+      vendorLabel: item.vendorLabel,
+      effectiveRate: matchedOffer?.effectiveRate ?? item.defaultOffer?.effectiveRate ?? null,
+    }
+  })
+})
+
+const modelPickerDisabled = computed(
+  () => catalogDisabled.value && availableModels.value.length === 0
+)
+
+const currentModelItem = computed<PlaygroundModelItem | null>(
+  () => availableModels.value.find((m) => m.name === selectedModelName.value) ?? null
+)
+const currentVendor = computed<ModelVendorId>(() => {
+  if (currentModelItem.value) return currentModelItem.value.vendor
+  if (selectedModelName.value && typeof detectVendor === 'function') {
+    return detectVendor(selectedModelName.value, selectedApiKey.value?.group?.platform || '')
+  }
+  return 'other'
+})
+const currentVendorWellClass = computed(() => getVendorWellClass(currentVendor.value))
 
 const selectedApiKeyLabel = computed(() => {
   const k = selectedApiKey.value
@@ -760,6 +829,88 @@ const selectedApiKeyLabel = computed(() => {
   const g = k.group?.name || t('playground.defaultGroup')
   return `${k.name} (${g})`
 })
+
+function syncSelectedModelWithAvailable() {
+  const list = availableModels.value
+  if (list.length === 0) return
+  if (selectedModelName.value && list.some((m) => m.name === selectedModelName.value)) {
+    return
+  }
+  const queryModel = typeof route.query.model === 'string' ? route.query.model.trim() : ''
+  if (queryModel && list.some((m) => m.name === queryModel)) {
+    selectedModelName.value = queryModel
+    return
+  }
+  selectedModelName.value = list[0].name
+}
+
+async function loadModelsForSelectedKey() {
+  if (modelsAbortController) {
+    modelsAbortController.abort()
+    modelsAbortController = null
+  }
+  const key = selectedApiKey.value
+  if (!key?.key || typeof fetch !== 'function') {
+    liveKeyModelIds.value = []
+    syncSelectedModelWithAvailable()
+    return
+  }
+
+  const controller = new AbortController()
+  modelsAbortController = controller
+  try {
+    const res = await fetch('/v1/models', {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${key.key}`,
+      },
+      signal: controller.signal,
+    })
+    if (controller.signal.aborted || !res?.ok) {
+      if (!controller.signal.aborted) {
+        liveKeyModelIds.value = []
+        syncSelectedModelWithAvailable()
+      }
+      return
+    }
+    const contentType = res.headers?.get('content-type')?.toLowerCase() ?? ''
+    if (contentType && !contentType.includes('application/json')) {
+      return
+    }
+    const reader = typeof res.clone === 'function' ? res.clone() : res
+    if (typeof reader.json !== 'function') return
+    const payload = (await reader.json()) as { data?: Array<{ id?: string }> }
+    if (controller.signal.aborted) return
+
+    const seen = new Set<string>()
+    const ids: string[] = []
+    for (const entry of Array.isArray(payload?.data) ? payload.data : []) {
+      const id = typeof entry?.id === 'string' ? entry.id.trim() : ''
+      if (id && !seen.has(id)) {
+        seen.add(id)
+        ids.push(id)
+      }
+    }
+    liveKeyModelIds.value = ids
+    syncSelectedModelWithAvailable()
+  } catch {
+    if (!controller.signal.aborted) {
+      liveKeyModelIds.value = []
+      syncSelectedModelWithAvailable()
+    }
+  } finally {
+    if (modelsAbortController === controller) {
+      modelsAbortController = null
+    }
+  }
+}
+
+watch(
+  () => selectedApiKey.value?.id ?? null,
+  () => {
+    void loadModelsForSelectedKey()
+  }
+)
 
 function selectApiKey(id: number) {
   selectedKeyId.value = id
@@ -782,10 +933,10 @@ const canSend = computed(
 
 const groupedModalModels = computed(() => {
   const q = modelSearch.value.trim().toLowerCase()
-  const filtered = catalogModels.value.filter(
+  const filtered = availableModels.value.filter(
     (m) => !q || m.name.toLowerCase().includes(q) || m.vendorLabel.toLowerCase().includes(q)
   )
-  const map = new Map<ModelVendorId, { vendor: ModelVendorId; label: string; models: AggregatedModelItem[] }>()
+  const map = new Map<ModelVendorId, { vendor: ModelVendorId; label: string; models: PlaygroundModelItem[] }>()
   for (const m of filtered) {
     const existing = map.get(m.vendor)
     if (existing) {
@@ -972,31 +1123,6 @@ function stopGeneration() {
   isStreaming.value = false
 }
 
-function resetConversation() {
-  stopGeneration()
-  messages.value = []
-}
-
-async function exportConfig() {
-  const payload = {
-    model: selectedModelName.value,
-    system_prompt: systemPrompt.value || undefined,
-    temperature: params.temperature,
-    top_p: params.topP,
-    max_tokens: params.maxTokens,
-    stream: params.stream,
-  }
-  try {
-    await navigator.clipboard.writeText(JSON.stringify(payload, null, 2))
-    exported.value = true
-    setTimeout(() => {
-      exported.value = false
-    }, 1800)
-  } catch {
-    // ignore clipboard errors
-  }
-}
-
 async function copyMessage(id: string, text: string) {
   try {
     await navigator.clipboard.writeText(text)
@@ -1133,13 +1259,8 @@ onMounted(async () => {
     ])
 
     if (plazaRes.status === 'fulfilled' && plazaRes.value) {
-      catalogModels.value = buildAggregatedCatalog(plazaRes.value.groups ?? [])
-      const queryModel = typeof route.query.model === 'string' ? route.query.model : ''
-      if (queryModel && catalogModels.value.some((m) => m.name === queryModel)) {
-        selectedModelName.value = queryModel
-      } else if (catalogModels.value.length > 0) {
-        selectedModelName.value = catalogModels.value[0].name
-      }
+      plazaModels.value = buildAggregatedCatalog(plazaRes.value.groups ?? [])
+      syncSelectedModelWithAvailable()
     }
 
     if (keysRes.status === 'fulfilled' && keysRes.value?.items) {
@@ -1165,6 +1286,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   if (scrollFrame !== null) cancelAnimationFrame(scrollFrame)
+  if (modelsAbortController) modelsAbortController.abort()
   stopGeneration()
   document.removeEventListener('click', handleDocumentClick)
 })

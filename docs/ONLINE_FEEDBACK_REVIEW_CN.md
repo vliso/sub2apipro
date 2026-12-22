@@ -1,6 +1,15 @@
 # 上线反馈评审与回归记录
 
-记录 v2.1.3 在 v2.1.2（fb1e090eb）基础上的改动（含迁移 256），以及 v2.1.4、v2.1.5 追加功能、修复与本地验证结果。此记录不证明线上已更新。部署办法以 [部署手册](../deploy/MANUAL_DEPLOY.md) 为准。账号、密码、实际订单和密钥不得放进本文件。
+记录 v2.1.3 在 v2.1.2（fb1e090eb）基础上的改动（含迁移 256），以及 v2.1.4 ~ v2.1.6 追加功能、上游核心吞并与本地验证结果。此记录不证明线上已更新。部署办法以 [部署手册](../deploy/MANUAL_DEPLOY.md) 为准。账号、密码、实际订单和密钥不得放进本文件。
+
+## v2.1.6 上游 `v0.2.30` ~ `v0.2.32` 核心吞并记录
+
+基于上游 `Wei-Shaw/sub2api` `v0.2.29 → v0.2.32` 全量核心能力吞并，严格保持我方 VSVE UI、交互逻辑（含 API Key 7 列极简表与「填入 CC Switch」弹窗）、多币种、站内变动与宝塔单容器单进程架构不变（跳过上游 Supervisor 子进程热升级模块）：
+
+- **新模型与官方定价**：合入 Claude Opus 5.6 / Sonnet 5.6（含 1M 上下文、adaptive thinking、`output_config.effort`、Opus Fast 2×、Bedrock 全球推理配置与前端预设）、Kimi（K3.1 Pro / K3 / K2.7 Code）、智谱（GLM-4.5V / 4.6V / 5.3-FlashX / 5.4）、MiniMax（M4 / M4-Highspeed + 国内站 `api.minimax.cn` 新版 M Plan 额度查询）、Gemini Nano Banana 3（`POST /v1beta/interactions` 与分组 8K 图片单价，迁移重编号为 `259_group_image_price_8k.sql`）及 System One（Jev / Clef / Clef-2）。
+- **网关稳定性、风控与媒体能力**：合入 Anthropic 非流式断连防漏记账（`gateway.non_stream_client_disconnect_timeout`）、GPT-6.2/6.3 提示词缓存优化与 Codex 基线 `0.177.3`、组合分组 `composite_no_available_accounts` 自定义错误透传、OpenAI / Claude Safeguard 同口径风控审计、`/v1/files` 与 `video_read` 内存抽帧桥接（默认关闭）、独立生图倍率修正、SearchApi 搜索提供商及一批 Codex / WebSocket / Anthropic / Antigravity 兼容性修复。
+- **前端逻辑与后台字段对齐**：合入前端并发刷新用户信息防余额回退/串扰修复、用量预读下界分页修正、管理后台 8K 图片价 / `video_read` 开关 / 清空描述修复 / 用量清理预览与 `parse5` 安全依赖 override，完整保留我方所有 VSVE 前端视觉、交互与拖拽排序功能。
+- **Playground 与 API Key 菜单精修**：Playground 改为按当前所选 API Key 实时调用 `GET /v1/models` 拉取最新可用模型（切换 Key 自动刷新并保留模型广场倍率信息与自定义模型 ID 兜底），移除顶部无用的「导出配置」与「+ 新对话」按钮；API Key 操作菜单完整定名为「导入 CC Switch」，同步包含上次未发镜像的 7 列极简表与「填入 CC Switch」弹窗精修。
 
 ## v2.1.5 改动与发布记录
 

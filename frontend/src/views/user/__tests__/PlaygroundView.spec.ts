@@ -5,22 +5,32 @@ import { getModelPlaza } from '@/api/modelPlaza'
 
 const settings = vi.hoisted(() => ({ model_plaza_enabled: true }))
 vi.mock('@/stores/app', () => ({ useAppStore: () => ({ cachedPublicSettings: settings }) }))
-const { query, getById } = vi.hoisted(() => ({ query: {} as { keyId?: string }, getById: vi.fn() }))
+const { query, getById, listKeys } = vi.hoisted(() => ({
+  query: {} as { keyId?: string; model?: string },
+  getById: vi.fn(),
+  listKeys: vi.fn(),
+}))
 vi.mock('vue-router', () => ({ useRoute: () => ({ query }) }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
-vi.mock('@/api', () => ({ keysAPI: { getById, list: vi.fn().mockResolvedValue({ items: [{ id: 1, name: 'test', key: 'test-key', status: 'active' }] }) } }))
+vi.mock('@/api', () => ({ keysAPI: { getById, list: listKeys } }))
 vi.mock('@/api/modelPlaza', () => ({ getModelPlaza: vi.fn().mockResolvedValue({ groups: [] }) }))
 vi.mock('@/components/modelPlaza/catalogUtils', () => ({
   buildAggregatedCatalog: () => [{ name: 'test-model', vendor: 'openai', vendorLabel: 'OpenAI', defaultOffer: { effectiveRate: 1 } }],
+  detectVendor: (id: string) => (id.startsWith('claude') ? 'anthropic' : 'openai'),
+  getVendorLabel: (vendor: string) => (vendor === 'anthropic' ? 'Anthropic' : 'OpenAI'),
   formatRateMultiplier: () => '1x', getVendorWellClass: () => '',
 }))
 vi.mock('@/components/layout/AppLayout.vue', () => ({ default: { template: '<div><slot /></div>' } }))
 vi.mock('@/components/icons/Icon.vue', () => ({ default: { template: '<span />' } }))
 vi.mock('@/components/icons/ModelVendorIcon.vue', () => ({ default: { template: '<span />' } }))
+listKeys.mockResolvedValue({ items: [{ id: 1, name: 'test', key: 'test-key', status: 'active' }] })
 afterEach(() => {
   settings.model_plaza_enabled = true
   delete query.keyId
+  delete query.model
   getById.mockReset()
+  listKeys.mockReset()
+  listKeys.mockResolvedValue({ items: [{ id: 1, name: 'test', key: 'test-key', status: 'active' }] })
   vi.unstubAllGlobals()
 })
 
@@ -105,6 +115,44 @@ describe('Playground response rendering', () => {
     expect(wrapper.get('.playground-prose').text()).toContain('quota exceeded')
     expect(wrapper.find('.border-red-200').exists()).toBe(true)
     expect(wrapper.find('button[title="playground.stop"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('loads live models from /v1/models for the selected API key and refreshes when switching keys', async () => {
+    listKeys.mockResolvedValue({
+      items: [
+        { id: 1, name: 'OpenAI Key', key: 'sk-openai-1', status: 'active', group_id: 10, group: { id: 10, name: 'OpenAI', platform: 'openai' } },
+        { id: 2, name: 'Claude Key', key: 'sk-claude-2', status: 'active', group_id: 20, group: { id: 20, name: 'Claude', platform: 'anthropic' } },
+      ],
+    })
+    const fetchMock = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+      if (url === '/v1/models') {
+        const auth = (init?.headers as Record<string, string> | undefined)?.Authorization
+        if (auth === 'Bearer sk-openai-1') {
+          return Promise.resolve(Response.json({ data: [{ id: 'gpt-6.3-astra' }, { id: 'gpt-5.4' }] }))
+        }
+        return Promise.resolve(Response.json({ data: [{ id: 'claude-sonnet-4-6' }] }))
+      }
+      return Promise.resolve(Response.json({ choices: [{ message: { content: 'ok' } }] }))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const wrapper = mount(PlaygroundView)
+    await flushPromises()
+    expect(wrapper.get('[data-test="playground-model-picker"]').text()).toContain('gpt-6.3-astra')
+
+    await wrapper.get('[aria-label="playground.apiKeyLabel"]').trigger('click')
+    await wrapper.findAll('button').find((button) => button.text().includes('Claude Key'))!.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-test="playground-model-picker"]').text()).toContain('claude-sonnet-4-6')
+    wrapper.unmount()
+  })
+
+  it('does not render export config or new chat buttons in header', async () => {
+    const wrapper = mount(PlaygroundView)
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('playground.export')
+    expect(wrapper.text()).not.toContain('playground.newChat')
     wrapper.unmount()
   })
 })

@@ -404,6 +404,7 @@ export default {
       requestRefund: '申请退款',
     },
     result: {
+      title: '支付结果',
       success: '支付成功',
       subscriptionSuccess: '订阅成功',
       processing: '支付处理中',
@@ -689,6 +690,7 @@ export default {
     maxTokens: '最大 Token 数',
     streamResponse: '流式响应',
     searchModelPlaceholder: '搜索模型名称或供应商...',
+    useCustomModel: '直接使用模型：{model}',
     modalHint: '点击选择模型，按 ESC 关闭',
     requestFailed: '请求失败',
     downloadImage: '下载图片',

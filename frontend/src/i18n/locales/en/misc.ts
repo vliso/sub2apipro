@@ -380,6 +380,7 @@ export default {
       requestRefund: 'Request Refund',
     },
     result: {
+      title: 'Payment result',
       success: 'Payment Successful',
       subscriptionSuccess: 'Subscription Successful',
       processing: 'Payment Processing',
@@ -665,6 +666,7 @@ export default {
     maxTokens: 'Max Tokens',
     streamResponse: 'Stream Response',
     searchModelPlaceholder: 'Search models or vendors...',
+    useCustomModel: 'Use custom model: {model}',
     modalHint: 'Click to select a model, press ESC to close',
     requestFailed: 'Request failed',
     downloadImage: 'Download',

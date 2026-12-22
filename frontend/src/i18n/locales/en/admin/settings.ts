@@ -85,7 +85,7 @@ export default {
           enabled: 'Enable Risk Control',
           enabledHint: 'When off, the admin sidebar entry is hidden and gateway moderation is skipped.',
           cyberSessionBlock: 'Cyber session auto-block',
-          cyberSessionBlockHint: 'When enabled, sessions hit by upstream cyber_policy are blocked locally for the TTL and no longer forwarded. Only the offending session is blocked; other sessions on the same key are unaffected.',
+          cyberSessionBlockHint: 'When enabled, sessions hit by upstream cyber_policy or Claude Safeguard are blocked locally for the TTL and no longer forwarded. Only the offending session is blocked; other sessions on the same key are unaffected.',
           riskControlUserAllowlist: 'Risk control allowlist',
           riskControlUserAllowlistHint: 'Enter any email keyword to search for matching users. Allowlisted users will not trigger account bans or local blocking, but upstream restrictions still apply. This feature is typically used for trusted downstream relays.',
           cyberSessionBlockTTL: 'Block TTL (seconds)',
@@ -793,8 +793,8 @@ export default {
         homeContentIframeWarning: '⚠️ iframe mode note: Some websites have X-Frame-Options or CSP security policies that prevent embedding in iframes. If the page appears blank or shows an error, please verify the target website allows embedding, or consider using HTML mode to build your own content.',
         compactHome: 'Compact Home Page',
         compactHomeHint: 'Show a restrained site identity page when no custom home page content is set.',
-        hideCcsImportButton: 'Hide CCS Import Button',
-        hideCcsImportButtonHint: 'When enabled, the "Import to CCS" button will be hidden on the API Keys page'
+        hideCcsImportButton: 'Hide CC Switch Import Button',
+        hideCcsImportButtonHint: 'When enabled, "Import CC Switch" will be hidden from the API Keys menu'
       },
       purchase: {
         title: 'Recharge / Subscription Page',
@@ -1420,7 +1420,7 @@ export default {
     // Error Passthrough Rules
     errorPassthrough: {
       title: 'Error Passthrough Rules',
-      description: 'Configure how upstream errors are returned to clients',
+      description: 'Configure responses for upstream errors and Composite account selection failures',
       createRule: 'Create Rule',
       editRule: 'Edit Rule',
       deleteRule: 'Delete Rule',
@@ -1466,7 +1466,7 @@ export default {
         errorCodesHint: 'Separate multiple codes with commas',
         keywords: 'Keywords',
         keywordsPlaceholder: 'One keyword per line\ncontext limit\nmodel not supported',
-        keywordsHint: 'One keyword per line, case-insensitive',
+        keywordsHint: 'One keyword per line, case-insensitive. Use composite_no_available_accounts to limit this rule to 503 responses when a Composite group has no selectable account.',
         matchMode: 'Match Mode',
         platforms: 'Platforms',
         platformsHint: 'Leave empty to apply to all platforms',
