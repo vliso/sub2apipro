@@ -822,3 +822,21 @@ func validWxpayProviderConfigWithJSAPIAppID(t *testing.T) map[string]string {
 	cfg["mpAppId"] = "wx-mp-app-test"
 	return cfg
 }
+
+func TestPaymentConfigEncryptedWritesAndLegacyReads(t *testing.T) {
+	svc := &PaymentConfigService{}
+	cfg := map[string]string{"pid": "sample-value"}
+	_, err := svc.encryptConfig(cfg)
+	require.Error(t, err)
+	svc.encryptionKey = make([]byte, payment.AES256KeySize)
+	stored, err := svc.encryptConfig(cfg)
+	require.NoError(t, err)
+	require.NotContains(t, stored, "sample-value")
+	for _, value := range []string{stored, `{"pid":"sample-value"}`} {
+		got, err := svc.decryptConfig(value)
+		require.NoError(t, err)
+		require.Equal(t, cfg, got)
+	}
+	_, err = svc.decryptConfig("unreadable")
+	require.Error(t, err)
+}

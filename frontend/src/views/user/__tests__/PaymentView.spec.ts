@@ -374,7 +374,35 @@ describe('PaymentView subscription plan grid', () => {
   })
 })
 
+function orderedWxpayOptions() {
+  return [1, 2].map(id => ({
+    key: `${id}:wxpay`, payment_type: 'wxpay', provider_instance_id: id,
+    provider_key: 'wxpay', currency: 'CNY', single_min: 0, single_max: id === 1 ? 100 : 102,
+    daily_limit: 0, fee_rate: 0, available: true,
+  }))
+}
+
 describe('PaymentView recharge rate preview', () => {
+  it('switches to a channel that fits the fee-inclusive total, including exact max', async () => {
+    routeState.path = '/purchase'
+    routeState.query = {}
+    getCheckoutInfo.mockReset().mockResolvedValue(checkoutInfoFixture({
+      recharge_fee_rate: 2, method_options: orderedWxpayOptions(),
+    }))
+    const wrapper = shallowMount(PaymentView, {
+      global: { stubs: { AppLayout: { template: '<div><slot /></div>' }, Teleport: true, Transition: false } },
+    })
+    await flushPromises()
+    wrapper.getComponent(AmountInput).vm.$emit('update:modelValue', 100)
+    await flushPromises()
+    const selector = wrapper.getComponent({ name: 'PaymentMethodSelector' })
+    expect(selector.props('selected')).toBe('2:wxpay')
+    wrapper.getComponent(AmountInput).vm.$emit('update:modelValue', 101)
+    await flushPromises()
+    expect(wrapper.text()).toContain('payment.amountNoMethod')
+    wrapper.unmount()
+  })
+
   it('shows the same whole-yen fee and total as the order service', async () => {
     routeState.path = '/purchase'
     routeState.query = {}
@@ -623,6 +651,25 @@ describe('PaymentView WeChat JSAPI flow', () => {
     ;(window as Window & { WeixinJSBridge?: { invoke: typeof bridgeInvoke } }).WeixinJSBridge = {
       invoke: bridgeInvoke,
     }
+  })
+
+  it('restores the exact provider and stops if that provider was removed', async () => {
+    const options = orderedWxpayOptions()
+    routeState.query = { ...routeState.query, provider_instance_id: '2' }
+    getCheckoutInfo.mockResolvedValue(checkoutInfoFixture({ method_options: options }))
+    createOrder.mockResolvedValue(jsapiOrderFixture('resume-token-123'))
+    const mount = () => shallowMount(PaymentView, { global: { stubs: { Teleport: true, Transition: false } } })
+    const first = mount()
+    await flushPromises()
+    expect(createOrder).toHaveBeenCalledWith(expect.objectContaining({ provider_instance_id: 2 }))
+    first.unmount()
+    createOrder.mockClear()
+    getCheckoutInfo.mockResolvedValue(checkoutInfoFixture({ method_options: options.slice(0, 1) }))
+    const second = mount()
+    await flushPromises()
+    expect(createOrder).not.toHaveBeenCalled()
+    expect(showError).toHaveBeenCalledWith('payment.providerUnavailable')
+    second.unmount()
   })
 
   it('resets payment state and redirects to /payment/result after JSAPI reports success', async () => {

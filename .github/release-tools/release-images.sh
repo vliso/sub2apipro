@@ -3,8 +3,9 @@ set -euo pipefail
 : "${RELEASE_VERSION:?}" "${RELEASE_SHA:?}" "${GITHUB_REPOSITORY:?}" "${RUNNER_TEMP:?}"
 owner=${GITHUB_REPOSITORY%%/*}
 repo_name=${GITHUB_REPOSITORY##*/}
-image_name=${IMAGE_NAME:-${repo_name,,}}
-registries=("ghcr.io/${owner,,}/${image_name}")
+owner=$(printf '%s' "$owner" | tr '[:upper:]' '[:lower:]')
+image_name=${IMAGE_NAME:-$(printf '%s' "$repo_name" | tr '[:upper:]' '[:lower:]')}
+registries=("ghcr.io/${owner}/${image_name}")
 if [[ ${SIMPLE_RELEASE:-false} != true && ${DOCKERHUB_USERNAME:-skip} != skip ]]; then
   registries+=("${DOCKERHUB_USERNAME}/${image_name}")
 fi

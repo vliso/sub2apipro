@@ -79,6 +79,7 @@ export interface PaymentLaunchDecision {
 export interface BuildCreateOrderPayloadInput {
   amount: number
   paymentType: string
+  providerInstanceId?: number
   orderType: OrderType
   planId?: number
   origin?: string
@@ -136,6 +137,9 @@ export function buildCreateOrderPayload(input: BuildCreateOrderPayloadInput): Cr
       : 'hosted_redirect',
   }
 
+  if (input.providerInstanceId && input.providerInstanceId > 0) {
+    payload.provider_instance_id = input.providerInstanceId
+  }
   if (input.planId) {
     payload.plan_id = input.planId
   }

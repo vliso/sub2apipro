@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 )
 
 const (
@@ -115,11 +117,35 @@ type SiteChangeListResult struct {
 	PageSize  int               `json:"page_size"`
 }
 
+// SiteCatalogBaseline carries a live catalog snapshot for atomic baseline resets.
+type SiteCatalogBaseline struct {
+	Fingerprint string
+	Entries     []SiteCatalogSnapshotEntry
+}
+
+// SiteChangeCleanupFilter controls admin cleanup of historical site change rows.
+type SiteChangeCleanupFilter struct {
+	Mode          string `json:"mode"` // "all" | "before"
+	ConfirmAll    bool   `json:"confirm_all"`
+	BeforeDays    int    `json:"before_days"`    // required when Mode == "before" (>= 1)
+	ChangeType    string `json:"change_type"`    // optional: "" | "all" | "added" | "removed" | "price_changed"
+	GroupID       int64  `json:"group_id"`       // optional: 0 = all groups
+	ResetBaseline bool   `json:"reset_baseline"` // true = rewrite baseline snapshot to current live catalog
+}
+
+// SiteChangeCleanupResult reports how many historical change rows were removed.
+type SiteChangeCleanupResult struct {
+	DeletedCount  int64 `json:"deleted_count"`
+	BaselineReset bool  `json:"baseline_reset"`
+}
+
 // SiteChangeRepository persists catalog snapshots and site model change records.
 type SiteChangeRepository interface {
 	GetSnapshot(ctx context.Context) (fingerprint string, entries []SiteCatalogSnapshotEntry, found bool, err error)
 	SaveSnapshotAndChanges(ctx context.Context, fingerprint string, entries []SiteCatalogSnapshotEntry, changes []SiteModelChange, retentionCutoff time.Time) error
 	ListChanges(ctx context.Context, filter SiteChangeListFilter) (SiteChangeListResult, error)
+	ClearChanges(ctx context.Context, cutoff *time.Time, changeType string, groupID int64, resetBaseline *SiteCatalogBaseline) (int64, error)
+	DeleteChangeByID(ctx context.Context, id int64) (bool, error)
 }
 
 // SiteChangeService detects and serves model availability & pricing changes.
@@ -331,6 +357,94 @@ func (s *SiteChangeService) ListChanges(ctx context.Context, filter SiteChangeLi
 		filter.PageSize = 100
 	}
 	return s.repo.ListChanges(ctx, filter)
+}
+
+// ClearChanges deletes historical site change records matching the admin cleanup filter,
+// optionally rewriting the catalog baseline snapshot atomically so the next sync does not
+// re-emit diffs against a stale snapshot.
+func (s *SiteChangeService) ClearChanges(ctx context.Context, filter SiteChangeCleanupFilter) (SiteChangeCleanupResult, error) {
+	if s == nil || s.repo == nil {
+		return SiteChangeCleanupResult{}, nil
+	}
+
+	mode := strings.ToLower(strings.TrimSpace(filter.Mode))
+	var cutoff *time.Time
+	now := s.nowFunc().UTC()
+	switch mode {
+	case "all":
+		if filter.BeforeDays != 0 {
+			return SiteChangeCleanupResult{}, infraerrors.BadRequest("INVALID_CLEANUP_FILTER", "before_days requires mode before")
+		}
+	case "before":
+		if filter.BeforeDays < 1 || filter.BeforeDays > 3650 {
+			return SiteChangeCleanupResult{}, infraerrors.BadRequest("INVALID_CLEANUP_FILTER", "before_days must be between 1 and 3650")
+		}
+		t := now.AddDate(0, 0, -filter.BeforeDays)
+		cutoff = &t
+	default:
+		return SiteChangeCleanupResult{}, infraerrors.BadRequest("INVALID_CLEANUP_FILTER", "invalid cleanup mode")
+	}
+
+	changeType := strings.ToLower(strings.TrimSpace(filter.ChangeType))
+	switch changeType {
+	case "", "all":
+		changeType = ""
+	case SiteChangeTypeAdded, SiteChangeTypeRemoved, SiteChangeTypePriceChanged:
+	default:
+		return SiteChangeCleanupResult{}, infraerrors.BadRequest("INVALID_CLEANUP_FILTER", "invalid change_type")
+	}
+
+	if mode == "all" && changeType == "" && filter.GroupID == 0 && !filter.ConfirmAll {
+		return SiteChangeCleanupResult{}, infraerrors.BadRequest("CONFIRM_CLEANUP_REQUIRED", "explicit confirmation required for full cleanup")
+	}
+	if filter.GroupID < 0 {
+		return SiteChangeCleanupResult{}, infraerrors.BadRequest("INVALID_CLEANUP_FILTER", "group_id must be non-negative")
+	}
+
+	s.syncMu.Lock()
+	defer s.syncMu.Unlock()
+
+	var baseline *SiteCatalogBaseline
+	if filter.ResetBaseline && s.plazaService != nil {
+		groups, err := s.plazaService.ListGroups(ctx)
+		if err != nil {
+			return SiteChangeCleanupResult{}, fmt.Errorf("list plaza groups for baseline reset: %w", err)
+		}
+		entries := BuildSiteCatalogSnapshot(groups)
+		fingerprint, err := computeCatalogFingerprint(entries)
+		if err != nil {
+			return SiteChangeCleanupResult{}, fmt.Errorf("compute catalog fingerprint for baseline reset: %w", err)
+		}
+		baseline = &SiteCatalogBaseline{
+			Fingerprint: fingerprint,
+			Entries:     entries,
+		}
+	}
+
+	deleted, err := s.repo.ClearChanges(ctx, cutoff, changeType, filter.GroupID, baseline)
+	if err != nil {
+		return SiteChangeCleanupResult{}, infraerrors.InternalServer("SITE_CHANGE_CLEANUP_FAILED", "failed to clear site changes").WithCause(err)
+	}
+	if baseline != nil {
+		s.lastSyncedAt = now
+	}
+	return SiteChangeCleanupResult{
+		DeletedCount:  deleted,
+		BaselineReset: baseline != nil,
+	}, nil
+}
+
+// DeleteChangeByID removes a single site change record by its primary key ID.
+func (s *SiteChangeService) DeleteChangeByID(ctx context.Context, id int64) (bool, error) {
+	if s == nil || s.repo == nil {
+		return false, nil
+	}
+	if id <= 0 {
+		return false, fmt.Errorf("invalid change id")
+	}
+	s.syncMu.Lock()
+	defer s.syncMu.Unlock()
+	return s.repo.DeleteChangeByID(ctx, id)
 }
 
 // BuildSiteCatalogSnapshot converts ModelPlazaService groups into a deterministic sorted snapshot.

@@ -1328,21 +1328,34 @@ func TestBackupService_CleanupUsesExplicitExpiry(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestBackupService_CleansOrphanedLocalArtifacts(t *testing.T) {
+func TestBackupService_ProtectsArchivesAndActiveWriters(t *testing.T) {
 	t.Setenv("DATA_DIR", t.TempDir())
-	directory := localBackupDirectory()
-	require.NoError(t, os.MkdirAll(directory, 0700))
-	require.NoError(t, os.WriteFile(filepath.Join(directory, ".backup-crashed.tmp"), []byte("tmp"), 0600))
-	require.NoError(t, os.WriteFile(filepath.Join(directory, "12345678.sql.gz"), []byte("orphan"), 0600))
-	require.NoError(t, os.WriteFile(filepath.Join(directory, "87654321.sql.gz"), []byte("keep"), 0600))
-
-	require.NoError(t, cleanupLocalBackupArtifacts([]BackupRecord{{ID: "87654321", Storage: "local", Status: "completed"}}))
-	_, err := os.Stat(filepath.Join(directory, ".backup-crashed.tmp"))
-	require.ErrorIs(t, err, os.ErrNotExist)
-	_, err = os.Stat(filepath.Join(directory, "12345678.sql.gz"))
-	require.ErrorIs(t, err, os.ErrNotExist)
-	_, err = os.Stat(filepath.Join(directory, "87654321.sql.gz"))
+	dir := localBackupDirectory()
+	require.NoError(t, os.MkdirAll(dir, 0700))
+	paths := []string{"12345678.sql.gz", ".backup-crashed.tmp", ".backup-abcd1234-open.tmp", ".backup-11223344-old.tmp", ".backup-11223344-new.tmp"}
+	for _, name := range paths {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte("test"), 0600))
+	}
+	open, err := os.Open(filepath.Join(dir, paths[2]))
 	require.NoError(t, err)
+	defer open.Close()
+	past := time.Now().Add(-2 * backupScheduledLeaderLockTTL)
+	for _, name := range paths[:4] {
+		require.NoError(t, os.Chtimes(filepath.Join(dir, name), past, past))
+	}
+	svc := newTestBackupService(newMockSettingRepo(), &mockDumper{}, newMockObjectStore())
+	require.NoError(t, svc.saveRecord(context.Background(), &BackupRecord{ID: "11223344", Storage: "local", Status: "running", StartedAt: past.Format(time.RFC3339)}))
+	svc.recoverStaleRecords()
+	for i, name := range paths {
+		if i == 3 {
+			require.NoFileExists(t, filepath.Join(dir, name))
+		} else {
+			require.FileExists(t, filepath.Join(dir, name))
+		}
+	}
+	before := []BackupRecord{{ID: "12345678", LocalKey: paths[0], Storage: "local", SizeBytes: 4, Status: "completed"}}
+	require.Equal(t, before, mergeLocalBackupInventory(nil, before, "87654321"))
+	require.Equal(t, before, mergeLocalBackupInventory(before, before, "87654321"))
 }
 
 func TestBackupService_DeletesFailedLocalRecordWithoutLocalKey(t *testing.T) {

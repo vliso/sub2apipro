@@ -213,7 +213,13 @@
               </span>
             </button>
           </div>
-          <PortalCode class="p-5" :code="currentSnippetCode" />
+          <PortalCode
+            class="p-5"
+            :code="currentSnippetCode"
+            typewriter
+            cursor-style="bar"
+            :snippet-key="activeSnippetId"
+          />
         </div>
         <p class="mt-2.5 text-xs text-gray-500 dark:text-dark-400">
           {{ t('portal.showcase.codeHint') }}

@@ -51,8 +51,9 @@
         class="space-y-3"
         @end="onDragEnd"
       >
-        <div v-for="p in localProviders" :key="p.id" class="flex items-start gap-2">
-          <div class="drag-handle mt-3 flex cursor-grab items-center text-gray-300 hover:text-gray-500 active:cursor-grabbing dark:text-dark-600 dark:hover:text-dark-400">
+        <div v-for="(p, index) in localProviders" :key="p.id" class="flex items-center gap-2.5">
+          <span class="text-xs tabular-nums text-gray-500">{{ index + 1 }}</span>
+          <div class="drag-handle flex cursor-grab items-center justify-center rounded-md p-1 text-gray-300 transition-colors hover:bg-gray-100 hover:text-gray-500 active:cursor-grabbing dark:text-dark-600 dark:hover:bg-dark-800 dark:hover:text-dark-400">
             <svg class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
               <path d="M7 2a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM13 2a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM7 8a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM13 8a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM7 14a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM13 14a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"/>
             </svg>
@@ -61,7 +62,7 @@
             <ProviderCard
               :provider="p"
               :enabled="isEnabled(p.provider_key)"
-              :available-types="getTypes(p.provider_key)"
+              :available-types="getTypes(p)"
               @toggle-field="(field) => emit('toggleField', p, field)"
               @toggle-type="(type) => emit('toggleType', p, type)"
               @edit="emit('edit', p)"
@@ -99,7 +100,7 @@ import Icon from '@/components/icons/Icon.vue'
 import ProviderCard from './ProviderCard.vue'
 import type { ProviderInstance } from '@/types/payment'
 import type { TypeOption } from './providerConfig'
-import { getAvailableTypes } from './providerConfig'
+import { getAvailableTypes, isEasyPayProviderKey, parseEasyPayCustomMethods } from './providerConfig'
 
 const props = defineProps<{
   providers: ProviderInstance[]
@@ -140,11 +141,25 @@ function isEnabled(providerKey: string): boolean {
   return props.enabledPaymentTypes.includes(providerKey)
 }
 
-function getTypes(providerKey: string): TypeOption[] {
-  return getAvailableTypes(providerKey, props.allPaymentTypes, props.redirectLabel)
+function getTypes(provider: ProviderInstance): TypeOption[] {
+  const base = getAvailableTypes(provider.provider_key, props.allPaymentTypes, props.redirectLabel)
     .map(opt => opt.label === opt.value
       ? { ...opt, label: t(`payment.methods.${opt.value}`, opt.value) }
       : opt,
     )
+  if (!isEasyPayProviderKey(provider.provider_key)) {
+    return base
+  }
+  const seen = new Set(base.map(opt => opt.value))
+  const customMethods = parseEasyPayCustomMethods(provider.config?.customMethods)
+  for (const method of customMethods) {
+    if (seen.has(method.type)) continue
+    seen.add(method.type)
+    base.push({
+      value: method.type,
+      label: method.displayName || t(`payment.methods.${method.type}`, method.type),
+    })
+  }
+  return base
 }
 </script>

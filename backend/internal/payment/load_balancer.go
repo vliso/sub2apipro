@@ -12,6 +12,7 @@ import (
 	dbent "github.com/Wei-Shaw/sub2api/ent"
 	"github.com/Wei-Shaw/sub2api/ent/paymentorder"
 	"github.com/Wei-Shaw/sub2api/ent/paymentproviderinstance"
+	"github.com/shopspring/decimal"
 )
 
 // Strategy represents a load balancing strategy for provider instance selection.
@@ -98,15 +99,15 @@ func (lb *DefaultLoadBalancer) SelectInstance(
 	}
 
 	// Step 2: batch-fetch daily usage for all candidates.
-	candidates := lb.attachDailyUsage(ctx, instances)
+	candidates, err := lb.attachDailyUsage(ctx, instances, paymentType)
+	if err != nil {
+		return nil, err
+	}
 
 	// Step 3: filter by limits.
 	available := filterByLimits(candidates, paymentType, orderAmount)
 	if len(available) == 0 {
-		slog.Warn("all instances exceeded limits, using full candidate list",
-			"provider", providerKey, "payment_type", paymentType,
-			"order_amount", orderAmount, "count", len(candidates))
-		available = candidates
+		return nil, nil
 	}
 
 	// Step 4: pick by strategy.
@@ -125,7 +126,9 @@ func (lb *DefaultLoadBalancer) queryEnabledInstances(
 ) ([]*dbent.PaymentProviderInstance, error) {
 	query := lb.db.PaymentProviderInstance.Query().
 		Where(paymentproviderinstance.Enabled(true))
-	if providerKey != "" {
+	if providerKey == TypeEasyPay {
+		query = query.Where(paymentproviderinstance.ProviderKeyIn(TypeEasyPay, TypeEasyPayV2))
+	} else if providerKey != "" {
 		query = query.Where(paymentproviderinstance.ProviderKey(providerKey))
 	}
 	instances, err := query.
@@ -168,9 +171,9 @@ func (lb *DefaultLoadBalancer) queryEnabledInstances(
 // Usage includes PENDING orders to avoid over-committing capacity.
 func (lb *DefaultLoadBalancer) attachDailyUsage(
 	ctx context.Context,
-	instances []*dbent.PaymentProviderInstance,
-) []instanceCandidate {
-	todayStart := startOfDay(time.Now())
+	instances []*dbent.PaymentProviderInstance, paymentType PaymentType,
+) ([]instanceCandidate, error) {
+	todayStart := startOfDay(time.Now().UTC())
 
 	// Collect instance IDs.
 	ids := make([]string, len(instances))
@@ -187,6 +190,7 @@ func (lb *DefaultLoadBalancer) attachDailyUsage(
 	err := lb.db.PaymentOrder.Query().
 		Where(
 			paymentorder.ProviderInstanceIDIn(ids...),
+			paymentorder.PaymentTypeEQ(paymentType),
 			paymentorder.StatusIn(
 				OrderStatusPending, OrderStatusPaid,
 				OrderStatusCompleted, OrderStatusRecharging,
@@ -197,7 +201,7 @@ func (lb *DefaultLoadBalancer) attachDailyUsage(
 		Aggregate(dbent.Sum(paymentorder.FieldPayAmount)).
 		Scan(ctx, &rows)
 	if err != nil {
-		slog.Warn("batch daily usage query failed, treating all as zero", "error", err)
+		return nil, fmt.Errorf("query provider usage: %w", err)
 	}
 
 	usageMap := make(map[string]float64, len(rows))
@@ -212,7 +216,7 @@ func (lb *DefaultLoadBalancer) attachDailyUsage(
 			dailyUsed: usageMap[fmt.Sprintf("%d", inst.ID)],
 		}
 	}
-	return candidates
+	return candidates, nil
 }
 
 // filterByLimits removes instances that cannot accommodate the order:
@@ -233,7 +237,7 @@ func filterByLimits(candidates []instanceCandidate, paymentType PaymentType, ord
 				"instance_id", c.inst.ID, "order", orderAmount, "max", cl.SingleMax)
 			continue
 		}
-		if cl.DailyLimit > 0 && c.dailyUsed+orderAmount > cl.DailyLimit {
+		if cl.DailyLimit > 0 && decimal.NewFromFloat(c.dailyUsed).Add(decimal.NewFromFloat(orderAmount)).GreaterThan(decimal.NewFromFloat(cl.DailyLimit)) {
 			slog.Info("instance daily remaining insufficient, skipping",
 				"instance_id", c.inst.ID, "used", c.dailyUsed,
 				"order", orderAmount, "limit", cl.DailyLimit)
@@ -307,6 +311,7 @@ func (lb *DefaultLoadBalancer) buildSelection(selected *dbent.PaymentProviderIns
 
 	return &InstanceSelection{
 		InstanceID:     fmt.Sprintf("%d", selected.ID),
+		UpdatedAt:      selected.UpdatedAt,
 		ProviderKey:    selected.ProviderKey,
 		Config:         config,
 		SupportedTypes: selected.SupportedTypes,
@@ -314,36 +319,8 @@ func (lb *DefaultLoadBalancer) buildSelection(selected *dbent.PaymentProviderIns
 	}, nil
 }
 
-// decryptConfig parses a stored provider config.
-// New records are plaintext JSON; legacy records are AES-256-GCM ciphertext.
-// Unreadable values (legacy ciphertext without a valid key, or malformed data)
-// are treated as empty so the service keeps running while the admin re-enters
-// the config via the UI.
-//
-// TODO(deprecated-legacy-ciphertext): The AES fallback branch below is a
-// transitional compatibility shim for pre-plaintext records. Remove it (and
-// the encryptionKey field + the Decrypt import) after a few releases once all
-// live deployments have re-saved their provider configs through the UI.
 func (lb *DefaultLoadBalancer) decryptConfig(stored string) (map[string]string, error) {
-	if stored == "" {
-		return nil, nil
-	}
-	var config map[string]string
-	if err := json.Unmarshal([]byte(stored), &config); err == nil {
-		return config, nil
-	}
-	// Deprecated: legacy AES-256-GCM ciphertext fallback — scheduled for removal.
-	if len(lb.encryptionKey) == AES256KeySize {
-		//nolint:staticcheck // SA1019: intentional legacy fallback, scheduled for removal
-		if plaintext, err := Decrypt(stored, lb.encryptionKey); err == nil {
-			if err := json.Unmarshal([]byte(plaintext), &config); err == nil {
-				return config, nil
-			}
-		}
-	}
-	slog.Warn("payment provider config unreadable, treating as empty for re-entry",
-		"stored_len", len(stored))
-	return nil, nil
+	return DecodeProviderConfig(stored, lb.encryptionKey)
 }
 
 // GetInstanceDailyAmount returns the total completed order amount for an instance today.

@@ -19,7 +19,7 @@ export type OrderStatus =
   | 'REFUNDED'
   | 'REFUND_FAILED'
 
-export type PaymentType = 'alipay' | 'wxpay' | 'alipay_direct' | 'wxpay_direct' | 'stripe' | 'easypay' | 'airwallex'
+export type PaymentType = 'alipay' | 'wxpay' | 'alipay_direct' | 'wxpay_direct' | 'stripe' | 'easypay' | 'easypay_v2' | 'airwallex'
 
 export type OrderType = 'balance' | 'subscription'
 
@@ -59,9 +59,24 @@ export interface MethodLimit {
   available: boolean
 }
 
+export interface CheckoutMethodOption {
+  available?: boolean
+  key: string
+  provider_instance_id: number
+  provider_key: string
+  payment_type: string
+  display_name?: string
+  currency?: string
+  fee_rate: number
+  daily_limit: number
+  single_min: number
+  single_max: number
+}
+
 /** Response from /payment/limits API */
 export interface MethodLimitsResponse {
   methods: Record<string, MethodLimit>
+  method_options?: CheckoutMethodOption[]
   global_min: number  // widest min across all methods; 0 = no minimum
   global_max: number  // widest max across all methods; 0 = no maximum
 }
@@ -69,6 +84,7 @@ export interface MethodLimitsResponse {
 /** Response from /payment/checkout-info API — single call for the payment page */
 export interface CheckoutInfoResponse {
   methods: Record<string, MethodLimit>
+  method_options?: CheckoutMethodOption[]
   global_min: number
   global_max: number
   plans: SubscriptionPlan[]
@@ -183,6 +199,7 @@ export interface ProviderInstance {
 export interface CreateOrderRequest {
   amount: number
   payment_type: string
+  provider_instance_id?: number
   order_type: string
   plan_id?: number
   return_url?: string

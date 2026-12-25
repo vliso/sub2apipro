@@ -1,6 +1,6 @@
 <template>
-  <!-- Console Embedded Mode (?embedded=1 while logged in): keep AppLayout shell with tight top alignment -->
-  <AppLayout v-if="isEmbedded" compact-top>
+  <!-- Console Embedded Mode (?embedded=1 while logged in): standardized VsvePageHeader shell -->
+  <AppLayout v-if="isEmbedded" hide-page-header>
     <VsveModelPlazaCatalog :response="plazaData" :loading="loading" :error="loadFailed" embedded />
   </AppLayout>
 

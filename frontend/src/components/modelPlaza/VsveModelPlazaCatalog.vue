@@ -36,7 +36,7 @@
     <div
       :class="
         embedded
-          ? 'bg-transparent px-0 py-4'
+          ? 'bg-transparent px-0 pt-4'
           : 'bg-gray-50/55 px-4 py-6 dark:bg-dark-950 sm:px-6 lg:px-8'
       "
     >
@@ -46,18 +46,21 @@
         class="grid grid-cols-1"
         :class="
           embedded
-            ? 'gap-5 xl:grid-cols-[224px_minmax(0,1fr)]'
+            ? 'gap-4 2xl:grid-cols-[208px_minmax(0,1fr)]'
             : 'gap-6 xl:grid-cols-[260px_minmax(0,1fr)]'
         "
       >
-        <div class="hidden h-[420px] animate-pulse rounded-xl border border-gray-200 bg-gray-50 dark:border-dark-800 dark:bg-dark-900 xl:block" />
+        <div
+          class="hidden h-[420px] animate-pulse rounded-xl border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)]"
+          :class="embedded ? '2xl:block' : 'xl:block'"
+        />
         <div class="space-y-4">
-          <div class="h-12 animate-pulse rounded-xl border border-gray-200 bg-gray-50 dark:border-dark-800 dark:bg-dark-900" />
-          <div class="grid grid-cols-1 gap-4 md:grid-cols-2 2xl:grid-cols-3">
+          <div class="h-12 animate-pulse rounded-xl border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)]" />
+          <div class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
             <div
               v-for="idx in 6"
               :key="idx"
-              class="h-52 animate-pulse rounded-xl border border-gray-200 bg-gray-50 dark:border-dark-800 dark:bg-dark-900"
+              class="h-52 animate-pulse rounded-xl border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)]"
             />
           </div>
         </div>
@@ -66,7 +69,7 @@
       <!-- Error State -->
       <div
         v-else-if="error"
-        class="rounded-xl border border-gray-200 bg-gray-50 px-6 py-14 text-center text-sm text-gray-600 dark:border-dark-800 dark:bg-dark-900 dark:text-dark-300"
+        class="rounded-xl border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)] px-6 py-14 text-center text-sm text-gray-600 dark:text-dark-300"
       >
         {{ t('modelPlaza.loadFailed') }}
       </div>
@@ -77,14 +80,14 @@
         class="grid grid-cols-1 items-start"
         :class="
           embedded
-            ? 'gap-5 xl:grid-cols-[224px_minmax(0,1fr)]'
+            ? 'gap-4 2xl:grid-cols-[208px_minmax(0,1fr)]'
             : 'gap-6 xl:grid-cols-[260px_minmax(0,1fr)]'
         "
       >
-        <!-- Left Desktop Filter Sidebar -->
+        <!-- Left Desktop Filter Sidebar (docked at 2xl in console embedded mode to eliminate horizontal squeeze on 1280px laptops) -->
         <aside
-          class="hidden rounded-xl border border-gray-200/90 bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:border-dark-800 dark:bg-dark-900 xl:sticky xl:block"
-          :class="embedded ? 'xl:top-4' : 'xl:top-20'"
+          class="hidden rounded-xl border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] p-4 shadow-[0_1px_2px_rgba(0,0,0,0.02)]"
+          :class="embedded ? '2xl:sticky 2xl:top-4 2xl:block' : 'xl:sticky xl:top-20 xl:block'"
         >
           <PlazaSidebarFilters
             :active-filter-count="activeFilterCount"
@@ -108,8 +111,8 @@
         </aside>
 
         <!-- Right Result Stream -->
-        <div class="min-w-0 space-y-4">
-          <!-- Control Toolbar -->
+        <div class="min-w-0 space-y-3.5">
+          <!-- Control Toolbar (includes inline ⌘K search in console embedded mode) -->
           <PlazaToolbar
             :filtered-count="filteredModels.length"
             :total-count="allModels.length"
@@ -118,12 +121,40 @@
             :token-unit="tokenUnit"
             :sort-by="sortBy"
             :view-mode="viewMode"
+            :embedded="embedded"
+            :search="searchQuery"
             @open-mobile-filters="mobileFiltersOpen = true"
+            @update:search="onSearchChange"
             @update:price-mode="priceMode = $event"
             @update:token-unit="tokenUnit = $event"
             @update:sort-by="sortBy = $event"
             @update:view-mode="onViewModeChange"
           />
+
+          <!-- Quick Active Filter Chips Bar (one-click clear when filters active in drawer mode) -->
+          <div
+            v-if="activeFilterChips.length > 0"
+            class="flex flex-wrap items-center gap-1.5"
+            :class="embedded ? '2xl:hidden' : 'xl:hidden'"
+          >
+            <button
+              v-for="chip in activeFilterChips"
+              :key="chip.key"
+              type="button"
+              class="inline-flex h-6 items-center gap-1 rounded-full border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)] px-2.5 text-[11px] font-medium text-gray-700 transition-colors hover:border-gray-400 hover:text-gray-950 dark:text-dark-200 dark:hover:text-white"
+              @click="chip.clear()"
+            >
+              <span>{{ chip.label }}</span>
+              <Icon name="x" size="xs" class="text-gray-400" />
+            </button>
+            <button
+              type="button"
+              class="px-1.5 text-[11px] font-medium text-gray-500 transition-colors hover:text-gray-950 dark:text-dark-400 dark:hover:text-white"
+              @click="resetFilters"
+            >
+              {{ t('portal.pricingPage.resetFilters') }}
+            </button>
+          </div>
 
           <!-- Selected Group Context Banner -->
           <PlazaGroupContextBanner
@@ -136,7 +167,8 @@
           <template v-if="paginatedModels.length > 0">
             <div
               v-if="viewMode === 'cards'"
-              class="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3"
+              class="grid grid-cols-1 gap-4 md:grid-cols-2"
+              :class="embedded ? 'xl:grid-cols-3' : 'lg:grid-cols-3'"
             >
               <PlazaModelCard
                 v-for="item in paginatedModels"
@@ -161,12 +193,12 @@
             <!-- Pagination -->
             <div
               v-if="totalPages > 1"
-              class="flex items-center justify-between border-t border-gray-200 pt-4 text-xs dark:border-dark-800"
+              class="flex items-center justify-between border-t border-[var(--vsve-kumo-hairline)] pt-4 text-xs"
             >
               <button
                 type="button"
                 :disabled="currentPage <= 1"
-                class="rounded-lg border border-gray-200 bg-white px-3 py-1.5 font-medium text-gray-700 transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-dark-700 dark:bg-dark-900 dark:text-dark-200 dark:hover:bg-dark-800"
+                class="rounded-lg border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] px-3 py-1.5 font-medium text-gray-700 transition-colors hover:bg-[var(--vsve-kumo-recessed)] disabled:cursor-not-allowed disabled:opacity-40 dark:text-dark-200"
                 @click="currentPage--"
               >
                 {{ t('portal.pricingPage.prevPage') }}
@@ -177,7 +209,7 @@
               <button
                 type="button"
                 :disabled="currentPage >= totalPages"
-                class="rounded-lg border border-gray-200 bg-white px-3 py-1.5 font-medium text-gray-700 transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-dark-700 dark:bg-dark-900 dark:text-dark-200 dark:hover:bg-dark-800"
+                class="rounded-lg border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] px-3 py-1.5 font-medium text-gray-700 transition-colors hover:bg-[var(--vsve-kumo-recessed)] disabled:cursor-not-allowed disabled:opacity-40 dark:text-dark-200"
                 @click="currentPage++"
               >
                 {{ t('portal.pricingPage.nextPage') }}
@@ -188,7 +220,7 @@
           <!-- Empty State -->
           <div
             v-else
-            class="rounded-xl border border-gray-200/80 bg-gray-50/40 px-6 py-16 text-center dark:border-dark-800 dark:bg-dark-900/40"
+            class="rounded-xl border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)]/60 px-6 py-16 text-center"
           >
             <p class="text-sm font-medium text-gray-700 dark:text-dark-200">
               {{ hasAnyFilterOrSearch ? t('modelPlaza.noSearchResult') : t('modelPlaza.empty') }}
@@ -196,7 +228,7 @@
             <button
               v-if="hasAnyFilterOrSearch"
               type="button"
-              class="mt-3 inline-flex h-8 items-center rounded-lg border border-gray-200 bg-white px-3 text-xs font-medium text-gray-700 transition-colors hover:bg-gray-50 dark:border-dark-700 dark:bg-dark-800 dark:text-dark-200 dark:hover:bg-dark-700"
+              class="mt-3 inline-flex h-8 items-center rounded-lg border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] px-3 text-xs font-medium text-gray-700 transition-colors hover:bg-[var(--vsve-kumo-recessed)] dark:text-dark-200"
               @click="resetAll"
             >
               {{ t('portal.pricingPage.resetFilters') }}
@@ -206,11 +238,12 @@
       </div>
     </div>
 
-    <!-- Mobile Filter Slide-Over Drawer -->
+    <!-- Filter Slide-Over Drawer (shown below 2xl in embedded console mode, below xl in public portal mode) -->
     <Teleport to="body">
       <div
         v-if="mobileFiltersOpen"
-        class="fixed inset-0 z-[85] flex xl:hidden"
+        class="fixed inset-0 z-[85] flex"
+        :class="embedded ? '2xl:hidden' : 'xl:hidden'"
         role="dialog"
         aria-modal="true"
       >
@@ -447,6 +480,46 @@ const activeFilterCount = computed(() => {
   return count
 })
 
+const activeFilterChips = computed<Array<{ key: string; label: string; clear: () => void }>>(() => {
+  const chips: Array<{ key: string; label: string; clear: () => void }> = []
+  if (selectedGroupObj.value) {
+    chips.push({
+      key: `group:${selectedGroupObj.value.id}`,
+      label: selectedGroupObj.value.name,
+      clear: () => onGroupChange('all'),
+    })
+  }
+  if (selectedVendor.value !== 'all') {
+    chips.push({
+      key: `vendor:${selectedVendor.value}`,
+      label: getVendorLabel(selectedVendor.value),
+      clear: () => onVendorChange('all'),
+    })
+  }
+  if (selectedTag.value !== 'all') {
+    chips.push({
+      key: `tag:${selectedTag.value}`,
+      label: t(`portal.pricingPage.tags.${selectedTag.value}`),
+      clear: () => onTagChange('all'),
+    })
+  }
+  if (selectedBilling.value !== 'all') {
+    chips.push({
+      key: `billing:${selectedBilling.value}`,
+      label: t(`portal.pricingPage.billing.${selectedBilling.value}`),
+      clear: () => onBillingChange('all'),
+    })
+  }
+  if (selectedEndpoint.value !== 'all') {
+    chips.push({
+      key: `endpoint:${selectedEndpoint.value}`,
+      label: t(`portal.pricingPage.endpoints.${selectedEndpoint.value}`),
+      clear: () => onEndpointChange('all'),
+    })
+  }
+  return chips
+})
+
 const hasAnyFilterOrSearch = computed(
   () =>
     activeFilterCount.value > 0 ||
@@ -473,54 +546,24 @@ const filteredModels = computed<AggregatedModelItem[]>(() => {
     if (selectedEndpoint.value !== 'all' && !item.endpoints.includes(selectedEndpoint.value)) {
       return false
     }
-    if (q) {
-      const matchName = item.name.toLowerCase().includes(q)
-      const matchVendor = item.vendorLabel.toLowerCase().includes(q)
-      const matchGroup = item.offers.some((o) => o.groupName.toLowerCase().includes(q))
-      const matchPlatform = item.offers.some((o) => o.platform.toLowerCase().includes(q))
-      const matchTag = item.tags.some((tag) => t(`portal.pricingPage.tags.${tag}`).toLowerCase().includes(q))
-      const matchEp = item.endpoints.some((ep) => t(`portal.pricingPage.endpoints.${ep}`).toLowerCase().includes(q))
-      if (!matchName && !matchVendor && !matchGroup && !matchPlatform && !matchTag && !matchEp) {
-        return false
-      }
-    }
-    return true
+    return !q || item.name.toLowerCase().includes(q)
+      || item.vendorLabel.toLowerCase().includes(q)
+      || item.offers.some(o => o.groupName.toLowerCase().includes(q) || o.platform.toLowerCase().includes(q))
+      || item.tags.some(tag => t(`portal.pricingPage.tags.${tag}`).toLowerCase().includes(q))
+      || item.endpoints.some(ep => t(`portal.pricingPage.endpoints.${ep}`).toLowerCase().includes(q))
   })
 
-  return [...list].sort((a, b) => {
-    const offerA = getActiveOffer(a, selectedGroupId.value)
-    const offerB = getActiveOffer(b, selectedGroupId.value)
+  const sort = sortBy.value
+  if (sort === 'name_asc') return list.sort((a, b) => a.name.localeCompare(b.name))
 
-    switch (sortBy.value) {
-      case 'input_asc': {
-        const va = getDisplayPrice(offerA, 'input', priceMode.value) ?? Number.MAX_SAFE_INTEGER
-        const vb = getDisplayPrice(offerB, 'input', priceMode.value) ?? Number.MAX_SAFE_INTEGER
-        return va - vb || a.name.localeCompare(b.name)
-      }
-      case 'input_desc': {
-        const va = getDisplayPrice(offerA, 'input', priceMode.value) ?? -1
-        const vb = getDisplayPrice(offerB, 'input', priceMode.value) ?? -1
-        return vb - va || a.name.localeCompare(b.name)
-      }
-      case 'output_asc': {
-        const va = getDisplayPrice(offerA, 'output', priceMode.value) ?? Number.MAX_SAFE_INTEGER
-        const vb = getDisplayPrice(offerB, 'output', priceMode.value) ?? Number.MAX_SAFE_INTEGER
-        return va - vb || a.name.localeCompare(b.name)
-      }
-      case 'output_desc': {
-        const va = getDisplayPrice(offerA, 'output', priceMode.value) ?? -1
-        const vb = getDisplayPrice(offerB, 'output', priceMode.value) ?? -1
-        return vb - va || a.name.localeCompare(b.name)
-      }
-      case 'per_call_asc': {
-        const va = getDisplayPrice(offerA, 'perRequest', priceMode.value) ?? Number.MAX_SAFE_INTEGER
-        const vb = getDisplayPrice(offerB, 'perRequest', priceMode.value) ?? Number.MAX_SAFE_INTEGER
-        return va - vb || a.name.localeCompare(b.name)
-      }
-      default:
-        return a.name.localeCompare(b.name)
-    }
-  })
+  const field = sort === 'per_call_asc' ? 'perRequest' : sort.startsWith('input') ? 'input' : 'output'
+  const direction = sort.endsWith('_asc') ? 1 : -1
+  const missing = direction === 1 ? Infinity : -Infinity
+  return list.map(item => ({
+    item,
+    price: getDisplayPrice(getActiveOffer(item, selectedGroupId.value), field, priceMode.value) ?? missing,
+  })).sort((a, b) => direction * (a.price - b.price) || a.item.name.localeCompare(b.item.name))
+    .map(row => row.item)
 })
 
 const pageSize = computed(() => (viewMode.value === 'cards' ? 18 : 20))

@@ -303,6 +303,9 @@ func (s *BackupService) recoverStaleRecords() {
 		}
 	}
 	if !changed {
+		if err := cleanupLocalBackupArtifacts(records); err != nil {
+			logger.LegacyPrintf("service.backup", "[Backup] cleaning interrupted temporary files: %v", err)
+		}
 		return
 	}
 	if err := s.saveRecordsLocked(ctx, records); err != nil {
@@ -331,6 +334,10 @@ func backupOperationExpired(started string, now time.Time) bool {
 }
 
 func (s *BackupService) cleanupStaleBackupObjects(ctx context.Context, record *BackupRecord) error {
+	// A restored DB may describe the already committed local archive as running.
+	if record != nil && record.Storage == "local" {
+		return nil
+	}
 	if (record == nil || record.Storage != "local") && len(backupObjectKeys(record)) == 0 {
 		return nil
 	}
@@ -945,7 +952,7 @@ func persistLocalBackup(record *BackupRecord, archivePath string) error {
 	if err != nil {
 		return err
 	}
-	temp, err := os.CreateTemp(directory, ".backup-*.tmp")
+	temp, err := os.CreateTemp(directory, ".backup-"+record.ID+"-*.tmp")
 	if err != nil {
 		return fmt.Errorf("create local backup file: %w", err)
 	}
@@ -1283,6 +1290,14 @@ func (s *BackupService) StartRestore(ctx context.Context, backupID string) (*Bac
 func (s *BackupService) executeRestore(record *BackupRecord, objectStore BackupObjectStore) {
 	ctx, cancel := context.WithTimeout(s.bgCtx, 30*time.Minute)
 	defer cancel()
+	before, loadErr := s.loadRecords(ctx)
+	if loadErr != nil {
+		record.RestoreStatus = "failed"
+		record.RestoreError = "cannot snapshot backup inventory before restore"
+		_ = s.saveRestoreRecord(context.Background(), record)
+		return
+	}
+	saveResult := func() error { return s.saveRestoreWithInventory(context.Background(), record, before) }
 
 	if record.Storage == "local" {
 		path, err := localBackupPath(record)
@@ -1296,7 +1311,7 @@ func (s *BackupService) executeRestore(record *BackupRecord, objectStore BackupO
 			record.RestoreStatus = "completed"
 			record.RestoredAt = time.Now().Format(time.RFC3339)
 		}
-		if saveErr := s.saveRestoreRecord(context.Background(), record); saveErr != nil {
+		if saveErr := saveResult(); saveErr != nil {
 			logger.LegacyPrintf("service.backup", "[Backup] 保存本地恢复记录失败: %v", saveErr)
 		}
 		return
@@ -1307,19 +1322,19 @@ func (s *BackupService) executeRestore(record *BackupRecord, objectStore BackupO
 		if err != nil {
 			record.RestoreStatus = "failed"
 			record.RestoreError = err.Error()
-			_ = s.saveRestoreRecord(context.Background(), record)
+			_ = saveResult()
 			return
 		}
 		defer func() { _ = cleanupBackupFiles(archivePath) }()
 		if err := s.restoreArchive(ctx, archivePath); err != nil {
 			record.RestoreStatus = "failed"
 			record.RestoreError = fmt.Sprintf("pg restore: %v", err)
-			_ = s.saveRestoreRecord(context.Background(), record)
+			_ = saveResult()
 			return
 		}
 		record.RestoreStatus = "completed"
 		record.RestoredAt = time.Now().Format(time.RFC3339)
-		if err := s.saveRestoreRecord(context.Background(), record); err != nil {
+		if err := saveResult(); err != nil {
 			logger.LegacyPrintf("service.backup", "[Backup] 保存恢复记录失败: %v", err)
 		}
 		return
@@ -1329,7 +1344,7 @@ func (s *BackupService) executeRestore(record *BackupRecord, objectStore BackupO
 	if err != nil {
 		record.RestoreStatus = "failed"
 		record.RestoreError = fmt.Sprintf("S3 download failed: %v", err)
-		_ = s.saveRestoreRecord(context.Background(), record)
+		_ = saveResult()
 		return
 	}
 	defer func() { _ = body.Close() }()
@@ -1338,7 +1353,7 @@ func (s *BackupService) executeRestore(record *BackupRecord, objectStore BackupO
 	if err != nil {
 		record.RestoreStatus = "failed"
 		record.RestoreError = fmt.Sprintf("gzip reader: %v", err)
-		_ = s.saveRestoreRecord(context.Background(), record)
+		_ = saveResult()
 		return
 	}
 	defer func() { _ = gzReader.Close() }()
@@ -1346,13 +1361,13 @@ func (s *BackupService) executeRestore(record *BackupRecord, objectStore BackupO
 	if err := s.dumper.Restore(ctx, gzReader); err != nil {
 		record.RestoreStatus = "failed"
 		record.RestoreError = fmt.Sprintf("pg restore: %v", err)
-		_ = s.saveRestoreRecord(context.Background(), record)
+		_ = saveResult()
 		return
 	}
 
 	record.RestoreStatus = "completed"
 	record.RestoredAt = time.Now().Format(time.RFC3339)
-	if err := s.saveRestoreRecord(context.Background(), record); err != nil {
+	if err := saveResult(); err != nil {
 		logger.LegacyPrintf("service.backup", "[Backup] 保存恢复记录失败: %v", err)
 	}
 }
@@ -1910,51 +1925,50 @@ func (s *BackupService) deleteBackupObjects(ctx context.Context, record *BackupR
 	return deleteBackupObjectKeys(ctx, objectStore, record)
 }
 
-// cleanupLocalBackupArtifacts removes files left behind by a crashed local
-// backup. Temporary files are never part of a completed record. Generated
-// archives without a completed local record are also safe to remove because
-// their names are derived from the eight-character backup ID.
+// An unregistered archive may be newer than the restored database. Only
+// collect old temporary files belonging to a confirmed interrupted writer.
 func cleanupLocalBackupArtifacts(records []BackupRecord) error {
-	directory := localBackupDirectory()
-	entries, err := os.ReadDir(directory)
+	interrupted := make(map[string]bool)
+	for _, r := range records {
+		if r.Storage == "local" && r.Status == "failed" && r.MonthlyArchive == nil && r.ErrorMsg == "interrupted by server restart" {
+			if _, err := localBackupPathForID(r.ID); err == nil {
+				interrupted[r.ID] = true
+			}
+		}
+	}
+	if len(interrupted) == 0 {
+		return nil
+	}
+	dir := localBackupDirectory()
+	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("read local backup directory: %w", err)
+		return err
 	}
-
-	keep := make(map[string]struct{})
-	for _, record := range records {
-		if record.Storage == "local" && (record.Status == "pending" || record.Status == "running" || record.Status == "completed") {
-			if _, err := localBackupPathForID(record.ID); err == nil {
-				keep[record.ID+".sql.gz"] = struct{}{}
-			}
-		}
-	}
-
-	var cleanupErrs []error
+	var errs []error
+	cutoff := time.Now().Add(-backupScheduledLeaderLockTTL)
 	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
 		name := entry.Name()
-		remove := strings.HasPrefix(name, ".backup-") && strings.HasSuffix(name, ".tmp")
-		if !remove && strings.HasSuffix(name, ".sql.gz") {
-			id := strings.TrimSuffix(name, ".sql.gz")
-			if _, err := localBackupPathForID(id); err == nil {
-				_, keepFile := keep[name]
-				remove = !keepFile
-			}
-		}
-		if !remove {
+		rest, ok := strings.CutPrefix(name, ".backup-")
+		id, _, hasID := strings.Cut(rest, "-")
+		if !ok || !hasID || !interrupted[id] || !strings.HasSuffix(name, ".tmp") {
 			continue
 		}
-		if err := os.Remove(filepath.Join(directory, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			cleanupErrs = append(cleanupErrs, fmt.Errorf("remove %s: %w", name, err))
+		info, err := entry.Info()
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if !info.Mode().IsRegular() || !info.ModTime().Before(cutoff) {
+			continue
+		}
+		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			errs = append(errs, err)
 		}
 	}
-	return errors.Join(cleanupErrs...)
+	return errors.Join(errs...)
 }
 
 func deleteBackupObjectKeys(ctx context.Context, objectStore BackupObjectStore, record *BackupRecord) error {

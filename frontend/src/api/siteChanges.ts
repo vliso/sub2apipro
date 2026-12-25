@@ -83,3 +83,31 @@ export async function getSiteChanges(
   })
   return data
 }
+
+export type ClearSiteChangesRequest = {
+  reset_baseline?: boolean
+  group_id?: number
+} & (
+  | { mode: 'before'; before_days: number; change_type?: SiteChangeTypeFilter }
+  | { mode: 'all'; change_type: Exclude<SiteChangeTypeFilter, 'all'> }
+  | { mode: 'all'; confirm_all: true }
+)
+
+export interface ClearSiteChangesResponse {
+  deleted_count: number
+  baseline_reset: boolean
+}
+
+export async function clearSiteChanges(
+  payload: ClearSiteChangesRequest,
+): Promise<ClearSiteChangesResponse> {
+  const { data } = await apiClient.delete<ClearSiteChangesResponse>('/admin/site-changes', {
+    data: payload,
+  })
+  return data
+}
+
+export async function deleteSiteChange(id: number): Promise<{ deleted: boolean; id: number }> {
+  const { data } = await apiClient.delete<{ deleted: boolean; id: number }>(`/admin/site-changes/${id}`)
+  return data
+}

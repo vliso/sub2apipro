@@ -103,8 +103,8 @@
 .vsve-target-cursor {
   position: fixed;
   inset: 0;
-  /* Keep the pointer above the onboarding popover and its arrow. */
-  z-index: 100000002;
+  /* Always stay on top of every dropdown, modal, toast, and onboarding layer. */
+  z-index: 2147483647;
   pointer-events: none;
   opacity: 0;
   transition: opacity 0.18s ease;

@@ -57,131 +57,136 @@
               </div>
             </div>
 
-            <div
-              v-else
-              class="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_320px]"
-            >
-              <!-- Left Column: Step 1 Amount Selection + Step 2 Payment Method -->
-              <div class="space-y-4">
-                <div class="rounded-xl border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] p-4 sm:p-5">
-                  <!-- 充值赠送活动文案（后台 Markdown 配置，空则不渲染） -->
-                  <div
-                    v-if="renderedBonusNotice"
-                    class="mb-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-relaxed text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100 [&_a]:font-medium [&_a]:underline [&_h1]:text-base [&_h1]:font-semibold [&_h2]:text-base [&_h2]:font-semibold [&_h3]:text-sm [&_h3]:font-semibold [&_ol]:my-1 [&_ol]:ml-5 [&_ol]:list-decimal [&_p]:my-1 [&_strong]:font-semibold [&_ul]:my-1 [&_ul]:ml-5 [&_ul]:list-disc"
-                    data-testid="recharge-bonus-notice"
-                    v-html="renderedBonusNotice"
-                  ></div>
-                  <AmountInput
-                    v-model="amount"
-                    :amounts="[10, 20, 50, 100, 200, 500, 1000, 2000]"
-                    :min="globalMinAmount"
-                    :max="globalMaxAmount"
-                    :bonus-tiers="rechargeBonusTiers"
-                    :bonus-mode="rechargeBonusMode"
-                    :multiplier="balanceRechargeMultiplier"
-                    :currency="selectedCurrency"
-                  />
+            <div v-else class="space-y-4">
+              <!-- Row 1: Quick Amount + Order Summary (flush bottom alignment on xl+) -->
+              <div class="grid grid-cols-1 items-stretch gap-5 xl:grid-cols-[minmax(0,1fr)_320px]">
+                <!-- Left Column: Amount Selection -->
+                <div class="flex h-full flex-col justify-between rounded-xl border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] p-4 sm:p-5">
+                  <div>
+                    <!-- 充值赠送活动文案（后台 Markdown 配置，空则不渲染） -->
+                    <div
+                      v-if="renderedBonusNotice"
+                      class="mb-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-relaxed text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100 [&_a]:font-medium [&_a]:underline [&_h1]:text-base [&_h1]:font-semibold [&_h2]:text-base [&_h2]:font-semibold [&_h3]:text-sm [&_h3]:font-semibold [&_ol]:my-1 [&_ol]:ml-5 [&_ol]:list-decimal [&_p]:my-1 [&_strong]:font-semibold [&_ul]:my-1 [&_ul]:ml-5 [&_ul]:list-disc"
+                      data-testid="recharge-bonus-notice"
+                      v-html="renderedBonusNotice"
+                    ></div>
+                    <AmountInput
+                      v-model="amount"
+                      :amounts="[10, 20, 50, 100, 200, 500, 1000, 2000]"
+                      :min="globalMinAmount"
+                      :max="globalMaxAmount"
+                      :bonus-tiers="rechargeBonusTiers"
+                      :bonus-mode="rechargeBonusMode"
+                      :multiplier="balanceRechargeMultiplier"
+                      :currency="selectedCurrency"
+                    />
+                  </div>
                   <p v-if="amountError" class="mt-2 text-xs text-amber-600 dark:text-amber-300">{{ amountError }}</p>
                 </div>
 
-                <div
-                  v-if="enabledMethods.length >= 1"
-                  class="rounded-xl border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] p-4 sm:p-5"
-                >
-                  <PaymentMethodSelector
-                    :methods="methodOptions"
-                    :selected="selectedMethod"
-                    @select="selectedMethod = $event"
-                  />
-                </div>
+                <!-- Right Column: Order Summary Conversion Card (bottom-aligned with Quick Amount) -->
+                <aside class="flex">
+                  <div class="flex h-full w-full flex-col justify-between rounded-xl border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] p-4 shadow-xs sm:p-5">
+                    <div>
+                      <div class="flex items-center justify-between border-b border-[var(--vsve-kumo-hairline)] pb-3.5">
+                        <h3 class="text-sm font-semibold text-gray-900 dark:text-white">
+                          {{ t('payment.orderSummary', '订单摘要') }}
+                        </h3>
+                        <span class="truncate rounded-md bg-[var(--vsve-kumo-elevated)] px-2 py-0.5 font-mono text-[11px] text-gray-600 ring-1 ring-[var(--vsve-kumo-hairline)] dark:text-dark-300">
+                          {{ user?.username || '' }}
+                        </span>
+                      </div>
+
+                      <div class="mt-4 space-y-2.5 text-xs sm:text-sm">
+                        <div class="flex items-center justify-between">
+                          <span class="text-gray-500 dark:text-dark-400">{{ t('payment.rechargeAccount') }}</span>
+                          <span class="truncate font-medium text-gray-900 dark:text-white">
+                            {{ user?.username || '' }}
+                          </span>
+                        </div>
+
+                        <div class="flex items-center justify-between">
+                          <span class="text-gray-500 dark:text-dark-400">{{ t('payment.currentBalance') }}</span>
+                          <span class="vsve-mono-num font-mono font-medium text-gray-900 dark:text-white">
+                            {{ formatSiteMoney(user?.balance || 0, 2) }}
+                          </span>
+                        </div>
+
+                        <div class="flex items-center justify-between">
+                          <span class="text-gray-500 dark:text-dark-400">{{ t('payment.paymentAmount') }}</span>
+                          <span
+                            class="vsve-mono-num font-mono font-medium"
+                            :class="discountAmount > 0 ? 'text-gray-400 line-through dark:text-dark-500' : 'text-gray-900 dark:text-white'"
+                          >
+                            {{ validAmount > 0 ? formatSelectedPaymentAmount(validAmount) : '—' }}
+                          </span>
+                        </div>
+
+                        <div v-if="validAmount > 0 && discountAmount > 0" class="flex items-center justify-between" data-testid="recharge-discount-row">
+                          <span class="text-gray-500 dark:text-dark-400">{{ t('payment.rechargeBonus.discountLabelWithPercent', { percent: formatRechargeBonusNumber(bonusQuote.percent) }) }}</span>
+                          <span class="vsve-mono-num font-mono font-medium text-emerald-600 dark:text-emerald-400">-{{ formatSelectedPaymentAmount(discountAmount) }}</span>
+                        </div>
+
+                        <div v-if="validAmount > 0 && feeRate > 0" class="flex items-center justify-between">
+                          <span class="text-gray-500 dark:text-dark-400">{{ t('payment.fee') }} ({{ feeRate }}%)</span>
+                          <span class="vsve-mono-num font-mono text-gray-900 dark:text-white">{{ formatSelectedPaymentAmount(feeAmount) }}</span>
+                        </div>
+
+                        <div v-if="validAmount > 0 && showBonusRow" class="flex items-center justify-between" data-testid="recharge-bonus-row">
+                          <span class="text-gray-500 dark:text-dark-400">{{ t('payment.rechargeBonus.amountLabelWithPercent', { percent: formatRechargeBonusNumber(bonusQuote.percent) }) }}</span>
+                          <span class="vsve-mono-num font-mono font-medium text-emerald-600 dark:text-emerald-400">+{{ formatSiteMoney(bonusQuote.bonus, 2) }}</span>
+                        </div>
+
+                        <div v-if="validAmount > 0 && showCreditedBalance" class="flex items-center justify-between border-t border-[var(--vsve-kumo-hairline)] pt-2.5" data-testid="recharge-credited-row">
+                          <span class="text-gray-500 dark:text-dark-400">{{ t('payment.creditedBalance') }}</span>
+                          <span class="vsve-mono-num font-mono font-semibold text-gray-900 dark:text-white">{{ formatSiteMoney(creditedAmount, 2) }}</span>
+                        </div>
+
+                        <div class="flex items-baseline justify-between border-t border-[var(--vsve-kumo-hairline)] pt-3">
+                          <span class="font-medium text-gray-900 dark:text-white">{{ t('payment.actualPay') }}</span>
+                          <span class="vsve-mono-num font-mono text-xl font-semibold tracking-tight text-gray-950 dark:text-white">
+                            {{ validAmount > 0 ? formatSelectedPaymentAmount(totalAmount) : '—' }}
+                          </span>
+                        </div>
+
+                        <p v-if="balanceRechargeMultiplier !== 1" class="pt-1 text-[11px] text-gray-400 dark:text-dark-400">
+                          {{ t('payment.rechargeRatePreview', { currency: selectedCurrency, usd: formatBalanceRechargeMultiplier(balanceRechargeMultiplier) }) }}
+                        </p>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      class="mt-5 inline-flex h-11 w-full items-center justify-center rounded-xl bg-gray-950 px-4 text-sm font-medium text-white transition-colors hover:bg-gray-800 disabled:cursor-not-allowed disabled:opacity-45 dark:bg-white dark:text-gray-950 dark:hover:bg-gray-200"
+                      :disabled="!canSubmit || submitting"
+                      @click="handleSubmitRecharge"
+                    >
+                      <span v-if="submitting" class="flex items-center justify-center gap-2">
+                        <span class="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent"></span>
+                        {{ t('common.processing') }}
+                      </span>
+                      <span v-else>
+                        {{ t('payment.createOrder') }}
+                        <template v-if="validAmount > 0"> {{ formatSelectedPaymentAmount(totalAmount) }}</template>
+                      </span>
+                    </button>
+                  </div>
+                </aside>
               </div>
 
-              <!-- Right Column: Sticky Order Summary Conversion Card -->
-              <aside class="lg:sticky lg:top-4">
-                <div class="rounded-xl border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] p-4 shadow-xs sm:p-5">
-                  <div class="flex items-center justify-between border-b border-[var(--vsve-kumo-hairline)] pb-3.5">
-                    <h3 class="text-sm font-semibold text-gray-900 dark:text-white">
-                      {{ t('payment.orderSummary', '订单摘要') }}
-                    </h3>
-                    <span class="truncate rounded-md bg-[var(--vsve-kumo-elevated)] px-2 py-0.5 font-mono text-[11px] text-gray-600 ring-1 ring-[var(--vsve-kumo-hairline)] dark:text-dark-300">
-                      {{ user?.username || '' }}
-                    </span>
-                  </div>
-
-                  <div class="mt-4 space-y-2.5 text-xs sm:text-sm">
-                    <div class="flex items-center justify-between">
-                      <span class="text-gray-500 dark:text-dark-400">{{ t('payment.rechargeAccount') }}</span>
-                      <span class="truncate font-medium text-gray-900 dark:text-white">
-                        {{ user?.username || '' }}
-                      </span>
-                    </div>
-
-                    <div class="flex items-center justify-between">
-                      <span class="text-gray-500 dark:text-dark-400">{{ t('payment.currentBalance') }}</span>
-                      <span class="vsve-mono-num font-mono font-medium text-gray-900 dark:text-white">
-                        {{ formatSiteMoney(user?.balance || 0, 2) }}
-                      </span>
-                    </div>
-
-                    <div class="flex items-center justify-between">
-                      <span class="text-gray-500 dark:text-dark-400">{{ t('payment.paymentAmount') }}</span>
-                      <span
-                        class="vsve-mono-num font-mono font-medium"
-                        :class="discountAmount > 0 ? 'text-gray-400 line-through dark:text-dark-500' : 'text-gray-900 dark:text-white'"
-                      >
-                        {{ validAmount > 0 ? formatSelectedPaymentAmount(validAmount) : '—' }}
-                      </span>
-                    </div>
-
-                    <div v-if="validAmount > 0 && discountAmount > 0" class="flex items-center justify-between" data-testid="recharge-discount-row">
-                      <span class="text-gray-500 dark:text-dark-400">{{ t('payment.rechargeBonus.discountLabelWithPercent', { percent: formatRechargeBonusNumber(bonusQuote.percent) }) }}</span>
-                      <span class="vsve-mono-num font-mono font-medium text-emerald-600 dark:text-emerald-400">-{{ formatSelectedPaymentAmount(discountAmount) }}</span>
-                    </div>
-
-                    <div v-if="validAmount > 0 && feeRate > 0" class="flex items-center justify-between">
-                      <span class="text-gray-500 dark:text-dark-400">{{ t('payment.fee') }} ({{ feeRate }}%)</span>
-                      <span class="vsve-mono-num font-mono text-gray-900 dark:text-white">{{ formatSelectedPaymentAmount(feeAmount) }}</span>
-                    </div>
-
-                    <div v-if="validAmount > 0 && showBonusRow" class="flex items-center justify-between" data-testid="recharge-bonus-row">
-                      <span class="text-gray-500 dark:text-dark-400">{{ t('payment.rechargeBonus.amountLabelWithPercent', { percent: formatRechargeBonusNumber(bonusQuote.percent) }) }}</span>
-                      <span class="vsve-mono-num font-mono font-medium text-emerald-600 dark:text-emerald-400">+{{ formatSiteMoney(bonusQuote.bonus, 2) }}</span>
-                    </div>
-
-                    <div v-if="validAmount > 0 && showCreditedBalance" class="flex items-center justify-between border-t border-[var(--vsve-kumo-hairline)] pt-2.5" data-testid="recharge-credited-row">
-                      <span class="text-gray-500 dark:text-dark-400">{{ t('payment.creditedBalance') }}</span>
-                      <span class="vsve-mono-num font-mono font-semibold text-gray-900 dark:text-white">{{ formatSiteMoney(creditedAmount, 2) }}</span>
-                    </div>
-
-                    <div class="flex items-baseline justify-between border-t border-[var(--vsve-kumo-hairline)] pt-3">
-                      <span class="font-medium text-gray-900 dark:text-white">{{ t('payment.actualPay') }}</span>
-                      <span class="vsve-mono-num font-mono text-xl font-semibold tracking-tight text-gray-950 dark:text-white">
-                        {{ validAmount > 0 ? formatSelectedPaymentAmount(totalAmount) : '—' }}
-                      </span>
-                    </div>
-
-                    <p v-if="balanceRechargeMultiplier !== 1" class="pt-1 text-[11px] text-gray-400 dark:text-dark-400">
-                      {{ t('payment.rechargeRatePreview', { currency: selectedCurrency, usd: formatBalanceRechargeMultiplier(balanceRechargeMultiplier) }) }}
-                    </p>
-                  </div>
-
-                  <button
-                    type="button"
-                    class="mt-5 inline-flex h-11 w-full items-center justify-center rounded-xl bg-gray-950 px-4 text-sm font-medium text-white transition-colors hover:bg-gray-800 disabled:cursor-not-allowed disabled:opacity-45 dark:bg-white dark:text-gray-950 dark:hover:bg-gray-200"
-                    :disabled="!canSubmit || submitting"
-                    @click="handleSubmitRecharge"
-                  >
-                    <span v-if="submitting" class="flex items-center justify-center gap-2">
-                      <span class="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent"></span>
-                      {{ t('common.processing') }}
-                    </span>
-                    <span v-else>
-                      {{ t('payment.createOrder') }}
-                      <template v-if="validAmount > 0"> {{ formatSelectedPaymentAmount(totalAmount) }}</template>
-                    </span>
-                  </button>
-                </div>
-              </aside>
+              <!-- Row 2: Full-width Payment Methods Card (3 per row, strictly ordered by provider sort_order) -->
+              <div
+                v-if="enabledMethods.length >= 1"
+                data-testid="payment-method-card"
+                class="rounded-xl border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] p-4 pb-5 sm:p-5 sm:pb-6"
+              >
+                <PaymentMethodSelector
+                  :methods="methodOptions"
+                  :selected="selectedMethod"
+                  :preserve-order="hasOrderedMethodOptions"
+                  @select="selectedMethod = $event"
+                />
+              </div>
             </div>
           </template>
           <!-- Subscribe Tab -->
@@ -244,6 +249,7 @@
                 <PaymentMethodSelector
                   :methods="subMethodOptions"
                   :selected="selectedMethod"
+                  :preserve-order="hasOrderedMethodOptions"
                   @select="selectedMethod = $event"
                 />
               </div>
@@ -431,6 +437,7 @@ const paymentPhase = ref<'select' | 'paying'>('select')
 interface CreateOrderOptions {
   openid?: string
   wechatResumeToken?: string
+  providerInstanceId?: number
   paymentType?: string
   isResume?: boolean
   mobileQrFallbackAttempted?: boolean
@@ -539,7 +546,7 @@ async function redirectToPaymentResult(state: PaymentRecoverySnapshot): Promise<
 
 function buildWechatOAuthAuthorizeUrl(
   authorizeUrl: string,
-  context: { paymentType: string; orderType: OrderType; planId?: number; orderAmount: number },
+  context: { paymentType: string; providerInstanceId?: number; orderType: OrderType; planId?: number; orderAmount: number },
 ): string {
   const normalizedUrl = authorizeUrl.trim()
   if (!normalizedUrl || typeof window === 'undefined') {
@@ -553,6 +560,11 @@ function buildWechatOAuthAuthorizeUrl(
     const paymentType = normalizeVisibleMethod(context.paymentType) || context.paymentType.trim() || 'wxpay'
 
     redirectUrl.searchParams.set('payment_type', paymentType)
+    if (context.providerInstanceId) {
+      redirectUrl.searchParams.set('provider_instance_id', String(context.providerInstanceId))
+    } else {
+      redirectUrl.searchParams.delete('provider_instance_id')
+    }
     redirectUrl.searchParams.set('order_type', context.orderType)
 
     if (context.planId) {
@@ -635,8 +647,59 @@ watch(tabs, (available) => {
   if (leavingSubscription) selectedPlan.value = null
 })
 
+interface ResolvedMethodEntry {
+  key: string
+  provider_instance_id?: number
+  type: string
+  display_name?: string
+  currency?: string
+  fee_rate: number
+  daily_limit: number
+  single_min: number
+  single_max: number
+  available: boolean
+}
+
 const visibleMethods = computed(() => getVisibleMethods(checkout.value.methods))
-const enabledMethods = computed(() => Object.keys(visibleMethods.value))
+const hasOrderedMethodOptions = computed(() =>
+  Array.isArray(checkout.value.method_options) && checkout.value.method_options.length > 0,
+)
+const resolvedMethodEntries = computed<ResolvedMethodEntry[]>(() => {
+  const siteFeeRate = checkout.value.recharge_fee_rate ?? 0
+  if (hasOrderedMethodOptions.value) {
+    return (checkout.value.method_options || []).map((opt) => ({
+      key: opt.key || `${opt.provider_instance_id}:${opt.payment_type}`,
+      provider_instance_id: opt.provider_instance_id,
+      type: normalizeVisibleMethod(opt.payment_type) || opt.payment_type.trim(),
+      display_name: opt.display_name,
+      currency: opt.currency,
+      fee_rate: (opt.fee_rate ?? 0) > 0 ? (opt.fee_rate ?? 0) : siteFeeRate,
+      daily_limit: opt.daily_limit ?? 0,
+      single_min: opt.single_min ?? 0,
+      single_max: opt.single_max ?? 0,
+      available: opt.available !== false,
+    }))
+  }
+  const order: readonly string[] = METHOD_ORDER
+  return Object.entries(visibleMethods.value)
+    .sort(([a], [b]) => {
+      const ai = order.indexOf(a)
+      const bi = order.indexOf(b)
+      return (ai === -1 ? 999 : ai) - (bi === -1 ? 999 : bi)
+    })
+    .map(([type, ml]) => ({
+      key: type,
+      type,
+      display_name: ml?.display_name,
+      currency: ml?.currency,
+      fee_rate: (ml?.fee_rate ?? 0) > 0 ? (ml?.fee_rate ?? 0) : siteFeeRate,
+      daily_limit: ml?.daily_limit ?? 0,
+      single_min: ml?.single_min ?? 0,
+      single_max: ml?.single_max ?? 0,
+      available: ml?.available !== false,
+    }))
+})
+const enabledMethods = computed(() => resolvedMethodEntries.value.map((entry) => entry.key))
 const validAmount = computed(() => amount.value ?? 0)
 const balanceRechargeMultiplier = computed(() => {
   const multiplier = checkout.value.balance_recharge_multiplier
@@ -657,32 +720,40 @@ const planGridClass = computed(() => {
   return 'grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3'
 })
 
-// Check if an amount fits a method's [min, max]. 0 = no limit.
-function amountFitsMethod(amt: number, methodType: string): boolean {
+const methodsByKey = computed(() =>
+  new Map(resolvedMethodEntries.value.map(entry => [entry.key, entry])),
+)
+
+function findMethodEntry(methodKeyOrType: string): ResolvedMethodEntry | undefined {
+  return methodsByKey.value.get(methodKeyOrType)
+    ?? resolvedMethodEntries.value.find(entry => entry.type === methodKeyOrType)
+}
+
+function amountFitsEntry(amt: number, entry?: ResolvedMethodEntry): boolean {
+  if (!entry?.available) return false
   if (amt <= 0) return true
-  const ml = visibleMethods.value[methodType]
-  if (!ml) return false
-  if (ml.single_min > 0 && amt < ml.single_min) return false
-  if (ml.single_max > 0 && amt > ml.single_max) return false
-  return true
+  return (!entry.single_min || amt >= entry.single_min)
+    && (!entry.single_max || amt <= entry.single_max)
 }
 
 // Visible methods decide the amount range shown to users.
 const globalMinAmount = computed(() => {
-  const limits = Object.values(visibleMethods.value)
+  const limits = resolvedMethodEntries.value
   if (limits.length === 0) return 0
   if (limits.some(limit => limit.single_min <= 0)) return 0
   return Math.min(...limits.map(limit => limit.single_min))
 })
 const globalMaxAmount = computed(() => {
-  const limits = Object.values(visibleMethods.value)
+  const limits = resolvedMethodEntries.value
   if (limits.length === 0) return 0
   if (limits.some(limit => limit.single_max <= 0)) return 0
   return Math.max(...limits.map(limit => limit.single_max))
 })
 
 // Selected method's limits (for validation and error messages)
-const selectedLimit = computed(() => visibleMethods.value[selectedMethod.value])
+const selectedLimit = computed(() => findMethodEntry(selectedMethod.value))
+const selectedPaymentType = computed(() => selectedLimit.value?.type || normalizeVisibleMethod(selectedMethod.value) || selectedMethod.value)
+const selectedProviderInstanceId = computed(() => selectedLimit.value?.provider_instance_id)
 const selectedCurrency = computed(() => normalizePaymentCurrency(selectedLimit.value?.currency))
 const localeCode = computed(() => {
   const raw = i18n.locale as unknown
@@ -708,31 +779,43 @@ function formatSelectedSubscriptionPaymentAmount(value: number): string {
 }
 
 // 充值优惠：阈值按输入金额命中；赠金模式按到账基数（输入 × 倍率）加赠送，折扣模式按百分比减实付。
-// 与后端 quoteRechargeBonus 一致；渠道限额、手续费、实付都按折后基数（payBaseAmount）计算，提交仍发送输入金额。
-const bonusQuote = computed(() => quoteRechargeBonus(rechargeBonusTiers.value, validAmount.value, {
-  multiplier: balanceRechargeMultiplier.value,
-  mode: rechargeBonusMode.value,
-  currencyDigits: paymentCurrencyFractionDigits(selectedCurrency.value),
-}))
+// 使用候选渠道自己的币种精度。渠道限额按含手续费实付金额校验。
+function rechargeBonusFor(currency: string) {
+  return quoteRechargeBonus(rechargeBonusTiers.value, validAmount.value, {
+    multiplier: balanceRechargeMultiplier.value,
+    mode: rechargeBonusMode.value,
+    currencyDigits: paymentCurrencyFractionDigits(currency),
+  })
+}
+
+const bonusQuote = computed(() => rechargeBonusFor(selectedCurrency.value))
 const payBaseAmount = computed(() => bonusQuote.value.payBase)
 const discountAmount = computed(() => roundPaymentAmount(validAmount.value - payBaseAmount.value, selectedCurrency.value))
 const creditedAmount = computed(() => bonusQuote.value.credited)
 const showBonusRow = computed(() => bonusQuote.value.mode !== 'discount' && bonusQuote.value.bonus > 0)
 const showCreditedBalance = computed(() => balanceRechargeMultiplier.value !== 1 || bonusQuote.value.percent > 0)
 
-const methodOptions = computed<PaymentMethodOption[]>(() =>
-  enabledMethods.value.map((type) => {
-    const ml = visibleMethods.value[type]
+const feeRate = computed(() => checkout.value?.recharge_fee_rate ?? 0)
+const methodOptions = computed<PaymentMethodOption[]>(() => {
+  const totals = new Map<string, number>()
+  return resolvedMethodEntries.value.map(entry => {
+    const currency = normalizePaymentCurrency(entry.currency)
+    let total = totals.get(currency)
+    if (total === undefined) {
+      total = quotePayment(rechargeBonusFor(currency).payBase, feeRate.value, currency).total
+      totals.set(currency, total)
+    }
     return {
-      type,
-      display_name: ml?.display_name,
-      fee_rate: ml?.fee_rate ?? 0,
-      available: ml?.available !== false && amountFitsMethod(payBaseAmount.value, type),
+      key: hasOrderedMethodOptions.value ? entry.key : undefined,
+      provider_instance_id: entry.provider_instance_id,
+      type: entry.type,
+      display_name: entry.display_name,
+      fee_rate: entry.fee_rate,
+      available: amountFitsEntry(total, entry),
     }
   })
-)
+})
 
-const feeRate = computed(() => checkout.value?.recharge_fee_rate ?? 0)
 const rechargeQuote = computed(() => quotePayment(payBaseAmount.value, feeRate.value, selectedCurrency.value))
 const feeAmount = computed(() => rechargeQuote.value.fee)
 const totalAmount = computed(() => rechargeQuote.value.total)
@@ -740,22 +823,21 @@ const totalAmount = computed(() => rechargeQuote.value.total)
 const amountError = computed(() => {
   if (validAmount.value <= 0) return ''
   // No method can handle this amount
-  if (!enabledMethods.value.some((m) => amountFitsMethod(payBaseAmount.value, m))) {
+  if (!methodOptions.value.some(m => m.available)) {
     return t('payment.amountNoMethod')
   }
   // Selected method can't handle this amount (but others can)
   const ml = selectedLimit.value
   if (ml) {
-    if (ml.single_min > 0 && payBaseAmount.value < ml.single_min) return t('payment.amountTooLow', { min: formatSelectedPaymentAmount(ml.single_min) })
-    if (ml.single_max > 0 && payBaseAmount.value > ml.single_max) return t('payment.amountTooHigh', { max: formatSelectedPaymentAmount(ml.single_max) })
+    if (ml.single_min > 0 && totalAmount.value < ml.single_min) return t('payment.amountTooLow', { min: formatSelectedPaymentAmount(ml.single_min) })
+    if (ml.single_max > 0 && totalAmount.value > ml.single_max) return t('payment.amountTooHigh', { max: formatSelectedPaymentAmount(ml.single_max) })
   }
   return ''
 })
 
 const canSubmit = computed(() =>
   validAmount.value > 0
-    && amountFitsMethod(payBaseAmount.value, selectedMethod.value)
-    && selectedLimit.value?.available !== false
+    && amountFitsEntry(totalAmount.value, selectedLimit.value)
 )
 
 const subPaymentAmount = computed(() => {
@@ -775,34 +857,35 @@ function subscriptionTotalAmountForCurrency(value: number, currency: string): nu
 // Subscription-specific: method options based on gateway pay amount
 const subMethodOptions = computed<PaymentMethodOption[]>(() => {
   const price = selectedPlan.value?.price ?? 0
-  return enabledMethods.value.map((type) => {
-    const ml = visibleMethods.value[type]
-    const currency = normalizePaymentCurrency(ml?.currency)
+  return resolvedMethodEntries.value.map((entry) => {
+    const currency = normalizePaymentCurrency(entry.currency)
     return {
-      type,
-      display_name: ml?.display_name,
-      fee_rate: ml?.fee_rate ?? 0,
-      available: ml?.available !== false && amountFitsMethod(subscriptionTotalAmountForCurrency(price, currency), type),
+      key: hasOrderedMethodOptions.value ? entry.key : undefined,
+      provider_instance_id: entry.provider_instance_id,
+      type: entry.type,
+      display_name: entry.display_name,
+      fee_rate: entry.fee_rate,
+      available: amountFitsEntry(subscriptionTotalAmountForCurrency(price, currency), entry),
     }
   })
 })
 
 const canSubmitSubscription = computed(() =>
   selectedPlan.value !== null
-    && amountFitsMethod(subTotalAmount.value, selectedMethod.value)
-    && selectedLimit.value?.available !== false
+    && amountFitsEntry(subTotalAmount.value, selectedLimit.value)
 )
 
 // Auto-switch to first available method when current selection can't handle the amount
-watch(() => [payBaseAmount.value, selectedMethod.value] as const, ([amt, method]) => {
-  if (amt <= 0 || amountFitsMethod(amt, method)) return
-  const available = enabledMethods.value.find((m) => amountFitsMethod(amt, m))
-  if (available) selectedMethod.value = available
+watch([methodOptions, selectedMethod, activeTab], ([options, method, tab]) => {
+  if (tab !== 'recharge' || validAmount.value <= 0 || hasWechatResumeQuery(route.query)) return
+  if (options.some(o => (o.key ?? o.type) === method && o.available)) return
+  const first = options.find(o => o.available)
+  if (first) selectedMethod.value = first.key ?? first.type
 })
 
 // Payment button class: follows selected payment method color
 const paymentButtonClass = computed(() => {
-  const m = selectedMethod.value
+  const m = selectedPaymentType.value
   if (!m) return 'btn-primary'
   if (isBuiltInAlipayMethod(m)) return 'btn-alipay'
   if (isBuiltInWxpayMethod(m)) return 'btn-wxpay'
@@ -867,11 +950,15 @@ async function createOrder(orderAmount: number, orderType: OrderType, planId?: n
   submitting.value = true
   errorMessage.value = ''
   errorHintMessage.value = ''
-  const requestType = normalizeVisibleMethod(options.paymentType || selectedMethod.value) || options.paymentType || selectedMethod.value
+  const requestType = normalizeVisibleMethod(options.paymentType || selectedPaymentType.value) || options.paymentType || selectedPaymentType.value
+  const pinnedProviderId = options.isResume
+    ? options.providerInstanceId
+    : requestType === selectedPaymentType.value ? selectedProviderInstanceId.value : undefined
   try {
     const payload = buildCreateOrderPayload({
       amount: orderAmount,
       paymentType: requestType,
+      providerInstanceId: pinnedProviderId,
       orderType,
       planId,
       origin: typeof window !== 'undefined' ? window.location.origin : '',
@@ -935,6 +1022,7 @@ async function createOrder(orderAmount: number, orderType: OrderType, planId?: n
     if (decision.kind === 'wechat_oauth' && decision.oauth?.authorize_url) {
       window.location.href = buildWechatOAuthAuthorizeUrl(decision.oauth.authorize_url, {
         paymentType: visibleMethod,
+        providerInstanceId: pinnedProviderId,
         orderType,
         planId,
         orderAmount,
@@ -1032,7 +1120,7 @@ async function createOrder(orderAmount: number, orderType: OrderType, planId?: n
     } else {
       const handled = applyScenarioError(
         err,
-        normalizeVisibleMethod(options.paymentType || selectedMethod.value) || selectedMethod.value,
+        normalizeVisibleMethod(options.paymentType || selectedPaymentType.value) || selectedPaymentType.value,
       )
       if (!handled) {
         errorMessage.value = extractI18nErrorMessage(err, t, 'payment.errors', extractApiErrorMessage(err, t('payment.result.failed')))
@@ -1099,6 +1187,7 @@ async function attemptMobileQrFallback(err: unknown, context: MobileQrFallbackCo
     const payload = buildCreateOrderPayload({
       amount: context.orderAmount,
       paymentType: visibleMethod,
+      providerInstanceId: visibleMethod === selectedPaymentType.value ? selectedProviderInstanceId.value : undefined,
       orderType: context.orderType,
       planId: context.planId,
       origin: typeof window !== 'undefined' ? window.location.origin : '',
@@ -1165,7 +1254,17 @@ async function resumeWechatPaymentFromQuery() {
     return
   }
 
-  selectedMethod.value = resume.paymentType
+  const matches = resolvedMethodEntries.value.filter(entry =>
+    entry.type === resume.paymentType && entry.available
+    && (resume.providerInstanceId === undefined || entry.provider_instance_id === resume.providerInstanceId),
+  )
+  if (matches.length !== 1) {
+    await router.replace({ path: route.path, query: stripWechatResumeQuery(route.query) })
+    appStore.showError(t('payment.providerUnavailable'))
+    return
+  }
+  const original = matches[0]
+  selectedMethod.value = original.key
   if (resume.orderType === 'balance' && resume.orderAmount > 0) {
     amount.value = resume.orderAmount
   }
@@ -1179,6 +1278,7 @@ async function resumeWechatPaymentFromQuery() {
     await createOrder(0, resume.orderType, resume.planId, {
       wechatResumeToken: resume.wechatResumeToken,
       paymentType: resume.paymentType,
+      providerInstanceId: original.provider_instance_id,
       isResume: true,
     })
     return
@@ -1188,6 +1288,7 @@ async function resumeWechatPaymentFromQuery() {
     await createOrder(resume.orderAmount, resume.orderType, resume.planId, {
       openid: resume.openid,
       paymentType: resume.paymentType,
+      providerInstanceId: original.provider_instance_id,
       isResume: true,
     })
   }
@@ -1197,14 +1298,8 @@ onMounted(async () => {
   try {
     const res = await paymentAPI.getCheckoutInfo()
     checkout.value = res.data
-    if (enabledMethods.value.length) {
-      const order: readonly string[] = METHOD_ORDER
-      const sorted = [...enabledMethods.value].sort((a, b) => {
-        const ai = order.indexOf(a)
-        const bi = order.indexOf(b)
-        return (ai === -1 ? 999 : ai) - (bi === -1 ? 999 : bi)
-      })
-      selectedMethod.value = sorted[0]
+    if (resolvedMethodEntries.value.length) {
+      selectedMethod.value = resolvedMethodEntries.value[0].key
     }
     if (typeof window !== 'undefined') {
       if (hasWechatResumeQuery(route.query)) {
@@ -1223,9 +1318,9 @@ onMounted(async () => {
         paymentState.value = restored
         paymentPhase.value = 'paying'
         const restoredMethod = normalizeVisibleMethod(restored.paymentType)
-          || (visibleMethods.value[restored.paymentType] ? restored.paymentType : '')
+          || (findMethodEntry(restored.paymentType)?.type || '')
         if (restoredMethod) {
-          selectedMethod.value = restoredMethod
+          selectedMethod.value = findMethodEntry(restoredMethod)?.key || restoredMethod
         }
       } else {
         removeRecoverySnapshot()

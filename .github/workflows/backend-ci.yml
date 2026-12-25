@@ -36,6 +36,14 @@ jobs:
       - name: Verify Go version
         run: |
           go version | grep -q 'go1.27.5'
+      - name: Check Go formatting
+        working-directory: backend
+        run: |
+          unformatted=$(gofmt -l internal)
+          if [ -n "$unformatted" ]; then
+            printf '%s\n' "$unformatted"
+            exit 1
+          fi
       - name: Unit tests
         working-directory: backend
         run: make test-unit

@@ -327,3 +327,104 @@ func escapeILIKE(raw string) string {
 	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 	return r.Replace(raw)
 }
+
+func (r *siteChangeRepository) ClearChanges(
+	ctx context.Context,
+	cutoff *time.Time,
+	changeType string,
+	groupID int64,
+	resetBaseline *service.SiteCatalogBaseline,
+) (int64, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, siteChangeAdvisoryLockKey); err != nil {
+		return 0, err
+	}
+
+	conds := make([]string, 0, 3)
+	args := make([]any, 0, 3)
+	argIdx := 1
+	if cutoff != nil {
+		conds = append(conds, fmt.Sprintf("occurred_at < $%d", argIdx))
+		args = append(args, *cutoff)
+		argIdx++
+	}
+	if changeType != "" {
+		conds = append(conds, fmt.Sprintf("change_type = $%d", argIdx))
+		args = append(args, changeType)
+		argIdx++
+	}
+	if groupID > 0 {
+		conds = append(conds, fmt.Sprintf("group_id = $%d", argIdx))
+		args = append(args, groupID)
+	}
+
+	deleteSQL := `DELETE FROM site_model_changes`
+	if len(conds) > 0 {
+		deleteSQL += ` WHERE ` + strings.Join(conds, " AND ")
+	}
+
+	res, err := tx.ExecContext(ctx, deleteSQL, args...)
+	if err != nil {
+		return 0, err
+	}
+	deleted, err := res.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+
+	if resetBaseline != nil {
+		rawSnapshot, mErr := json.Marshal(resetBaseline.Entries)
+		if mErr != nil {
+			return 0, fmt.Errorf("marshal baseline snapshot: %w", mErr)
+		}
+		_, err = tx.ExecContext(
+			ctx,
+			`INSERT INTO model_catalog_snapshots (id, fingerprint, snapshot_json, updated_at)
+			 VALUES (1, $1, $2::jsonb, NOW())
+			 ON CONFLICT (id) DO UPDATE
+			   SET fingerprint = EXCLUDED.fingerprint,
+			       snapshot_json = EXCLUDED.snapshot_json,
+			       updated_at = EXCLUDED.updated_at`,
+			resetBaseline.Fingerprint,
+			string(rawSnapshot),
+		)
+		if err != nil {
+			return 0, err
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return deleted, nil
+}
+
+func (r *siteChangeRepository) DeleteChangeByID(ctx context.Context, id int64) (bool, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, siteChangeAdvisoryLockKey); err != nil {
+		return false, err
+	}
+
+	res, err := tx.ExecContext(ctx, `DELETE FROM site_model_changes WHERE id = $1`, id)
+	if err != nil {
+		return false, err
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return affected > 0, nil
+}

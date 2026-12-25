@@ -70,7 +70,7 @@
         </div>
       </div>
 
-      <div v-if="form.provider_key === 'easypay'" class="space-y-3 rounded-lg border border-gray-100 p-3 dark:border-dark-700">
+      <div v-if="isEasyPayProviderKey(form.provider_key)" class="space-y-3 rounded-lg border border-gray-100 p-3 dark:border-dark-700">
         <div class="flex items-center justify-between gap-3">
           <div>
             <h5 class="text-sm font-medium text-gray-900 dark:text-white">
@@ -160,7 +160,7 @@
               <span v-else class="text-red-500"> *</span>
             </label>
             <textarea
-              v-if="field.sensitive && field.key.toLowerCase().includes('key') && field.key !== 'pkey'"
+              v-if="(field.sensitive && field.key.toLowerCase().includes('key') && field.key !== 'pkey') || field.key === 'platformPublicKey'"
               v-model="config[field.key]"
               rows="3"
               class="input font-mono text-xs"
@@ -169,7 +169,7 @@
               data-lpignore="true"
               data-bwignore="true"
               spellcheck="false"
-              :placeholder="editing ? t('admin.accounts.leaveEmptyToKeep') : ''"
+              :placeholder="editing && field.sensitive ? t('admin.accounts.leaveEmptyToKeep') : (field.defaultValue || '')"
             />
             <div v-else-if="field.sensitive" class="relative">
               <input
@@ -323,6 +323,7 @@ import {
   PAYMENT_MODE_POPUP,
   PAYMENT_MODE_REDIRECT,
   STRIPE_SDK_API_VERSION,
+  isEasyPayProviderKey,
   getAvailableTypes,
   extractBaseUrl,
   parseEasyPayCustomMethods,
@@ -332,20 +333,20 @@ import {
 /** Default payment_mode per provider key — "" means "no preference, use
  * provider's built-in default behavior". */
 function defaultPaymentMode(providerKey: string): string {
-  if (providerKey === 'easypay') return PAYMENT_MODE_QRCODE
+  if (isEasyPayProviderKey(providerKey)) return PAYMENT_MODE_QRCODE
   return ''
 }
 
 /** Provider keys whose admin UI exposes a payment_mode selector.
  * Other providers always send payment_mode = ''. */
 function providerSupportsPaymentMode(providerKey: string): boolean {
-  return providerKey === 'easypay' || providerKey === 'alipay'
+  return isEasyPayProviderKey(providerKey) || providerKey === 'alipay'
 }
 
 /** Allowed payment_mode values per provider. Used to coerce DB values
  * from a different provider (or stale data) back to the default. */
 function isValidPaymentMode(providerKey: string, mode: string): boolean {
-  if (providerKey === 'easypay') {
+  if (isEasyPayProviderKey(providerKey)) {
     return mode === PAYMENT_MODE_QRCODE || mode === PAYMENT_MODE_POPUP
   }
   if (providerKey === 'alipay') {
@@ -450,7 +451,7 @@ const paymentModeOptions = computed(() => {
 
 const availableTypes = computed(() => {
   const base = getAvailableTypes(form.provider_key, props.allPaymentTypes, props.redirectLabel)
-  if (form.provider_key === 'easypay') {
+  if (isEasyPayProviderKey(form.provider_key)) {
     for (const method of normalizedEasyPayCustomMethods()) {
       if (!base.some(opt => opt.value === method.type)) {
         base.push({
@@ -538,6 +539,14 @@ const paymentGuide = computed<PaymentGuide | null>(() => {
     }
   }
 
+  if (form.provider_key === 'easypay_v2') {
+    return {
+      summary: t('admin.settings.payment.easypayV2GuideSummary'),
+      note: t('admin.settings.payment.easypayV2GuideNote'),
+      items: [],
+    }
+  }
+
   return null
 })
 
@@ -546,7 +555,7 @@ const limitableTypes = computed(() => {
   if (form.provider_key === 'stripe') {
     return [{ value: 'stripe', label: 'Stripe' }]
   }
-  const selected = form.supported_types.filter(t => t !== 'easypay')
+  const selected = form.supported_types.filter(t => t !== 'easypay' && t !== 'easypay_v2')
   return selected.map(v => {
     const found = props.allPaymentTypes.find(pt => pt.value === v)
     return found || { value: v, label: v }
@@ -660,7 +669,7 @@ function handleSave() {
     emitValidationError(t('admin.settings.payment.validationNameRequired'))
     return
   }
-  if (form.provider_key === 'easypay') {
+  if (isEasyPayProviderKey(form.provider_key)) {
     const validationError = validateEasyPayCustomMethods()
     if (validationError) {
       emitValidationError(validationError)
@@ -697,7 +706,7 @@ function handleSave() {
     }
     filteredConfig[k] = v
   }
-  if (form.provider_key === 'easypay') {
+  if (isEasyPayProviderKey(form.provider_key)) {
     filteredConfig.customMethods = serializeEasyPayCustomMethods(normalizedEasyPayCustomMethods())
   }
 
@@ -727,8 +736,8 @@ function handleSave() {
 }
 
 function syncEasyPayCustomMethods(): string[] {
-  if (form.provider_key !== 'easypay') return []
-  const baseTypes = new Set(PROVIDER_SUPPORTED_TYPES.easypay || [])
+  if (!isEasyPayProviderKey(form.provider_key)) return []
+  const baseTypes = new Set(PROVIDER_SUPPORTED_TYPES[form.provider_key] || PROVIDER_SUPPORTED_TYPES.easypay || [])
   const customTypes: string[] = []
   const seen = new Set<string>()
   for (const method of normalizedEasyPayCustomMethods()) {
@@ -817,7 +826,7 @@ function loadProvider(provider: ProviderInstance) {
     for (const [k, v] of Object.entries(provider.config)) {
       // Skip notifyUrl/returnUrl — they are derived from callbackBaseUrl
       if (k === 'notifyUrl' || k === 'returnUrl') continue
-      if (k === 'customMethods' && provider.provider_key === 'easypay') {
+      if (k === 'customMethods' && isEasyPayProviderKey(provider.provider_key)) {
         easyPayCustomMethods.push(...parseEasyPayCustomMethods(v))
         continue
       }

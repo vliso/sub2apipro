@@ -1,19 +1,32 @@
 <template>
   <AppLayout hide-page-header>
     <div class="space-y-4">
-      <!-- Standardized Console Page Header (18px title + subtitle + refresh button) -->
+      <!-- Standardized Console Page Header (18px title + subtitle + admin cleanup + refresh button) -->
       <VsvePageHeader :title="t('siteChanges.title')" :subtitle="headerSubtitle">
         <template #actions>
-          <button
-            type="button"
-            class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] text-gray-600 transition-colors hover:bg-[var(--vsve-kumo-recessed)] hover:text-gray-950 disabled:opacity-50 dark:text-dark-300 dark:hover:text-white"
-            :disabled="loading"
-            :title="t('common.refresh')"
-            :aria-label="t('common.refresh')"
-            @click="handleRefresh"
-          >
-            <Icon name="refresh" size="sm" :class="{ 'animate-spin': loading }" />
-          </button>
+          <div class="flex items-center gap-2">
+            <button
+              v-if="isAdmin"
+              type="button"
+              data-testid="site-changes-cleanup-trigger"
+              class="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] px-2.5 text-xs font-medium text-gray-700 transition-colors hover:border-red-300 hover:bg-red-50/70 hover:text-red-600 disabled:opacity-50 dark:text-dark-200 dark:hover:border-red-800/60 dark:hover:bg-red-950/30 dark:hover:text-red-400"
+              :disabled="loading || cleaning"
+              @click="openCleanupDialog"
+            >
+              <Icon name="trash" size="xs" />
+              <span>{{ t('siteChanges.cleanup.button') }}</span>
+            </button>
+            <button
+              type="button"
+              class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] text-gray-600 transition-colors hover:bg-[var(--vsve-kumo-recessed)] hover:text-gray-950 disabled:opacity-50 dark:text-dark-300 dark:hover:text-white"
+              :disabled="loading"
+              :title="t('common.refresh')"
+              :aria-label="t('common.refresh')"
+              @click="handleRefresh"
+            >
+              <Icon name="refresh" size="sm" :class="{ 'animate-spin': loading }" />
+            </button>
+          </div>
         </template>
       </VsvePageHeader>
 
@@ -82,6 +95,9 @@
         :items="items"
         :loading="loading"
         :has-filter="activeType !== 'all' || searchQuery.trim().length > 0"
+        :can-delete="isAdmin"
+        :deleting-id="deletingItemId"
+        @delete="requestDeleteSingle"
       />
 
       <!-- Pagination -->
@@ -110,6 +126,107 @@
         </button>
       </div>
     </div>
+
+    <!-- Admin Cleanup Modal -->
+    <BaseDialog
+      v-if="isAdmin"
+      :show="showCleanupModal"
+      :title="t('siteChanges.cleanup.modalTitle')"
+      width="narrow"
+      @close="closeCleanupDialog"
+    >
+      <div class="space-y-4">
+        <p class="text-xs leading-relaxed text-gray-500 dark:text-dark-400">
+          {{ t('siteChanges.cleanup.modalDesc') }}
+        </p>
+
+        <!-- Cleanup Scope Options -->
+        <div class="space-y-2">
+          <label class="block text-xs font-medium text-gray-700 dark:text-dark-200">
+            {{ t('siteChanges.cleanup.scopeLabel') }}
+          </label>
+          <div class="grid grid-cols-1 gap-2">
+            <button
+              v-for="opt in cleanupScopeOptions"
+              :key="opt.value"
+              type="button"
+              class="flex items-center justify-between rounded-xl border px-3.5 py-2.5 text-left text-xs transition-all"
+              :class="
+                cleanupScope === opt.value
+                  ? 'border-gray-950 bg-[var(--vsve-kumo-elevated)] font-semibold text-gray-950 dark:border-white dark:text-white'
+                  : 'border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] text-gray-700 hover:border-gray-400 dark:text-dark-300 dark:hover:border-dark-500'
+              "
+              @click="selectCleanupScope(opt.value)"
+            >
+              <span>{{ opt.label }}</span>
+              <span
+                class="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border"
+                :class="
+                  cleanupScope === opt.value
+                    ? 'border-gray-950 bg-gray-950 text-white dark:border-white dark:bg-white dark:text-gray-950'
+                    : 'border-gray-300 dark:border-dark-600'
+                "
+              >
+                <Icon v-if="cleanupScope === opt.value" name="check" size="xs" />
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Reset Baseline Option -->
+        <label
+          class="flex cursor-pointer items-start gap-2.5 rounded-xl border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)]/60 p-3"
+        >
+          <input
+            v-model="cleanupResetBaseline"
+            type="checkbox"
+            class="mt-0.5 h-4 w-4 rounded border-gray-300 text-gray-950 focus:ring-gray-950 dark:border-dark-600 dark:bg-dark-800"
+          />
+          <span class="text-xs leading-relaxed">
+            <span class="block font-medium text-gray-900 dark:text-white">
+              {{ t('siteChanges.cleanup.resetBaselineLabel') }}
+            </span>
+            <span class="mt-0.5 block text-[11px] text-gray-500 dark:text-dark-400">
+              {{ t('siteChanges.cleanup.resetBaselineHint') }}
+            </span>
+          </span>
+        </label>
+      </div>
+
+      <template #footer>
+        <div class="flex justify-end gap-2.5">
+          <button
+            type="button"
+            class="btn btn-secondary btn-sm"
+            :disabled="cleaning"
+            @click="closeCleanupDialog"
+          >
+            {{ t('common.cancel') }}
+          </button>
+          <button
+            type="button"
+            class="inline-flex items-center justify-center gap-1.5 rounded-lg bg-red-600 px-3.5 py-2 text-xs font-medium text-white transition-colors hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
+            :disabled="cleaning"
+            @click="confirmCleanup"
+          >
+            <span v-if="cleaning" class="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-t-transparent" />
+            <span>{{ cleaning ? t('siteChanges.cleanup.cleaning') : t('siteChanges.cleanup.confirmButton') }}</span>
+          </button>
+        </div>
+      </template>
+    </BaseDialog>
+
+    <!-- Single Item Delete Confirmation -->
+    <ConfirmDialog
+      v-if="isAdmin"
+      :show="Boolean(pendingDeleteItem)"
+      :title="t('siteChanges.cleanup.deleteSingleTitle')"
+      :message="t('siteChanges.cleanup.deleteSingleConfirm', { model: pendingDeleteItem?.model_name || '' })"
+      :confirm-text="t('common.delete')"
+      danger
+      @confirm="confirmDeleteSingle"
+      @cancel="pendingDeleteItem = null"
+    />
   </AppLayout>
 </template>
 
@@ -118,10 +235,17 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import VsvePageHeader from '@/components/console/VsvePageHeader.vue'
+import BaseDialog from '@/components/common/BaseDialog.vue'
+import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
 import SiteChangesFeed from '@/components/common/SiteChangesFeed.vue'
+import { useAuthStore } from '@/stores/auth'
+import { useAppStore } from '@/stores'
 import {
+  clearSiteChanges,
+  deleteSiteChange,
   getSiteChanges,
+  type ClearSiteChangesRequest,
   type SiteChangeCounts,
   type SiteChangeTypeFilter,
   type SiteModelChange,
@@ -132,8 +256,104 @@ import {
   markSiteChangesSeen,
   syncSiteChangesSummary,
 } from '@/composables/useSiteChangesState'
+import { extractApiErrorMessage } from '@/utils/apiError'
 
 const { t } = useI18n()
+const authStore = useAuthStore()
+const appStore = useAppStore()
+const isAdmin = computed(() => authStore.isAdmin)
+
+type CleanupScope = 'all' | 'before_7' | 'before_30' | 'current_type'
+
+const showCleanupModal = ref(false)
+const cleanupScope = ref<CleanupScope>('before_30')
+const cleanupResetBaseline = ref(false)
+const cleaning = ref(false)
+const pendingDeleteItem = ref<SiteModelChange | null>(null)
+const deletingItemId = ref<number | null>(null)
+
+const cleanupScopeOptions = computed(() => {
+  const opts: { value: CleanupScope; label: string }[] = [
+    { value: 'all', label: t('siteChanges.cleanup.scopeAll') },
+    { value: 'before_7', label: t('siteChanges.cleanup.scopeBefore7') },
+    { value: 'before_30', label: t('siteChanges.cleanup.scopeBefore30') },
+  ]
+  if (activeType.value !== 'all') {
+    const activeTabLabel = filterTabs.value.find((tab) => tab.value === activeType.value)?.label || activeType.value
+    opts.push({
+      value: 'current_type',
+      label: t('siteChanges.cleanup.scopeCurrentType', { type: activeTabLabel }),
+    })
+  }
+  return opts
+})
+
+function openCleanupDialog(): void {
+  selectCleanupScope('before_30')
+  showCleanupModal.value = true
+}
+
+function closeCleanupDialog(): void {
+  if (cleaning.value) return
+  showCleanupModal.value = false
+}
+
+function selectCleanupScope(scope: CleanupScope): void {
+  cleanupScope.value = scope
+  cleanupResetBaseline.value = scope === 'all'
+}
+
+async function confirmCleanup(): Promise<void> {
+  if (cleaning.value) return
+  cleaning.value = true
+  try {
+    let payload: ClearSiteChangesRequest
+    switch (cleanupScope.value) {
+      case 'before_7':
+      case 'before_30':
+        payload = { mode: 'before', before_days: cleanupScope.value === 'before_7' ? 7 : 30 }
+        break
+      case 'current_type':
+        if (activeType.value === 'all') return
+        payload = { mode: 'all', change_type: activeType.value }
+        break
+      case 'all':
+        payload = { mode: 'all', confirm_all: true }
+        break
+      default:
+        return
+    }
+    const res = await clearSiteChanges({ ...payload, reset_baseline: cleanupResetBaseline.value })
+    showCleanupModal.value = false
+    appStore.showSuccess(t('siteChanges.cleanup.success', { count: res.deleted_count }))
+    page.value = 1
+    await loadChanges(false)
+  } catch (err: unknown) {
+    appStore.showError(extractApiErrorMessage(err, t('siteChanges.cleanup.failed')))
+  } finally {
+    cleaning.value = false
+  }
+}
+
+function requestDeleteSingle(item: SiteModelChange): void {
+  pendingDeleteItem.value = item
+}
+
+async function confirmDeleteSingle(): Promise<void> {
+  const target = pendingDeleteItem.value
+  if (!target || deletingItemId.value != null) return
+  pendingDeleteItem.value = null
+  deletingItemId.value = target.id
+  try {
+    await deleteSiteChange(target.id)
+    appStore.showSuccess(t('siteChanges.cleanup.deleteSingleSuccess'))
+    await loadChanges(false)
+  } catch (err: unknown) {
+    appStore.showError(extractApiErrorMessage(err, t('siteChanges.cleanup.failed')))
+  } finally {
+    deletingItemId.value = null
+  }
+}
 
 const loading = ref(true)
 const errorMessage = ref('')

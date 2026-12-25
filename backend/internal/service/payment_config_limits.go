@@ -17,27 +17,111 @@ import (
 // Stripe sub-types (card, link) are aggregated under "stripe".
 func (s *PaymentConfigService) GetAvailableMethodLimits(ctx context.Context) (*MethodLimitsResponse, error) {
 	instances, err := s.entClient.PaymentProviderInstance.Query().
-		Where(paymentproviderinstance.EnabledEQ(true)).All(ctx)
+		Where(paymentproviderinstance.EnabledEQ(true)).
+		Order(paymentproviderinstance.BySortOrder(), paymentproviderinstance.ByID()).
+		All(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("query provider instances: %w", err)
 	}
 	typeInstances := pcGroupByPaymentType(instances)
 	typeInstances = s.pcApplyEnabledVisibleMethodInstances(ctx, typeInstances, instances)
-	resp := &MethodLimitsResponse{
-		Methods: make(map[string]MethodLimits, len(typeInstances)),
+	options, err := s.buildOrderedCheckoutMethodOptions(instances, typeInstances)
+	if err != nil {
+		return nil, err
 	}
-	for pt, insts := range typeInstances {
-		currency, ok := s.pcAggregateMethodCurrency(insts)
-		if !ok {
+	resp := &MethodLimitsResponse{Methods: make(map[string]MethodLimits), MethodOptions: options}
+	grouped := make(map[string][]CheckoutMethodOption)
+	for _, opt := range options {
+		grouped[opt.PaymentType] = append(grouped[opt.PaymentType], opt)
+	}
+	for pt, opts := range grouped {
+		currency := opts[0].Currency
+		sameCurrency := true
+		var displayName string
+		limits := make([]payment.ChannelLimits, 0, len(opts))
+		for _, opt := range opts {
+			if currency != opt.Currency {
+				sameCurrency = false
+				break
+			}
+			if displayName == "" {
+				displayName = opt.DisplayName
+			}
+			limits = append(limits, payment.ChannelLimits{SingleMin: opt.SingleMin, SingleMax: opt.SingleMax, DailyLimit: opt.DailyLimit})
+		}
+		if !sameCurrency {
 			continue
 		}
-		ml := pcAggregateMethodLimits(pt, insts)
-		ml.DisplayName = s.pcAggregateMethodDisplayName(pt, insts)
+		ml := aggregateCheckoutLimits(pt, limits)
+		ml.DisplayName = displayName
 		ml.Currency = currency
-		resp.Methods[ml.PaymentType] = ml
+		resp.Methods[pt] = ml
 	}
 	resp.GlobalMin, resp.GlobalMax = pcComputeGlobalRange(resp.Methods)
 	return resp, nil
+}
+
+// buildOrderedCheckoutMethodOptions flattens enabled provider instances into an
+// ordered list of selectable payment method cards strictly following each provider's
+// sort_order (top = highest priority), without grouping across payment platforms.
+func (s *PaymentConfigService) buildOrderedCheckoutMethodOptions(instances []*dbent.PaymentProviderInstance, eligible map[string][]*dbent.PaymentProviderInstance) ([]CheckoutMethodOption, error) {
+	allowed := map[string]map[int64]bool{}
+	for pt, group := range eligible {
+		allowed[pt] = map[int64]bool{}
+		for _, inst := range group {
+			allowed[pt][inst.ID] = true
+		}
+	}
+	options := make([]CheckoutMethodOption, 0, len(instances)*2)
+	for _, inst := range instances {
+		if inst == nil || !inst.Enabled {
+			continue
+		}
+		cfg, err := s.decryptConfig(inst.Config)
+		if err != nil {
+			return nil, err
+		}
+		currency := paymentProviderConfigCurrency(inst.ProviderKey, cfg)
+		limits, err := parseInstanceLimits(inst.Limits)
+		if err != nil {
+			return nil, err
+		}
+		names := map[string]string{}
+		if raw := cfg["customMethods"]; isEasyPayFamilyProviderKey(inst.ProviderKey) && raw != "" {
+			var methods []easyPayCustomMethodDisplayConfig
+			if err := json.Unmarshal([]byte(raw), &methods); err != nil {
+				return nil, fmt.Errorf("invalid custom payment methods: %w", err)
+			}
+			for _, m := range methods {
+				names[strings.TrimSpace(m.Type)] = strings.TrimSpace(m.DisplayName)
+			}
+		}
+		types := splitTypes(inst.SupportedTypes)
+		if inst.ProviderKey == payment.TypeStripe || (len(types) == 0 && (inst.ProviderKey == payment.TypeAlipay || inst.ProviderKey == payment.TypeWxpay || inst.ProviderKey == payment.TypeAirwallex)) {
+			types = []string{inst.ProviderKey}
+		}
+		seen := map[string]bool{}
+		for _, raw := range types {
+			pt := NormalizeVisibleMethod(raw)
+			if pt == "" {
+				pt = strings.TrimSpace(raw)
+			}
+			if pt == "" || seen[pt] {
+				continue
+			}
+			if (pt == payment.TypeWxpay || pt == payment.TypeAlipay) && !allowed[pt][inst.ID] {
+				continue
+			}
+			seen[pt] = true
+			cl := checkoutLimits(limits, pt)
+			options = append(options, CheckoutMethodOption{
+				Key: fmt.Sprintf("%d:%s", inst.ID, pt), ProviderInstanceID: inst.ID, ProviderKey: inst.ProviderKey,
+				PaymentType: pt, DisplayName: names[pt], Currency: currency, Available: true,
+				DailyLimit: cl.DailyLimit, SingleMin: cl.SingleMin, SingleMax: cl.SingleMax,
+			})
+		}
+	}
+	return options, nil
 }
 
 func (s *PaymentConfigService) pcApplyEnabledVisibleMethodInstances(ctx context.Context, typeInstances map[string][]*dbent.PaymentProviderInstance, instances []*dbent.PaymentProviderInstance) map[string][]*dbent.PaymentProviderInstance {
@@ -77,27 +161,15 @@ func (s *PaymentConfigService) pcApplyEnabledVisibleMethodInstances(ctx context.
 
 // GetMethodLimits returns per-payment-type limits from enabled provider instances.
 func (s *PaymentConfigService) GetMethodLimits(ctx context.Context, types []string) ([]MethodLimits, error) {
-	instances, err := s.entClient.PaymentProviderInstance.Query().
-		Where(paymentproviderinstance.EnabledEQ(true)).All(ctx)
+	resp, err := s.GetAvailableMethodLimits(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("query provider instances: %w", err)
+		return nil, err
 	}
 	result := make([]MethodLimits, 0, len(types))
 	for _, pt := range types {
-		var matching []*dbent.PaymentProviderInstance
-		for _, inst := range instances {
-			if payment.InstanceSupportsType(inst.SupportedTypes, pt) {
-				matching = append(matching, inst)
-			}
+		if ml, ok := resp.Methods[pt]; ok {
+			result = append(result, ml)
 		}
-		currency, ok := s.pcAggregateMethodCurrency(matching)
-		if !ok {
-			continue
-		}
-		ml := pcAggregateMethodLimits(pt, matching)
-		ml.DisplayName = s.pcAggregateMethodDisplayName(pt, matching)
-		ml.Currency = currency
-		result = append(result, ml)
 	}
 	return result, nil
 }
@@ -169,48 +241,6 @@ func (s *PaymentConfigService) pcInstancePaymentCurrency(inst *dbent.PaymentProv
 type easyPayCustomMethodDisplayConfig struct {
 	Type        string `json:"type"`
 	DisplayName string `json:"displayName"`
-}
-
-func (s *PaymentConfigService) pcAggregateMethodDisplayName(pt string, instances []*dbent.PaymentProviderInstance) string {
-	pt = strings.TrimSpace(pt)
-	if pt == "" {
-		return ""
-	}
-	for _, inst := range instances {
-		displayName := s.pcInstanceEasyPayCustomMethodDisplayName(inst, pt)
-		if displayName != "" {
-			return displayName
-		}
-	}
-	return ""
-}
-
-func (s *PaymentConfigService) pcInstanceEasyPayCustomMethodDisplayName(inst *dbent.PaymentProviderInstance, pt string) string {
-	if inst == nil || inst.ProviderKey != payment.TypeEasyPay {
-		return ""
-	}
-	cfg := map[string]string{}
-	if s != nil {
-		decrypted, err := s.decryptConfig(inst.Config)
-		if err == nil && decrypted != nil {
-			cfg = decrypted
-		}
-	}
-	raw := strings.TrimSpace(cfg["customMethods"])
-	if raw == "" {
-		return ""
-	}
-
-	var methods []easyPayCustomMethodDisplayConfig
-	if err := json.Unmarshal([]byte(raw), &methods); err != nil {
-		return ""
-	}
-	for _, method := range methods {
-		if strings.TrimSpace(method.Type) == pt {
-			return strings.TrimSpace(method.DisplayName)
-		}
-	}
-	return ""
 }
 
 // pcGroupByPaymentType groups instances by user-facing payment type.
@@ -291,14 +321,18 @@ func unionFloat(agg float64, limited bool, val float64, wantMin bool) (float64, 
 //   - SingleMax: highest ceiling across instances; 0 if any is unlimited
 //   - DailyLimit: highest cap across instances; 0 if any is unlimited
 func pcAggregateMethodLimits(pt string, instances []*dbent.PaymentProviderInstance) MethodLimits {
+	limits := make([]payment.ChannelLimits, 0, len(instances))
+	for _, inst := range instances {
+		cl, _ := pcInstanceTypeLimits(inst, pt)
+		limits = append(limits, cl)
+	}
+	return aggregateCheckoutLimits(pt, limits)
+}
+
+func aggregateCheckoutLimits(pt string, limits []payment.ChannelLimits) MethodLimits {
 	ml := MethodLimits{PaymentType: pt}
 	minLimited, maxLimited, dailyLimited := true, true, true
-
-	for _, inst := range instances {
-		cl, hasLimits := pcInstanceTypeLimits(inst, pt)
-		if !hasLimits {
-			return MethodLimits{PaymentType: pt} // any unlimited instance → all zeros
-		}
+	for _, cl := range limits {
 		ml.SingleMin, minLimited = unionFloat(ml.SingleMin, minLimited, cl.SingleMin, true)
 		ml.SingleMax, maxLimited = unionFloat(ml.SingleMax, maxLimited, cl.SingleMax, false)
 		ml.DailyLimit, dailyLimited = unionFloat(ml.DailyLimit, dailyLimited, cl.DailyLimit, false)

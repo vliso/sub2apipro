@@ -140,12 +140,29 @@ type MethodLimits struct {
 	SingleMax   float64 `json:"single_max"`
 }
 
+// CheckoutMethodOption represents one concrete selectable payment method card
+// bound to a specific enabled provider instance, strictly ordered by provider sort_order.
+type CheckoutMethodOption struct {
+	Available          bool    `json:"available"`
+	Key                string  `json:"key"`
+	ProviderInstanceID int64   `json:"provider_instance_id"`
+	ProviderKey        string  `json:"provider_key"`
+	PaymentType        string  `json:"payment_type"`
+	DisplayName        string  `json:"display_name,omitempty"`
+	Currency           string  `json:"currency"`
+	FeeRate            float64 `json:"fee_rate"`
+	DailyLimit         float64 `json:"daily_limit"`
+	SingleMin          float64 `json:"single_min"`
+	SingleMax          float64 `json:"single_max"`
+}
+
 // MethodLimitsResponse is the full response for the user-facing /limits API.
-// It includes per-method limits and the global widest range (union of all methods).
+// It includes per-method limits, ordered provider-level method_options, and the global widest range.
 type MethodLimitsResponse struct {
-	Methods   map[string]MethodLimits `json:"methods"`
-	GlobalMin float64                 `json:"global_min"` // 0 = no minimum
-	GlobalMax float64                 `json:"global_max"` // 0 = no maximum
+	Methods       map[string]MethodLimits `json:"methods"`
+	MethodOptions []CheckoutMethodOption  `json:"method_options,omitempty"`
+	GlobalMin     float64                 `json:"global_min"` // 0 = no minimum
+	GlobalMax     float64                 `json:"global_max"` // 0 = no maximum
 }
 
 type CreateProviderInstanceRequest struct {
@@ -577,7 +594,7 @@ func buildVisibleMethodSourceAvailability(instances []*dbent.PaymentProviderInst
 			if inst.SupportedTypes == "" || payment.InstanceSupportsType(inst.SupportedTypes, payment.TypeWxpay) || payment.InstanceSupportsType(inst.SupportedTypes, payment.TypeWxpayDirect) {
 				available[VisibleMethodSourceOfficialWechat] = true
 			}
-		case payment.TypeEasyPay:
+		case payment.TypeEasyPay, payment.TypeEasyPayV2:
 			for _, supportedType := range splitTypes(inst.SupportedTypes) {
 				switch NormalizeVisibleMethod(supportedType) {
 				case payment.TypeAlipay:

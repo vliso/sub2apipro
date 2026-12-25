@@ -49,6 +49,51 @@ func (m *memorySiteChangeRepo) ListChanges(_ context.Context, filter SiteChangeL
 	}, nil
 }
 
+func (m *memorySiteChangeRepo) ClearChanges(
+	_ context.Context,
+	cutoff *time.Time,
+	changeType string,
+	groupID int64,
+	resetBaseline *SiteCatalogBaseline,
+) (int64, error) {
+	kept := make([]SiteModelChange, 0, len(m.changes))
+	var deleted int64
+	for _, ch := range m.changes {
+		match := true
+		if cutoff != nil && !ch.OccurredAt.Before(*cutoff) {
+			match = false
+		}
+		if changeType != "" && ch.ChangeType != changeType {
+			match = false
+		}
+		if groupID > 0 && ch.GroupID != groupID {
+			match = false
+		}
+		if match {
+			deleted++
+		} else {
+			kept = append(kept, ch)
+		}
+	}
+	m.changes = kept
+	if resetBaseline != nil {
+		m.hasSnapshot = true
+		m.fingerprint = resetBaseline.Fingerprint
+		m.entries = append([]SiteCatalogSnapshotEntry(nil), resetBaseline.Entries...)
+	}
+	return deleted, nil
+}
+
+func (m *memorySiteChangeRepo) DeleteChangeByID(_ context.Context, id int64) (bool, error) {
+	for i, ch := range m.changes {
+		if ch.ID == id {
+			m.changes = append(m.changes[:i], m.changes[i+1:]...)
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func scFloatPtr(v float64) *float64 { return &v }
 
 func TestDiffCatalogSnapshots_AddedRemovedAndPriceChanged(t *testing.T) {
@@ -178,4 +223,53 @@ func TestScalePricingForUser_RespectsIndependentRate(t *testing.T) {
 	}
 	unchanged := ScalePricingForUser(indep, 0.5)
 	require.InDelta(t, 0.10, *unchanged.PerRequest, 1e-9)
+}
+
+func TestSiteChangeService_ClearAndDelete(t *testing.T) {
+	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+	repo := &memorySiteChangeRepo{
+		changes: []SiteModelChange{
+			{ID: 1, OccurredAt: now.AddDate(0, 0, -40), GroupID: 1, ModelName: "old-added", ChangeType: SiteChangeTypeAdded},
+			{ID: 2, OccurredAt: now.AddDate(0, 0, -10), GroupID: 1, ModelName: "mid-removed", ChangeType: SiteChangeTypeRemoved},
+			{ID: 3, OccurredAt: now.Add(-time.Hour), GroupID: 2, ModelName: "recent-price", ChangeType: SiteChangeTypePriceChanged},
+		},
+	}
+	svc := NewSiteChangeService(nil, repo)
+	svc.nowFunc = func() time.Time { return now }
+
+	// 1. Delete older than 30 days -> removes ID 1 only.
+	res, err := svc.ClearChanges(context.Background(), SiteChangeCleanupFilter{
+		Mode:       "before",
+		BeforeDays: 30,
+	})
+	require.NoError(t, err)
+	require.Equal(t, int64(1), res.DeletedCount)
+	require.Len(t, repo.changes, 2)
+
+	// 2. Delete by single ID -> removes ID 2.
+	deleted, err := svc.DeleteChangeByID(context.Background(), 2)
+	require.NoError(t, err)
+	require.True(t, deleted)
+	require.Len(t, repo.changes, 1)
+
+	deletedMissing, err := svc.DeleteChangeByID(context.Background(), 999)
+	require.NoError(t, err)
+	require.False(t, deletedMissing)
+
+	// 3. Invalid mode / before_days rejected.
+	_, err = svc.ClearChanges(context.Background(), SiteChangeCleanupFilter{Mode: "before", BeforeDays: 0})
+	require.Error(t, err)
+	_, err = svc.ClearChanges(context.Background(), SiteChangeCleanupFilter{Mode: "invalid"})
+	require.Error(t, err)
+
+	for _, filter := range []SiteChangeCleanupFilter{{}, {BeforeDays: 30}, {Mode: "all"}, {Mode: "all", ConfirmAll: true, BeforeDays: 30}} {
+		_, err = svc.ClearChanges(context.Background(), filter)
+		require.Error(t, err)
+		require.Len(t, repo.changes, 1)
+	}
+	// 4. Clear all remaining.
+	resAll, err := svc.ClearChanges(context.Background(), SiteChangeCleanupFilter{Mode: "all", ConfirmAll: true})
+	require.NoError(t, err)
+	require.Equal(t, int64(1), resAll.DeletedCount)
+	require.Empty(t, repo.changes)
 }

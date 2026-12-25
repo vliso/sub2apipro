@@ -1,0 +1,268 @@
+package provider
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"encoding/pem"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"testing"
+	"time"
+
+	"github.com/Wei-Shaw/sub2api/internal/payment"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func generateTestRSAKeyPair(t *testing.T) (*rsa.PrivateKey, *rsa.PublicKey) {
+	t.Helper()
+	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	return priv, &priv.PublicKey
+}
+
+func encodePKCS8PEM(t *testing.T, priv *rsa.PrivateKey) string {
+	t.Helper()
+	der, err := x509.MarshalPKCS8PrivateKey(priv)
+	require.NoError(t, err)
+	return string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
+}
+
+func encodeRawBase64Pub(t *testing.T, pub *rsa.PublicKey) string {
+	t.Helper()
+	der, err := x509.MarshalPKIXPublicKey(pub)
+	require.NoError(t, err)
+	return base64.StdEncoding.EncodeToString(der)
+}
+
+func TestEasyPayV2KeyFormatsAndFactory(t *testing.T) {
+	merchantPriv, _ := generateTestRSAKeyPair(t)
+	_, platformPub := generateTestRSAKeyPair(t)
+
+	// Supports raw Base64 platform public key (copied directly from merchant panel)
+	// and PKCS#1 raw Base64 private key.
+	pkcs1Raw := base64.StdEncoding.EncodeToString(x509.MarshalPKCS1PrivateKey(merchantPriv))
+	cfg := map[string]string{
+		"pid":               "1140",
+		"privateKey":        pkcs1Raw,
+		"platformPublicKey": encodeRawBase64Pub(t, platformPub),
+		"apiBase":           "https://pay.example.com/api/pay/create",
+		"notifyUrl":         "https://site.example.com/api/v1/payment/webhook/easypay_v2",
+		"returnUrl":         "https://site.example.com/payment/result",
+	}
+
+	prov, err := CreateProvider(payment.TypeEasyPayV2, "2", cfg)
+	require.NoError(t, err)
+	assert.Equal(t, payment.TypeEasyPayV2, prov.ProviderKey())
+
+	ep2 := prov.(*EasyPayV2)
+	assert.Equal(t, "https://pay.example.com", ep2.apiBase())
+}
+
+func TestEasyPayV2CreateQueryVerifyRefundClose(t *testing.T) {
+	merchantPriv, merchantPub := generateTestRSAKeyPair(t)
+	platformPriv, platformPub := generateTestRSAKeyPair(t)
+
+	signAsPlatform := func(resp map[string]string) []byte {
+		sig, err := easyPayV2Sign(resp, platformPriv)
+		require.NoError(t, err)
+		resp["sign"] = sig
+		resp["sign_type"] = "RSA"
+		raw, err := json.Marshal(resp)
+		require.NoError(t, err)
+		return raw
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.NoError(t, r.ParseForm())
+		got := make(map[string]string, len(r.PostForm))
+		for k := range r.PostForm {
+			got[k] = r.PostForm.Get(k)
+		}
+		require.Equal(t, "RSA", got["sign_type"])
+		require.NoError(t, easyPayV2VerifySign(got, merchantPub, got["sign"]))
+		require.NotEmpty(t, got["timestamp"])
+
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/pay/create":
+			assert.Equal(t, "web", got["method"])
+			assert.Equal(t, "pc", got["device"])
+			assert.Equal(t, "wxpay", got["type"])
+			if got["out_trade_no"] == "empty_payment_info" {
+				_, _ = w.Write(signAsPlatform(map[string]string{
+					"code": "0", "trade_no": "empty", "pay_type": "qrcode", "pay_info": "", "timestamp": "1735100001",
+				}))
+				return
+			}
+			_, _ = w.Write(signAsPlatform(map[string]string{
+				"code":      "0",
+				"trade_no":  "EPV2_9001",
+				"pay_type":  "qrcode",
+				"pay_info":  "weixin://wxpay/bizpayurl?pr=TESTV2",
+				"timestamp": "1735100001",
+			}))
+		case "/api/pay/query":
+			_, _ = w.Write(signAsPlatform(map[string]string{
+				"code":         "0",
+				"trade_no":     "EPV2_9001",
+				"out_trade_no": got["out_trade_no"],
+				"status":       "1",
+				"money":        "10.00",
+				"timestamp":    "1735100002",
+			}))
+		case "/api/pay/refund":
+			_, _ = w.Write(signAsPlatform(map[string]string{
+				"code":          "0",
+				"refund_no":     "RF_9001",
+				"out_refund_no": got["out_refund_no"],
+				"trade_no":      "EPV2_9001",
+				"money":         got["money"],
+				"timestamp":     "1735100003",
+			}))
+		case "/api/pay/refundquery":
+			_, _ = w.Write(signAsPlatform(map[string]string{
+				"code":      "0",
+				"refund_no": got["refund_no"],
+				"status":    "1",
+				"timestamp": "1735100004",
+			}))
+		case "/api/pay/close":
+			_, _ = w.Write(signAsPlatform(map[string]string{
+				"code":      "0",
+				"msg":       "ok",
+				"timestamp": "1735100005",
+			}))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	ep, err := NewEasyPayV2("1", map[string]string{
+		"pid":               "1140",
+		"privateKey":        encodePKCS8PEM(t, merchantPriv),
+		"platformPublicKey": encodeRawBase64Pub(t, platformPub),
+		"apiBase":           srv.URL,
+		"notifyUrl":         "https://site.example.com/api/v1/payment/webhook/easypay_v2",
+		"returnUrl":         "https://site.example.com/payment/result",
+	})
+	require.NoError(t, err)
+	ep.nowFunc = func() time.Time { return time.Unix(1735100000, 0) }
+
+	ctx := context.Background()
+
+	// 1. Create API payment (QRCode)
+	createResp, err := ep.CreatePayment(ctx, payment.CreatePaymentRequest{
+		OrderID:     "sub2_20261225ABCD1234",
+		Amount:      "10.00",
+		PaymentType: payment.TypeWxpay,
+		Subject:     "VSVE 10.00 CNY",
+		ClientIP:    "127.0.0.1",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "EPV2_9001", createResp.TradeNo)
+	assert.Equal(t, "weixin://wxpay/bizpayurl?pr=TESTV2", createResp.QRCode)
+
+	_, err = ep.CreatePayment(ctx, payment.CreatePaymentRequest{
+		OrderID: "empty_payment_info", Amount: "10.00", PaymentType: payment.TypeWxpay,
+		Subject: "Empty payment information", ClientIP: "127.0.0.1",
+	})
+	require.ErrorContains(t, err, "missing payment information")
+
+	// 2. Popup redirect payment (/api/pay/submit)
+	ep.config["paymentMode"] = paymentModePopup
+	redirResp, err := ep.CreatePayment(ctx, payment.CreatePaymentRequest{
+		OrderID:     "sub2_20261225ABCD1234",
+		Amount:      "10.00",
+		PaymentType: payment.TypeAlipay,
+		Subject:     "VSVE 10.00 CNY",
+	})
+	require.NoError(t, err)
+	parsedURL, err := url.Parse(redirResp.PayURL)
+	require.NoError(t, err)
+	assert.Equal(t, "/api/pay/submit", parsedURL.Path)
+	assert.Equal(t, "RSA", parsedURL.Query().Get("sign_type"))
+	submitParams := make(map[string]string)
+	for k := range parsedURL.Query() {
+		submitParams[k] = parsedURL.Query().Get(k)
+	}
+	require.NoError(t, easyPayV2VerifySign(submitParams, merchantPub, submitParams["sign"]))
+	ep.config["paymentMode"] = "qrcode"
+
+	// 3. Query order
+	queryResp, err := ep.QueryOrder(ctx, "sub2_20261225ABCD1234")
+	require.NoError(t, err)
+	assert.Equal(t, payment.ProviderStatusPaid, queryResp.Status)
+	assert.Equal(t, 10.0, queryResp.Amount)
+	assert.Equal(t, "EPV2_9001", queryResp.TradeNo)
+
+	// 4. Verify notification (including extra platform extension field per V2 doc)
+	notifyMap := map[string]string{
+		"pid":           "1140",
+		"trade_no":      "EPV2_9001",
+		"out_trade_no":  "sub2_20261225ABCD1234",
+		"api_trade_no":  "420000123456",
+		"type":          "wxpay",
+		"trade_status":  "TRADE_SUCCESS",
+		"money":         "10.00",
+		"buyer":         "openid_123",
+		"ext_new_field": "future_extension_val",
+		"timestamp":     "1735100010",
+	}
+	notifySig, err := easyPayV2Sign(notifyMap, platformPriv)
+	require.NoError(t, err)
+	q := url.Values{}
+	for k, v := range notifyMap {
+		q.Set(k, v)
+	}
+	q.Set("sign", notifySig)
+	q.Set("sign_type", "RSA")
+
+	notif, err := ep.VerifyNotification(ctx, q.Encode(), nil)
+	require.NoError(t, err)
+	assert.Equal(t, payment.NotificationStatusSuccess, notif.Status)
+	assert.Equal(t, "sub2_20261225ABCD1234", notif.OrderID)
+	assert.Equal(t, 10.0, notif.Amount)
+	require.NoError(t, ep.ConfirmNotification(ctx, notif))
+
+	// Tampered notification must fail signature verification
+	q.Set("money", "999.00")
+	_, err = ep.VerifyNotification(ctx, q.Encode(), nil)
+	require.Error(t, err)
+
+	// 5. Refund + QueryRefund + CancelPayment
+	refundResp, err := ep.Refund(ctx, payment.RefundRequest{
+		OrderID: "sub2_20261225ABCD1234",
+		TradeNo: "EPV2_9001",
+		Amount:  "10.00",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "RF_9001", refundResp.RefundID)
+	assert.Equal(t, payment.ProviderStatusSuccess, refundResp.Status)
+
+	rqResp, err := ep.QueryRefund(ctx, payment.RefundQueryRequest{RefundID: "RF_9001"})
+	require.NoError(t, err)
+	assert.Equal(t, payment.ProviderStatusSuccess, rqResp.Status)
+
+	require.NoError(t, ep.CancelPayment(ctx, "sub2_20261225ABCD1234"))
+}
+
+func TestEasyPayV2Amount(t *testing.T) {
+	for _, raw := range []string{"", "invalid", "0", "-1", "0.001", "NaN", "Inf"} {
+		if _, err := easyPayV2Amount(raw, true); err == nil {
+			t.Errorf("accepted %q", raw)
+		}
+	}
+	if got, err := easyPayV2Amount("0.01", true); err != nil || got != 0.01 {
+		t.Fatal(got, err)
+	}
+	if _, err := easyPayV2Amount("", false); err != nil {
+		t.Fatal(err)
+	}
+}

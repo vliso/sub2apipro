@@ -3,8 +3,10 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -33,8 +35,12 @@ func (r siteChangeTestSettingRepo) GetMultiple(_ context.Context, keys []string)
 }
 
 type siteChangeTestRepo struct {
-	result     service.SiteChangeListResult
-	lastFilter *service.SiteChangeListFilter
+	result        service.SiteChangeListResult
+	lastFilter    *service.SiteChangeListFilter
+	deletedCount  int64
+	clearErr      error
+	deleteByIDHit bool
+	lastResetBase bool
 }
 
 func (r *siteChangeTestRepo) GetSnapshot(context.Context) (string, []service.SiteCatalogSnapshotEntry, bool, error) {
@@ -56,6 +62,21 @@ func (r *siteChangeTestRepo) ListChanges(_ context.Context, f service.SiteChange
 		*r.lastFilter = f
 	}
 	return r.result, nil
+}
+
+func (r *siteChangeTestRepo) ClearChanges(
+	_ context.Context,
+	_ *time.Time,
+	_ string,
+	_ int64,
+	resetBaseline *service.SiteCatalogBaseline,
+) (int64, error) {
+	r.lastResetBase = resetBaseline != nil
+	return r.deletedCount, r.clearErr
+}
+
+func (r *siteChangeTestRepo) DeleteChangeByID(_ context.Context, _ int64) (bool, error) {
+	return r.deleteByIDHit, nil
 }
 
 func TestSiteChangeHandler_DisabledReturns404(t *testing.T) {
@@ -205,4 +226,77 @@ func TestSiteChangeHandler_RefreshQueryRestrictedToAdmin(t *testing.T) {
 	h.List(c)
 	require.Equal(t, http.StatusOK, w.Code)
 	require.True(t, captured.ForceRefresh)
+}
+
+func TestSiteChangeHandler_ClearAndDeleteByID(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	plazaSvc := service.NewModelPlazaService(plazaVaryChannelRepo{}, plazaVaryGroupRepo{}, nil, nil, nil)
+	repo := &siteChangeTestRepo{deletedCount: 12, deleteByIDHit: true}
+	changeSvc := service.NewSiteChangeService(plazaSvc, repo)
+	h := NewSiteChangeHandler(changeSvc, nil, nil)
+
+	// Clear all with baseline reset
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	body := bytes.NewBufferString(`{"mode":"all","confirm_all":true,"reset_baseline":true}`)
+	c.Request = httptest.NewRequest(http.MethodDelete, "/api/v1/admin/site-changes", body)
+	c.Request.Header.Set("Content-Type", "application/json")
+	h.Clear(c)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.True(t, repo.lastResetBase)
+
+	var clearResp struct {
+		Code int `json:"code"`
+		Data struct {
+			DeletedCount  int64 `json:"deleted_count"`
+			BaselineReset bool  `json:"baseline_reset"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &clearResp))
+	require.Equal(t, 0, clearResp.Code)
+	require.Equal(t, int64(12), clearResp.Data.DeletedCount)
+	require.True(t, clearResp.Data.BaselineReset)
+
+	// DeleteByID found
+	w2 := httptest.NewRecorder()
+	c2, _ := gin.CreateTestContext(w2)
+	c2.Params = gin.Params{{Key: "id", Value: "42"}}
+	c2.Request = httptest.NewRequest(http.MethodDelete, "/api/v1/admin/site-changes/42", nil)
+	h.DeleteByID(c2)
+	require.Equal(t, http.StatusOK, w2.Code, w2.Body.String())
+
+	// DeleteByID not found
+	repo.deleteByIDHit = false
+	w3 := httptest.NewRecorder()
+	c3, _ := gin.CreateTestContext(w3)
+	c3.Params = gin.Params{{Key: "id", Value: "99"}}
+	c3.Request = httptest.NewRequest(http.MethodDelete, "/api/v1/admin/site-changes/99", nil)
+	h.DeleteByID(c3)
+	require.Equal(t, http.StatusNotFound, w3.Code)
+}
+
+func TestSiteChangeClearStrictFilters(t *testing.T) {
+	repo := &siteChangeTestRepo{}
+	h := NewSiteChangeHandler(service.NewSiteChangeService(nil, repo), nil, nil)
+	for _, tc := range []struct {
+		query, body string
+		status      int
+	}{
+		{"", "", 400}, {"", "{}", 400}, {"", `{"before_days":30}`, 400},
+		{"?mode=all&confirm_all=true&group_id=abc", "", 400},
+		{"?mode=all&mode=before", "", 400}, {"?mode=before&before_days=30", "", 200},
+		{"?mode=all&change_type=added", "", 200},
+		{"?mode=all&confirm_all=true", "{}", 400},
+		{"?mode=all&confirm_all=true", "", 500},
+	} {
+		if tc.status == 500 {
+			repo.clearErr = errors.New("repository failure")
+		}
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodDelete, "/admin/site-changes"+tc.query, bytes.NewBufferString(tc.body))
+		h.Clear(c)
+		require.Equal(t, tc.status, w.Code, w.Body.String())
+		require.NotContains(t, w.Body.String(), "repository failure")
+	}
 }

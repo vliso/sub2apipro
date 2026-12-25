@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"entgo.io/ent/dialect/sql"
 	dbent "github.com/Wei-Shaw/sub2api/ent"
 	"github.com/Wei-Shaw/sub2api/ent/paymentorder"
 	"github.com/Wei-Shaw/sub2api/internal/payment"
@@ -55,7 +57,14 @@ func (s *PaymentService) CreateOrder(ctx context.Context, req CreateOrderRequest
 	}
 	feeRate := cfg.RechargeFeeRate
 	methodCurrency := payment.DefaultPaymentCurrency
-	if s.configService != nil {
+	var sel *payment.InstanceSelection
+	if req.ProviderInstanceID > 0 {
+		sel, err = s.selectPinnedCreateOrderInstance(ctx, req)
+		if err != nil {
+			return nil, err
+		}
+		methodCurrency = paymentProviderConfigCurrency(sel.ProviderKey, sel.Config)
+	} else if s.configService != nil {
 		methodCurrency, err = s.configService.ValidateMethodCurrencyConsistency(ctx, req.PaymentType)
 		if err != nil {
 			return nil, err
@@ -78,7 +87,9 @@ func (s *PaymentService) CreateOrder(ctx context.Context, req CreateOrderRequest
 	if err != nil {
 		return nil, err
 	}
-	sel, err := s.selectCreateOrderInstance(ctx, req, cfg, payAmount)
+	if sel == nil {
+		sel, err = s.selectCreateOrderInstance(ctx, req, cfg, payAmount)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -165,6 +176,9 @@ func (s *PaymentService) createOrderInTx(ctx context.Context, req CreateOrderReq
 		return nil, fmt.Errorf("begin transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := checkOrderProviderLimits(ctx, tx, req, sel, payAmount); err != nil {
+		return nil, err
+	}
 	if err := s.checkPendingLimit(ctx, tx, req.UserID, cfg.MaxPendingOrders); err != nil {
 		return nil, err
 	}
@@ -250,6 +264,83 @@ func (s *PaymentService) allocateOutTradeNo(ctx context.Context, tx *dbent.Tx) (
 	return "", fmt.Errorf("generate unique out_trade_no: exhausted %d attempts", maxAttempts)
 }
 
+// Serialize all allocation paths on the provider row, including automatic
+// routing. The lock stays held through the pending order insert and commit.
+func checkOrderProviderLimits(ctx context.Context, tx *dbent.Tx, req CreateOrderRequest, sel *payment.InstanceSelection, payAmount float64) error {
+	if sel == nil || sel.InstanceID == "" {
+		if req.ProviderInstanceID > 0 {
+			return infraerrors.BadRequest("INVALID_PAYMENT_PROVIDER", "payment provider required")
+		}
+		return nil
+	}
+	id, err := strconv.ParseInt(sel.InstanceID, 10, 64)
+	if err != nil || id <= 0 || (req.ProviderInstanceID > 0 && id != req.ProviderInstanceID) {
+		return infraerrors.BadRequest("INVALID_PAYMENT_PROVIDER", "invalid provider selection")
+	}
+	inst, err := lockPaymentProvider(ctx, tx, id)
+	if err != nil {
+		return fmt.Errorf("lock selected provider: %w", err)
+	}
+	if !inst.Enabled || inst.ProviderKey != sel.ProviderKey || (!sel.UpdatedAt.IsZero() && !inst.UpdatedAt.Equal(sel.UpdatedAt)) {
+		return infraerrors.Conflict("PAYMENT_PROVIDER_CHANGED", "payment provider changed, please refresh")
+	}
+	limits, err := parseInstanceLimits(inst.Limits)
+	if err != nil {
+		return err
+	}
+	cl := checkoutLimits(limits, req.PaymentType)
+	if (cl.SingleMin > 0 && payAmount < cl.SingleMin) || (cl.SingleMax > 0 && payAmount > cl.SingleMax) {
+		return infraerrors.BadRequest("INVALID_AMOUNT", "amount outside provider limits")
+	}
+	if cl.DailyLimit <= 0 {
+		return nil
+	}
+	var used []struct {
+		Total decimal.Decimal `json:"total"`
+	}
+	err = tx.PaymentOrder.Query().Where(
+		paymentorder.ProviderInstanceIDEQ(sel.InstanceID),
+		paymentorder.PaymentTypeEQ(req.PaymentType),
+		paymentorder.StatusIn(OrderStatusPending, OrderStatusPaid, OrderStatusCompleted, OrderStatusRecharging),
+		paymentorder.CreatedAtGTE(psStartOfDayUTC(time.Now())),
+	).Aggregate(func(q *sql.Selector) string {
+		return sql.As("COALESCE("+sql.Sum(q.C(paymentorder.FieldPayAmount))+", 0)", "total")
+	}).Scan(ctx, &used)
+	if err != nil {
+		return fmt.Errorf("sum provider daily usage: %w", err)
+	}
+	if len(used) != 1 {
+		return fmt.Errorf("missing provider daily usage")
+	}
+	if used[0].Total.Add(decimal.NewFromFloat(payAmount)).GreaterThan(decimal.NewFromFloat(cl.DailyLimit)) {
+		return infraerrors.TooManyRequests("NO_AVAILABLE_INSTANCE", "no_available_instance")
+	}
+	return nil
+}
+
+func parseInstanceLimits(raw string) (payment.InstanceLimits, error) {
+	var limits payment.InstanceLimits
+	if raw != "" {
+		if err := json.Unmarshal([]byte(raw), &limits); err != nil {
+			return nil, fmt.Errorf("invalid provider limits: %w", err)
+		}
+	}
+	return limits, nil
+}
+
+func checkoutLimits(limits payment.InstanceLimits, method string) payment.ChannelLimits {
+	if cl, ok := limits[method]; ok {
+		return cl
+	}
+	switch method {
+	case payment.TypeAlipay:
+		return limits[payment.TypeAlipayDirect]
+	case payment.TypeWxpay:
+		return limits[payment.TypeWxpayDirect]
+	}
+	return payment.ChannelLimits{}
+}
+
 func (s *PaymentService) checkPendingLimit(ctx context.Context, tx *dbent.Tx, userID int64, max int) error {
 	if max <= 0 {
 		max = defaultMaxPendingOrders
@@ -302,7 +393,7 @@ func buildPaymentOrderProviderSnapshot(sel *payment.InstanceSelection, req Creat
 			snapshot["merchant_app_id"] = merchantAppID
 		}
 	}
-	if providerKey == payment.TypeEasyPay {
+	if providerKey == payment.TypeEasyPay || providerKey == payment.TypeEasyPayV2 {
 		if merchantID := strings.TrimSpace(sel.Config["pid"]); merchantID != "" {
 			snapshot["merchant_id"] = merchantID
 		}
@@ -371,6 +462,56 @@ func (s *PaymentService) selectCreateOrderInstance(ctx context.Context, req Crea
 		return nil, infraerrors.TooManyRequests("NO_AVAILABLE_INSTANCE", "no_available_instance")
 	}
 	return sel, nil
+}
+
+func (s *PaymentService) selectPinnedCreateOrderInstance(ctx context.Context, req CreateOrderRequest) (*payment.InstanceSelection, error) {
+	if s.entClient == nil || s.configService == nil {
+		return nil, infraerrors.ServiceUnavailable("PAYMENT_GATEWAY_ERROR", "method_not_configured")
+	}
+	inst, err := s.entClient.PaymentProviderInstance.Get(ctx, req.ProviderInstanceID)
+	if err != nil || inst == nil || !inst.Enabled {
+		return nil, infraerrors.ServiceUnavailable("PAYMENT_GATEWAY_ERROR", "method_not_configured").
+			WithMetadata(map[string]string{"payment_type": req.PaymentType})
+	}
+	supported := false
+	if req.PaymentType == payment.TypeStripe {
+		supported = inst.ProviderKey == payment.TypeStripe
+	} else {
+		supported = payment.InstanceSupportsType(inst.SupportedTypes, req.PaymentType)
+	}
+	if !supported {
+		return nil, infraerrors.BadRequest("INVALID_PAYMENT_TYPE", "selected payment provider does not support this payment method").
+			WithMetadata(map[string]string{"payment_type": req.PaymentType})
+	}
+
+	if req.PaymentType == payment.TypeWxpay || req.PaymentType == payment.TypeAlipay {
+		key, err := s.configService.resolveVisibleMethodSourceProviderKey(ctx, req.PaymentType)
+		if err != nil {
+			return nil, err
+		}
+		if key != "" && !matchesVisibleMethodProviderKey(inst.ProviderKey, key) {
+			return nil, infraerrors.BadRequest("INVALID_PAYMENT_TYPE", "selected payment source is no longer available")
+		}
+	}
+	cfgMap, err := s.configService.decryptConfig(inst.Config)
+	if err != nil {
+		return nil, fmt.Errorf("decrypt pinned provider instance %d config: %w", inst.ID, err)
+	}
+	if cfgMap == nil {
+		cfgMap = map[string]string{}
+	}
+	if inst.PaymentMode != "" {
+		cfgMap["paymentMode"] = inst.PaymentMode
+	}
+
+	return &payment.InstanceSelection{
+		InstanceID:     strconv.FormatInt(int64(inst.ID), 10),
+		UpdatedAt:      inst.UpdatedAt,
+		ProviderKey:    inst.ProviderKey,
+		Config:         cfgMap,
+		SupportedTypes: inst.SupportedTypes,
+		PaymentMode:    inst.PaymentMode,
+	}, nil
 }
 
 func (s *PaymentService) prepareCreateOrderSelectionContext(ctx context.Context, req CreateOrderRequest) (context.Context, error) {
@@ -774,6 +915,9 @@ func buildWeChatPaymentOAuthStartURL(req CreateOrderRequest, scope string) (stri
 	}
 	q := u.Query()
 	q.Set("payment_type", strings.TrimSpace(req.PaymentType))
+	if req.ProviderInstanceID > 0 {
+		q.Set("provider_instance_id", strconv.FormatInt(req.ProviderInstanceID, 10))
+	}
 	if req.Amount > 0 {
 		q.Set("amount", strconv.FormatFloat(req.Amount, 'f', -1, 64))
 	}

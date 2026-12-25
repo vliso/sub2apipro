@@ -62,7 +62,7 @@
               <div
                 v-for="entry in groupCard.entries"
                 :key="entry.id"
-                class="transition-colors hover:bg-[var(--vsve-kumo-elevated)]/45"
+                class="group transition-colors hover:bg-[var(--vsve-kumo-elevated)]/45"
                 :class="compact ? 'px-3.5 py-2.5' : 'px-4 py-3'"
               >
                 <div class="flex items-start gap-3">
@@ -169,6 +169,19 @@
                       </div>
                     </div>
                   </div>
+
+                  <!-- Admin-only Single Record Delete Action -->
+                  <button
+                    v-if="canDelete"
+                    type="button"
+                    class="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-gray-400 opacity-70 transition-all hover:bg-red-50 hover:text-red-600 focus-visible:opacity-100 group-hover:opacity-100 disabled:cursor-not-allowed disabled:opacity-40 dark:text-dark-400 dark:hover:bg-red-950/40 dark:hover:text-red-400"
+                    :disabled="deletingId === entry.id"
+                    :title="t('siteChanges.cleanup.deleteSingle')"
+                    :aria-label="t('siteChanges.cleanup.deleteSingle')"
+                    @click="emit('delete', entry)"
+                  >
+                    <Icon name="trash" size="xs" />
+                  </button>
                 </div>
               </div>
             </div>
@@ -193,13 +206,21 @@ const props = withDefaults(
     loading?: boolean
     compact?: boolean
     hasFilter?: boolean
+    canDelete?: boolean
+    deletingId?: number | null
   }>(),
   {
     loading: false,
     compact: false,
     hasFilter: false,
+    canDelete: false,
+    deletingId: null,
   }
 )
+
+const emit = defineEmits<{
+  delete: [item: SiteModelChange]
+}>()
 
 const { t } = useI18n()
 const copiedModel = ref<string | null>(null)

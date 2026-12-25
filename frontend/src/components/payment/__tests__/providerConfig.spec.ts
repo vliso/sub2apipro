@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest'
 import {
   PAYMENT_CURRENCY_OPTIONS,
   PROVIDER_CONFIG_FIELDS,
+  WEBHOOK_PATHS,
   isBuiltInAlipayMethod,
   isBuiltInWxpayMethod,
+  isEasyPayProviderKey,
   parseEasyPayCustomMethods,
   serializeEasyPayCustomMethods,
 } from '@/components/payment/providerConfig'
@@ -91,5 +93,21 @@ describe('built-in payment method helpers', () => {
     expect(isBuiltInWxpayMethod('wxpay')).toBe(true)
     expect(isBuiltInWxpayMethod('wxpay_direct')).toBe(true)
     expect(isBuiltInWxpayMethod('card_wxpay')).toBe(false)
+  })
+})
+
+describe('PROVIDER_CONFIG_FIELDS.easypay_v2', () => {
+  it('defines RSA credentials, optional channel IDs, and V2 webhook path', () => {
+    expect(isEasyPayProviderKey('easypay')).toBe(true)
+    expect(isEasyPayProviderKey('easypay_v2')).toBe(true)
+    expect(isEasyPayProviderKey('alipay')).toBe(false)
+
+    expect(findField('easypay_v2', 'pid')?.optional).toBeFalsy()
+    expect(findField('easypay_v2', 'apiBase')?.optional).toBeFalsy()
+    expect(findField('easypay_v2', 'privateKey')?.sensitive).toBe(true)
+    expect(findField('easypay_v2', 'platformPublicKey')?.sensitive).toBe(false)
+    expect(findField('easypay_v2', 'channelIdAlipay')?.optional).toBe(true)
+    expect(findField('easypay_v2', 'channelIdWxpay')?.optional).toBe(true)
+    expect(WEBHOOK_PATHS.easypay_v2).toBe('/api/v1/payment/webhook/easypay_v2')
   })
 })

@@ -55,16 +55,17 @@ type ResumeTokenClaims struct {
 }
 
 type WeChatPaymentResumeClaims struct {
-	TokenType   string `json:"tk,omitempty"`
-	OpenID      string `json:"openid"`
-	PaymentType string `json:"pt,omitempty"`
-	Amount      string `json:"amt,omitempty"`
-	OrderType   string `json:"ot,omitempty"`
-	PlanID      int64  `json:"pid,omitempty"`
-	RedirectTo  string `json:"rd,omitempty"`
-	Scope       string `json:"scp,omitempty"`
-	IssuedAt    int64  `json:"iat"`
-	ExpiresAt   int64  `json:"exp,omitempty"`
+	ProviderInstanceID int64  `json:"pi,omitempty"`
+	TokenType          string `json:"tk,omitempty"`
+	OpenID             string `json:"openid"`
+	PaymentType        string `json:"pt,omitempty"`
+	Amount             string `json:"amt,omitempty"`
+	OrderType          string `json:"ot,omitempty"`
+	PlanID             int64  `json:"pid,omitempty"`
+	RedirectTo         string `json:"rd,omitempty"`
+	Scope              string `json:"scp,omitempty"`
+	IssuedAt           int64  `json:"iat"`
+	ExpiresAt          int64  `json:"exp,omitempty"`
 }
 
 type PaymentResumeService struct {
@@ -154,14 +155,14 @@ func NormalizeVisibleMethodSource(method, source string) string {
 		switch strings.TrimSpace(strings.ToLower(source)) {
 		case VisibleMethodSourceOfficialAlipay, payment.TypeAlipay, payment.TypeAlipayDirect, "official":
 			return VisibleMethodSourceOfficialAlipay
-		case VisibleMethodSourceEasyPayAlipay, payment.TypeEasyPay:
+		case VisibleMethodSourceEasyPayAlipay, payment.TypeEasyPay, payment.TypeEasyPayV2:
 			return VisibleMethodSourceEasyPayAlipay
 		}
 	case payment.TypeWxpay:
 		switch strings.TrimSpace(strings.ToLower(source)) {
 		case VisibleMethodSourceOfficialWechat, payment.TypeWxpay, payment.TypeWxpayDirect, "wechat", "official":
 			return VisibleMethodSourceOfficialWechat
-		case VisibleMethodSourceEasyPayWechat, payment.TypeEasyPay:
+		case VisibleMethodSourceEasyPayWechat, payment.TypeEasyPay, payment.TypeEasyPayV2:
 			return VisibleMethodSourceEasyPayWechat
 		}
 	}

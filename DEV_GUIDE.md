@@ -148,6 +148,8 @@ go run github.com/google/wire/cmd/wire ./cmd/server
 4. **备份、恢复与数据目录红线**
    - `BackupService` 读取 S3 设置时仅将 `ErrSettingNotFound` 视为未配置，其他读取错误必须向上返回；部分填写 S3 字段时必须返回 `BACKUP_S3_CONFIG_INCOMPLETE`，不得静默回退本地备份。
    - PostgreSQL 恢复命令必须保留 `--single-transaction -v ON_ERROR_STOP=1`；数据目录统一通过 `config.GetDataDir()` 获取，不要各处手写 `/app/data` 探测逻辑。
+   - 恢复旧快照后保留未登记的本地归档。仅补登记恢复前已知、仍在磁盘且大小匹配的完整备份。自动回收临时文件必须同时核对中断任务 ID 和文件年龄，无法确认归属时保留。
+   - 站内变动清理必须指定 `mode`。按天清理使用 `before` 和 1～3650 的 `before_days`。不限定分组和类型的全量清理需要 `mode=all` 和 `confirm_all=true`。请求体与查询参数只能选用一种，基线重置另行指定。
 5. **后台排序 API 约定**
    - 账号列表排序走 `PUT /api/v1/admin/accounts/sort-order`（维护 `accounts.sort_order`，严禁修改不可变主键 `accounts.id`）；分组、用户、渠道、代理列表统一走 `PUT /api/v1/admin/{groups|users|channels|proxies}/display-order`。不要重新引入已删除的 `PUT /api/v1/admin/groups/sort-order` 或分组独立排序弹窗。
 6. **视觉与风格红线**
@@ -155,5 +157,9 @@ go run github.com/google/wire/cmd/wire ./cmd/server
    - 门户页保持平滑极细实线分割，不要重新引入 `border-dashed` 锯齿虚线或外框小方框锚点。
 7. **支付与测试兼容性**
    - 修改 `PaymentView.vue`、`SettingsView.vue`、`KeysView.vue`、`ProfileInfoCard.vue` 等核心页面后，务必执行 `make test-frontend-critical` 确认全部关键测试通过。
+   - 支付实例主键不可回收，页面序号按排序计算。进行中订单阻止删除，已有历史订单时停用实例，退款继续读取原绑定。不得把旧的 `archived:` 引用直接指派给新实例。
+   - 充值单笔上限按候选渠道币种、折扣及手续费后的实付金额计算。日额度按实例、支付方式和 UTC 自然日统计，自动与指定渠道都要在创建订单的同一事务中锁定实例、复核额度。微信授权前后保持同一实例，渠道失效时重新选择。
+   - 新写入的非空支付配置需要固定的 `TOTP_ENCRYPTION_KEY`。旧 JSON 在下次保存配置时迁移，恢复数据库需保留对应密钥。宝塔单卷部署默认由入口脚本将自动生成的密钥持久化至 `/data/app/.secrets`。若显式设置了环境变量，应分别备份实际生效的密钥，勿写入仓库或日志。
+   - 执行 `TestProviderLimitConcurrentPostgres` 时用 `SCOPED_ADMIN_TEST_DSN` 指向可创建隔离 schema 的本地 PostgreSQL 测试库。未设置时该测试会跳过。发布前确认测试输出包含通过记录。
 8. **避免提交临时构建产物**
    - 服务端二进制统一输出到 `backend/bin/sub2apipro`，勿在 `backend/` 根目录遗留临时编译文件（如 `backend/server`）或旧命名产物（如 `backend/bin/sub2api*`）。

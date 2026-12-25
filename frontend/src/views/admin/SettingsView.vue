@@ -7870,7 +7870,7 @@
               <Toggle v-model="form.model_plaza_require_auth" />
             </div>
 
-            <div v-if="form.model_plaza_enabled" class="flex items-center justify-between">
+            <div v-if="form.model_plaza_enabled" class="flex items-center justify-between gap-4">
               <div>
                 <label class="text-sm font-medium text-gray-700 dark:text-gray-300">
                   {{ t('admin.settings.features.modelPlaza.siteChanges') }}
@@ -7879,7 +7879,18 @@
                   {{ t('admin.settings.features.modelPlaza.siteChangesHint') }}
                 </p>
               </div>
-              <Toggle v-model="form.site_changes_enabled" />
+              <div class="flex shrink-0 items-center gap-3">
+                <button
+                  v-if="form.site_changes_enabled"
+                  type="button"
+                  class="btn btn-secondary btn-sm text-red-600 hover:border-red-300 hover:bg-red-50 dark:text-red-400 dark:hover:border-red-800/60 dark:hover:bg-red-950/30"
+                  :disabled="clearingSiteChanges"
+                  @click="showClearSiteChangesDialog = true"
+                >
+                  {{ t('admin.settings.features.modelPlaza.clearSiteChanges') }}
+                </button>
+                <Toggle v-model="form.site_changes_enabled" />
+              </div>
             </div>
 
             <div v-if="form.model_plaza_enabled">
@@ -9440,6 +9451,15 @@
         @cancel="showDeleteProviderDialog = false"
       />
       <ConfirmDialog
+        :show="showClearSiteChangesDialog"
+        :title="t('admin.settings.features.modelPlaza.clearSiteChanges')"
+        :message="t('admin.settings.features.modelPlaza.clearSiteChangesConfirm')"
+        :confirm-text="t('common.delete')"
+        danger
+        @confirm="handleClearSiteChangesFromSettings"
+        @cancel="showClearSiteChangesDialog = false"
+      />
+      <ConfirmDialog
         :show="affiliateConfirmDialog.show"
         :title="affiliateConfirmDialog.title"
         :message="affiliateConfirmDialog.message"
@@ -9543,11 +9563,12 @@ import {
 import AdminAccessKeysSettings from "@/components/admin/settings/AdminAccessKeysSettings.vue";
 import TotpStepUpDialog from "@/components/auth/TotpStepUpDialog.vue";
 import { affiliatesAPI, type AffiliateAdminEntry, type SimpleUser as AffiliateSimpleUser } from "@/api/admin/affiliates";
+import { clearSiteChanges } from "@/api/siteChanges";
+import { syncSiteChangesSummary } from "@/composables/useSiteChangesState";
 import { extractApiErrorMessage, extractI18nErrorMessage } from "@/utils/apiError";
 import { formatBalanceRechargeMultiplier } from "@/utils/rechargeBonus";
 import { useAppStore } from "@/stores";
 import { useAdminSettingsStore } from "@/stores/adminSettings";
-import { normalizeVisibleMethod } from "@/components/payment/paymentFlow";
 import {
   isRegistrationEmailSuffixDomainValid,
   normalizeRegistrationEmailSuffixDomain,
@@ -13166,6 +13187,7 @@ async function saveBetaPolicySettings() {
 
 const allPaymentTypes = computed(() => [
   { value: "easypay", label: t("payment.methods.easypay") },
+  { value: "easypay_v2", label: t("payment.methods.easypay_v2") },
   { value: "alipay", label: t("payment.methods.alipay") },
   { value: "wxpay", label: t("payment.methods.wxpay") },
   { value: "stripe", label: t("payment.methods.stripe") },
@@ -13215,6 +13237,23 @@ const providerSaving = ref(false);
 const providers = ref<ProviderInstance[]>([]);
 const showProviderDialog = ref(false);
 const showDeleteProviderDialog = ref(false);
+const showClearSiteChangesDialog = ref(false);
+const clearingSiteChanges = ref(false);
+
+async function handleClearSiteChangesFromSettings() {
+  if (clearingSiteChanges.value) return;
+  clearingSiteChanges.value = true;
+  showClearSiteChangesDialog.value = false;
+  try {
+    const res = await clearSiteChanges({ mode: "all", confirm_all: true, reset_baseline: true });
+    syncSiteChangesSummary(null, { all: 0, added: 0, removed: 0, price_changed: 0 });
+    appStore.showSuccess(t("siteChanges.cleanup.success", { count: res.deleted_count }));
+  } catch (err: unknown) {
+    appStore.showError(extractApiErrorMessage(err, t("siteChanges.cleanup.failed")));
+  } finally {
+    clearingSiteChanges.value = false;
+  }
+}
 const editingProvider = ref<ProviderInstance | null>(null);
 const deletingProviderId = ref<number | null>(null);
 const providerDialogRef = ref<InstanceType<
@@ -13223,6 +13262,7 @@ const providerDialogRef = ref<InstanceType<
 
 const providerKeyOptions = computed(() => [
   { value: "easypay", label: t("admin.settings.payment.providerEasypay") },
+  { value: "easypay_v2", label: t("admin.settings.payment.providerEasypayV2") },
   { value: "alipay", label: t("admin.settings.payment.providerAlipay") },
   { value: "wxpay", label: t("admin.settings.payment.providerWxpay") },
   { value: "stripe", label: t("admin.settings.payment.providerStripe") },
@@ -13265,95 +13305,6 @@ const cancelRateLimitModeOptions = computed(() => [
   },
 ]);
 
-type ProviderEnablementCandidate = Pick<
-  ProviderInstance,
-  "id" | "provider_key" | "supported_types" | "enabled" | "name"
->;
-
-function getProviderVisibleMethods(
-  provider: ProviderEnablementCandidate,
-): Array<"alipay" | "wxpay"> {
-  if (!provider.enabled) {
-    return [];
-  }
-
-  const supportedTypes = Array.isArray(provider.supported_types)
-    ? provider.supported_types
-    : [];
-  const methods = new Set<"alipay" | "wxpay">();
-  const addMethod = (type: string) => {
-    const method = normalizeVisibleMethod(type);
-    if (method === "alipay" || method === "wxpay") {
-      methods.add(method);
-    }
-  };
-
-  if (provider.provider_key === "alipay") {
-    if (supportedTypes.length === 0) {
-      methods.add("alipay");
-    } else {
-      supportedTypes.forEach((type) => {
-        if (normalizeVisibleMethod(type) === "alipay") {
-          methods.add("alipay");
-        }
-      });
-    }
-  } else if (provider.provider_key === "wxpay") {
-    if (supportedTypes.length === 0) {
-      methods.add("wxpay");
-    } else {
-      supportedTypes.forEach((type) => {
-        if (normalizeVisibleMethod(type) === "wxpay") {
-          methods.add("wxpay");
-        }
-      });
-    }
-  } else if (provider.provider_key === "easypay") {
-    supportedTypes.forEach(addMethod);
-  }
-
-  return Array.from(methods);
-}
-
-function findProviderEnablementConflict(
-  candidate: ProviderEnablementCandidate,
-): { method: "alipay" | "wxpay"; conflicting: ProviderInstance } | null {
-  const claimedMethods = getProviderVisibleMethods(candidate);
-  if (claimedMethods.length === 0) {
-    return null;
-  }
-
-  for (const other of providers.value) {
-    if (other.id === candidate.id || !other.enabled) {
-      continue;
-    }
-
-    const otherMethods = getProviderVisibleMethods(other);
-    const matchedMethod = claimedMethods.find((method) =>
-      otherMethods.includes(method),
-    );
-    if (matchedMethod) {
-      return {
-        method: matchedMethod,
-        conflicting: other,
-      };
-    }
-  }
-
-  return null;
-}
-
-function showProviderEnablementConflict(
-  conflict: { method: "alipay" | "wxpay"; conflicting: ProviderInstance },
-) {
-  appStore.showError(
-    t("admin.settings.payment.enableConflict", {
-      method: t(`payment.methods.${conflict.method}`),
-      provider: conflict.conflicting.name,
-    }),
-  );
-}
-
 async function loadProviders() {
   providersLoading.value = true;
   try {
@@ -13391,25 +13342,13 @@ function openEditProvider(provider: ProviderInstance) {
 async function handleSaveProvider(payload: Partial<ProviderInstance>) {
   providerSaving.value = true;
   try {
-    const candidate: ProviderEnablementCandidate = {
-      id: editingProvider.value?.id ?? 0,
-      provider_key:
-        payload.provider_key ?? editingProvider.value?.provider_key ?? "",
-      supported_types:
-        payload.supported_types ?? editingProvider.value?.supported_types ?? [],
-      enabled: payload.enabled ?? editingProvider.value?.enabled ?? false,
-      name: payload.name ?? editingProvider.value?.name ?? "",
-    };
-    const conflict = findProviderEnablementConflict(candidate);
-    if (conflict) {
-      showProviderEnablementConflict(conflict);
-      return;
-    }
-
     if (editingProvider.value) {
       await adminAPI.payment.updateProvider(editingProvider.value.id, payload);
     } else {
-      await adminAPI.payment.createProvider(payload);
+      await adminAPI.payment.createProvider({
+        ...payload,
+        sort_order: providers.value.length,
+      });
     }
     showProviderDialog.value = false;
     // Reload full list (API returns decrypted/formatted data with correct sort order)
@@ -13432,20 +13371,6 @@ async function handleToggleField(
   else if (field === "refund_enabled") newValue = !provider.refund_enabled;
   else newValue = !provider.allow_user_refund;
 
-  if (field === "enabled" && newValue) {
-    const conflict = findProviderEnablementConflict({
-      id: provider.id,
-      provider_key: provider.provider_key,
-      supported_types: provider.supported_types,
-      enabled: true,
-      name: provider.name,
-    });
-    if (conflict) {
-      showProviderEnablementConflict(conflict);
-      return;
-    }
-  }
-
   const payload: Record<string, boolean> = { [field]: newValue };
   // Cascade: turning off refund_enabled also turns off allow_user_refund
   if (field === "refund_enabled" && !newValue) {
@@ -13466,17 +13391,6 @@ async function handleToggleType(provider: ProviderInstance, type: string) {
   const updated = currentTypes.includes(type)
     ? currentTypes.filter((t) => t !== type)
     : [...currentTypes, type];
-  const conflict = findProviderEnablementConflict({
-    id: provider.id,
-    provider_key: provider.provider_key,
-    supported_types: updated,
-    enabled: provider.enabled,
-    name: provider.name,
-  });
-  if (conflict) {
-    showProviderEnablementConflict(conflict);
-    return;
-  }
   try {
     await adminAPI.payment.updateProvider(provider.id, {
       supported_types: updated,
@@ -13514,7 +13428,7 @@ async function handleDeleteProvider() {
   if (!deletingProviderId.value) return;
   try {
     await adminAPI.payment.deleteProvider(deletingProviderId.value);
-    appStore.showSuccess(t("common.deleted"));
+    appStore.showSuccess(t("common.success"));
     showDeleteProviderDialog.value = false;
     loadProviders();
   } catch (err: unknown) {

@@ -460,6 +460,17 @@ func TestGetAvailableMethodLimitsUsesConfiguredVisibleMethodSource(t *testing.T)
 				t.Fatalf("GetAvailableMethodLimits returned error: %v", err)
 			}
 
+			var alipayCards int
+			for _, opt := range resp.MethodOptions {
+				if opt.PaymentType != payment.TypeAlipay {
+					continue
+				}
+				alipayCards++
+				require.True(t, opt.Available)
+				require.Equal(t, tt.wantAlipaySingleMin, opt.SingleMin)
+				require.Equal(t, tt.wantAlipaySingleMax, opt.SingleMax)
+			}
+			require.Equal(t, 1, alipayCards)
 			alipayLimits, ok := resp.Methods[payment.TypeAlipay]
 			if !ok {
 				t.Fatalf("expected alipay limits to remain visible, got %v", resp.Methods)

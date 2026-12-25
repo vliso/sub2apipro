@@ -4,10 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"regexp"
 	"strconv"
 	"strings"
+
+	"entgo.io/ent/dialect"
 
 	dbent "github.com/Wei-Shaw/sub2api/ent"
 	"github.com/Wei-Shaw/sub2api/ent/paymentorder"
@@ -32,7 +33,7 @@ func (s *PaymentConfigService) validateProviderConfig(providerKey string, config
 // --- Provider Instance CRUD ---
 
 func (s *PaymentConfigService) ListProviderInstances(ctx context.Context) ([]*dbent.PaymentProviderInstance, error) {
-	return s.entClient.PaymentProviderInstance.Query().Order(paymentproviderinstance.BySortOrder()).All(ctx)
+	return s.entClient.PaymentProviderInstance.Query().Order(paymentproviderinstance.BySortOrder(), paymentproviderinstance.ByID()).All(ctx)
 }
 
 // ProviderInstanceResponse is the API response for a provider instance.
@@ -53,7 +54,7 @@ type ProviderInstanceResponse struct {
 // ListProviderInstancesWithConfig returns provider instances with decrypted config.
 func (s *PaymentConfigService) ListProviderInstancesWithConfig(ctx context.Context) ([]ProviderInstanceResponse, error) {
 	instances, err := s.entClient.PaymentProviderInstance.Query().
-		Order(paymentproviderinstance.BySortOrder()).All(ctx)
+		Order(paymentproviderinstance.BySortOrder(), paymentproviderinstance.ByID()).All(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -112,6 +113,7 @@ var pendingOrderStatuses = []string{
 // stripe publishableKey) are returned in plaintext by the admin GET API.
 var providerSensitiveConfigFields = map[string]map[string]struct{}{
 	payment.TypeEasyPay:   {"pkey": {}},
+	payment.TypeEasyPayV2: {"privatekey": {}},
 	payment.TypeAlipay:    {"privatekey": {}, "publickey": {}, "alipaypublickey": {}},
 	payment.TypeWxpay:     {"privatekey": {}, "apiv3key": {}, "publickey": {}},
 	payment.TypeStripe:    {"secretkey": {}, "webhooksecret": {}},
@@ -124,6 +126,7 @@ var providerSensitiveConfigFields = map[string]map[string]struct{}{
 // webhook/refund verification.
 var providerPendingOrderProtectedConfigFields = map[string]map[string]struct{}{
 	payment.TypeEasyPay:   {"pkey": {}, "pid": {}},
+	payment.TypeEasyPayV2: {"privatekey": {}, "platformpublickey": {}, "pid": {}},
 	payment.TypeAlipay:    {"privatekey": {}, "publickey": {}, "alipaypublickey": {}, "appid": {}},
 	payment.TypeWxpay:     {"privatekey": {}, "apiv3key": {}, "publickey": {}, "appid": {}, "mpappid": {}, "mchid": {}, "publickeyid": {}, "certserial": {}},
 	payment.TypeStripe:    {"secretkey": {}, "webhooksecret": {}, "currency": {}},
@@ -178,7 +181,11 @@ func (s *PaymentConfigService) countPendingOrdersByPlan(ctx context.Context, pla
 }
 
 var validProviderKeys = map[string]bool{
-	payment.TypeEasyPay: true, payment.TypeAlipay: true, payment.TypeWxpay: true, payment.TypeStripe: true, payment.TypeAirwallex: true,
+	payment.TypeEasyPay: true, payment.TypeEasyPayV2: true, payment.TypeAlipay: true, payment.TypeWxpay: true, payment.TypeStripe: true, payment.TypeAirwallex: true,
+}
+
+func isEasyPayFamilyProviderKey(providerKey string) bool {
+	return providerKey == payment.TypeEasyPay || providerKey == payment.TypeEasyPayV2
 }
 
 func (s *PaymentConfigService) CreateProviderInstance(ctx context.Context, req CreateProviderInstanceRequest) (*dbent.PaymentProviderInstance, error) {
@@ -186,13 +193,10 @@ func (s *PaymentConfigService) CreateProviderInstance(ctx context.Context, req C
 	if err := validateProviderRequest(req.ProviderKey, req.Name, typesStr); err != nil {
 		return nil, err
 	}
-	if req.ProviderKey == payment.TypeEasyPay {
+	if isEasyPayFamilyProviderKey(req.ProviderKey) {
 		if err := validateEasyPayCustomMethods(req.Config, typesStr); err != nil {
 			return nil, err
 		}
-	}
-	if err := s.validateVisibleMethodEnablementConflicts(ctx, 0, req.ProviderKey, typesStr, req.Enabled); err != nil {
-		return nil, err
 	}
 	if req.Enabled {
 		if err := s.validateProviderConfig(req.ProviderKey, req.Config); err != nil {
@@ -204,6 +208,7 @@ func (s *PaymentConfigService) CreateProviderInstance(ctx context.Context, req C
 		return nil, err
 	}
 	allowUserRefund := req.AllowUserRefund && req.RefundEnabled
+
 	return s.entClient.PaymentProviderInstance.Create().
 		SetProviderKey(req.ProviderKey).SetName(req.Name).SetConfig(enc).
 		SetSupportedTypes(typesStr).SetEnabled(req.Enabled).SetPaymentMode(req.PaymentMode).
@@ -305,16 +310,9 @@ func (s *PaymentConfigService) UpdateProviderInstance(ctx context.Context, id in
 		pendingOrderCount = &count
 		return count, nil
 	}
-	nextEnabled := current.Enabled
-	if req.Enabled != nil {
-		nextEnabled = *req.Enabled
-	}
 	nextSupportedTypes := current.SupportedTypes
 	if req.SupportedTypes != nil {
 		nextSupportedTypes = joinTypes(req.SupportedTypes)
-	}
-	if err := s.validateVisibleMethodEnablementConflicts(ctx, id, current.ProviderKey, nextSupportedTypes, nextEnabled); err != nil {
-		return nil, err
 	}
 	var mergedConfig map[string]string
 	if req.Config != nil {
@@ -322,10 +320,7 @@ func (s *PaymentConfigService) UpdateProviderInstance(ctx context.Context, id in
 		if err != nil {
 			return nil, fmt.Errorf("decrypt existing config: %w", err)
 		}
-		mergedConfig, err = s.mergeConfig(ctx, id, req.Config)
-		if err != nil {
-			return nil, err
-		}
+		mergedConfig = mergeProviderConfig(current.ProviderKey, currentConfig, req.Config)
 		if hasPendingOrderProtectedConfigChange(current.ProviderKey, currentConfig, mergedConfig) {
 			count, err := getPendingOrderCount()
 			if err != nil {
@@ -354,7 +349,7 @@ func (s *PaymentConfigService) UpdateProviderInstance(ctx context.Context, id in
 			return nil, fmt.Errorf("decrypt existing config: %w", err)
 		}
 	}
-	if current.ProviderKey == payment.TypeEasyPay {
+	if isEasyPayFamilyProviderKey(current.ProviderKey) {
 		if err := validateEasyPayCustomMethods(configToValidate, nextSupportedTypes); err != nil {
 			return nil, err
 		}
@@ -467,62 +462,51 @@ func (s *PaymentConfigService) GetUserRefundEligibleInstanceIDs(ctx context.Cont
 	return ids, nil
 }
 
-func (s *PaymentConfigService) mergeConfig(ctx context.Context, id int64, newConfig map[string]string) (map[string]string, error) {
-	inst, err := s.entClient.PaymentProviderInstance.Get(ctx, id)
-	if err != nil {
-		return nil, fmt.Errorf("load existing provider: %w", err)
-	}
-	existing, err := s.decryptConfig(inst.Config)
-	if err != nil {
-		return nil, fmt.Errorf("decrypt existing config for instance %d: %w", id, err)
-	}
-	if existing == nil {
-		existing = map[string]string{}
+func mergeProviderConfig(providerKey string, current, newConfig map[string]string) map[string]string {
+	existing := make(map[string]string, len(current)+len(newConfig))
+	for k, v := range current {
+		existing[k] = v
 	}
 	for k, v := range newConfig {
 		// Preserve existing secrets when the client submits an empty value
 		// (admin UI omits the value to indicate "leave unchanged").
-		if v == "" && isSensitiveProviderConfigField(inst.ProviderKey, k) {
+		if v == "" && isSensitiveProviderConfigField(providerKey, k) {
 			continue
 		}
 		existing[k] = v
 	}
-	return existing, nil
+	return existing
 }
 
-// decryptConfig parses a stored provider config.
-// New records are plaintext JSON; legacy records are AES-256-GCM ciphertext
-// ("iv:authTag:ciphertext"). Values that cannot be parsed as either — including
-// legacy ciphertext with no/invalid TOTP_ENCRYPTION_KEY — are treated as empty,
-// letting the admin re-enter the config via the UI to complete the migration.
-//
-// TODO(deprecated-legacy-ciphertext): The AES fallback branch is a transitional
-// shim for pre-plaintext records. Remove it (and the encryptionKey field) after
-// a few releases once all live deployments have re-saved their provider configs.
 func (s *PaymentConfigService) decryptConfig(stored string) (map[string]string, error) {
-	if stored == "" {
-		return nil, nil
+	return payment.DecodeProviderConfig(stored, s.encryptionKey)
+}
+
+// Orders and retirement serialize on the same provider row in PostgreSQL.
+func lockPaymentProvider(ctx context.Context, tx *dbent.Tx, id int64) (*dbent.PaymentProviderInstance, error) {
+	q := tx.PaymentProviderInstance.Query().Where(paymentproviderinstance.IDEQ(id))
+	if tx.Client().Driver().Dialect() == dialect.Postgres {
+		q.ForUpdate()
 	}
-	var cfg map[string]string
-	if err := json.Unmarshal([]byte(stored), &cfg); err == nil {
-		return cfg, nil
-	}
-	// Deprecated: legacy AES-256-GCM ciphertext fallback — scheduled for removal.
-	if len(s.encryptionKey) == payment.AES256KeySize {
-		//nolint:staticcheck // SA1019: intentional legacy fallback, scheduled for removal
-		if plaintext, err := payment.Decrypt(stored, s.encryptionKey); err == nil {
-			if err := json.Unmarshal([]byte(plaintext), &cfg); err == nil {
-				return cfg, nil
-			}
-		}
-	}
-	slog.Warn("payment provider config unreadable, treating as empty for re-entry",
-		"stored_len", len(stored))
-	return nil, nil
+	return q.Only(ctx)
 }
 
 func (s *PaymentConfigService) DeleteProviderInstance(ctx context.Context, id int64) error {
-	count, err := s.countPendingOrders(ctx, id)
+	tx, err := s.entClient.Tx(ctx)
+	if err != nil {
+		return fmt.Errorf("begin delete provider transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := lockPaymentProvider(ctx, tx, id); err != nil {
+		return fmt.Errorf("lock payment provider: %w", err)
+	}
+	idStr := strconv.FormatInt(id, 10)
+	count, err := tx.PaymentOrder.Query().
+		Where(
+			paymentorder.ProviderInstanceIDEQ(idStr),
+			paymentorder.StatusIn(pendingOrderStatuses...),
+		).Count(ctx)
 	if err != nil {
 		return fmt.Errorf("check pending orders: %w", err)
 	}
@@ -530,16 +514,34 @@ func (s *PaymentConfigService) DeleteProviderInstance(ctx context.Context, id in
 		return infraerrors.Conflict("PENDING_ORDERS",
 			fmt.Sprintf("this instance has %d in-progress orders and cannot be deleted — wait for orders to complete or disable the instance first", count))
 	}
-	return s.entClient.PaymentProviderInstance.DeleteOneID(id).Exec(ctx)
+
+	// Preserve the original binding and configuration for historical refunds.
+	referenced, err := tx.PaymentOrder.Query().Where(paymentorder.ProviderInstanceIDEQ(idStr)).Exist(ctx)
+	if err != nil {
+		return fmt.Errorf("check historical orders: %w", err)
+	}
+	if referenced {
+		err = tx.PaymentProviderInstance.UpdateOneID(id).SetEnabled(false).Exec(ctx)
+	} else {
+		err = tx.PaymentProviderInstance.DeleteOneID(id).Exec(ctx)
+	}
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
-// encryptConfig serialises a provider config for storage.
-// New records are written as plaintext JSON; the historical AES-GCM wrapping
-// has been dropped but decryptConfig still accepts old ciphertext during migration.
+// encryptConfig requires the persistent key supplied by payment.ProvideEncryptionKey.
 func (s *PaymentConfigService) encryptConfig(cfg map[string]string) (string, error) {
+	if len(cfg) == 0 {
+		return "{}", nil
+	}
+	if len(s.encryptionKey) != payment.AES256KeySize {
+		return "", infraerrors.ServiceUnavailable("PAYMENT_CONFIG_KEY_REQUIRED", "configure a persistent TOTP_ENCRYPTION_KEY before saving payment settings")
+	}
 	data, err := json.Marshal(cfg)
 	if err != nil {
 		return "", fmt.Errorf("marshal config: %w", err)
 	}
-	return string(data), nil
+	return payment.Encrypt(string(data), s.encryptionKey)
 }

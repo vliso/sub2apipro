@@ -44,7 +44,7 @@ func enabledVisibleMethodsForProvider(providerKey, supportedTypes string) []stri
 				break
 			}
 		}
-	case payment.TypeEasyPay:
+	case payment.TypeEasyPay, payment.TypeEasyPayV2:
 		for _, supportedType := range splitTypes(supportedTypes) {
 			addMethod(supportedType)
 		}
@@ -90,13 +90,25 @@ func filterEnabledVisibleMethodInstances(instances []*dbent.PaymentProviderInsta
 	return filtered
 }
 
+func matchesVisibleMethodProviderKey(instanceKey, targetKey string) bool {
+	instanceKey = strings.TrimSpace(instanceKey)
+	targetKey = strings.TrimSpace(targetKey)
+	if strings.EqualFold(instanceKey, targetKey) {
+		return true
+	}
+	if strings.EqualFold(targetKey, payment.TypeEasyPay) && strings.EqualFold(instanceKey, payment.TypeEasyPayV2) {
+		return true
+	}
+	return false
+}
+
 func filterVisibleMethodInstancesByProviderKey(instances []*dbent.PaymentProviderInstance, method string, providerKey string) []*dbent.PaymentProviderInstance {
 	filtered := make([]*dbent.PaymentProviderInstance, 0, len(instances))
 	for _, inst := range instances {
 		if !providerSupportsVisibleMethod(inst, method) {
 			continue
 		}
-		if !strings.EqualFold(strings.TrimSpace(inst.ProviderKey), strings.TrimSpace(providerKey)) {
+		if !matchesVisibleMethodProviderKey(inst.ProviderKey, providerKey) {
 			continue
 		}
 		filtered = append(filtered, inst)
@@ -131,24 +143,10 @@ func selectVisibleMethodInstanceByProviderKey(instances []*dbent.PaymentProvider
 		return nil
 	}
 	for _, inst := range instances {
-		if strings.EqualFold(strings.TrimSpace(inst.ProviderKey), providerKey) {
+		if matchesVisibleMethodProviderKey(inst.ProviderKey, providerKey) {
 			return inst
 		}
 	}
-	return nil
-}
-
-func (s *PaymentConfigService) validateVisibleMethodEnablementConflicts(
-	ctx context.Context,
-	excludeID int64,
-	providerKey string,
-	supportedTypes string,
-	enabled bool,
-) error {
-	// Visible methods are selected by configured source (official/easypay),
-	// so multiple enabled providers can intentionally claim the same user-facing
-	// method. Order creation and limits will route through the configured source.
-	_, _, _, _, _ = ctx, excludeID, providerKey, supportedTypes, enabled
 	return nil
 }
 
@@ -189,28 +187,24 @@ func (s *PaymentConfigService) resolveVisibleMethodProviderKey(
 	method string,
 	matching []*dbent.PaymentProviderInstance,
 ) (string, error) {
-	switch providerKeys := distinctVisibleMethodProviderKeys(matching); len(providerKeys) {
-	case 0:
+	if len(matching) == 0 {
 		return "", nil
-	case 1:
-		return strings.TrimSpace(providerKeys[0]), nil
-	default:
-		providerKey, err := s.resolveVisibleMethodSourceProviderKey(ctx, method)
-		if err != nil {
-			return "", err
-		}
-		if providerKey == "" {
-			return "", nil
-		}
-		selected := selectVisibleMethodInstanceByProviderKey(matching, providerKey)
-		if selected == nil {
-			return "", infraerrors.BadRequest(
-				"INVALID_PAYMENT_VISIBLE_METHOD_SOURCE",
-				fmt.Sprintf("%s source has no enabled provider instance", method),
-			)
-		}
-		return strings.TrimSpace(selected.ProviderKey), nil
 	}
+	key, err := s.resolveVisibleMethodSourceProviderKey(ctx, method)
+	if err != nil {
+		return "", err
+	}
+	if key != "" {
+		if selectVisibleMethodInstanceByProviderKey(matching, key) == nil {
+			return "", infraerrors.BadRequest("INVALID_PAYMENT_VISIBLE_METHOD_SOURCE", "selected payment source unavailable")
+		}
+		return key, nil
+	}
+	keys := distinctVisibleMethodProviderKeys(matching)
+	if len(keys) == 1 {
+		return keys[0], nil
+	}
+	return "", nil
 }
 
 func (s *PaymentConfigService) resolveEnabledVisibleMethodInstance(

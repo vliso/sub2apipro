@@ -88,6 +88,15 @@ class ReleaseMatrixTest(unittest.TestCase):
                 else:
                     self.assertEqual(data['checksum']['extra_files'], data['release']['extra_files'])
 
+    def test_only_moved_full_release_replaces_notes_and_assets(self):
+        for moved, simple in [('true', False), ('false', False), ('true', True)]:
+            with self.subTest(moved=moved, simple=simple), patch.dict(os.environ, REPLACE_TAG_RELEASE=moved):
+                release.generate_config(argparse.Namespace(mode='publish', simple=simple, output='publisher.yaml'))
+                settings = yaml.safe_load(Path('publisher.yaml').read_text())['release']
+                replace = moved == 'true' and not simple
+                self.assertEqual(settings.get('replace_existing_artifacts', False), replace)
+                self.assertEqual(settings.get('mode') == 'replace', replace)
+
     def test_collect_and_verify_hash_and_source_binding(self):
         args = self.fixture_artifacts()
         release.verify(args)

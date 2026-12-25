@@ -524,19 +524,19 @@ func TestDecryptConfig_PlaintextAndLegacyCompat(t *testing.T) {
 			want:   map[string]string{"appId": "app-123", "secret": "sec-xyz"},
 		},
 		{
-			name:   "legacy ciphertext with no key treated as empty",
+			name:   "legacy ciphertext with no key rejected",
 			stored: legacyEncrypted,
 			key:    nil,
 			want:   nil,
 		},
 		{
-			name:   "legacy ciphertext with wrong key treated as empty",
+			name:   "legacy ciphertext with wrong key rejected",
 			stored: legacyEncrypted,
 			key:    wrongKey,
 			want:   nil,
 		},
 		{
-			name:   "garbage data treated as empty",
+			name:   "garbage data rejected",
 			stored: "not-json-and-not-ciphertext",
 			key:    key,
 			want:   nil,
@@ -548,6 +548,12 @@ func TestDecryptConfig_PlaintextAndLegacyCompat(t *testing.T) {
 			t.Parallel()
 			lb := NewDefaultLoadBalancer(nil, tt.key)
 			got, err := lb.decryptConfig(tt.stored)
+			if tt.stored != "" && tt.want == nil {
+				if err == nil {
+					t.Fatal("expected unreadable provider error")
+				}
+				return
+			}
 			if err != nil {
 				t.Fatalf("decryptConfig unexpected error: %v", err)
 			}

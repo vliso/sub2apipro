@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"os"
 	"time"
 
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
@@ -42,6 +43,10 @@ func (s *BackupService) beginBackupRestore(ctx context.Context, id string) (*Bac
 // full database restore may itself roll back settings and remove its own record,
 // so that completion keeps the existing explicit re-registration behavior.
 func (s *BackupService) saveRestoreRecord(ctx context.Context, record *BackupRecord) error {
+	return s.saveRestoreWithInventory(ctx, record, nil)
+}
+
+func (s *BackupService) saveRestoreWithInventory(ctx context.Context, record *BackupRecord, before []BackupRecord) error {
 	ctx, release, err := s.lockBackupRecordUpdates(ctx)
 	if err != nil {
 		return err
@@ -50,6 +55,9 @@ func (s *BackupService) saveRestoreRecord(ctx context.Context, record *BackupRec
 	records, err := s.loadRecordsLocked(ctx)
 	if err != nil {
 		return err
+	}
+	if record.RestoreStatus == "completed" {
+		records = mergeLocalBackupInventory(records, before, record.ID)
 	}
 	for i := range records {
 		if records[i].ID != record.ID {
@@ -82,4 +90,29 @@ func (s *BackupService) saveRestoreRecord(ctx context.Context, record *BackupRec
 		return s.saveRecordsLocked(ctx, append(records, *record))
 	}
 	return ErrBackupNotFound
+}
+
+// Re-register only known, completed files still present after the database
+// rollback. Never infer ownership or completion from a directory listing.
+func mergeLocalBackupInventory(records, before []BackupRecord, restoredID string) []BackupRecord {
+	seen := map[string]bool{restoredID: true}
+	for _, r := range records {
+		seen[r.ID] = true
+	}
+	for _, r := range before {
+		if seen[r.ID] || r.Storage != "local" || r.Status != "completed" || r.RestoreStatus == "running" {
+			continue
+		}
+		path, err := localBackupPath(&r)
+		if err != nil {
+			continue
+		}
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() || info.Size() != r.SizeBytes || info.Size() == 0 {
+			continue
+		}
+		records = append(records, r)
+		seen[r.ID] = true
+	}
+	return records
 }

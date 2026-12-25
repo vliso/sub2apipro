@@ -51,6 +51,15 @@ func RegisterAdminRoutes(
 		// 公告管理
 		registerAnnouncementRoutes(admin, h)
 
+		// 站内变动管理（仅管理员清理）
+		if h.SiteChange != nil {
+			adminSiteChanges := admin.Group("/site-changes")
+			{
+				adminSiteChanges.DELETE("", h.SiteChange.Clear)
+				adminSiteChanges.DELETE("/:id", h.SiteChange.DeleteByID)
+			}
+		}
+
 		// OpenAI OAuth
 		registerOpenAIOAuthRoutes(admin, h)
 

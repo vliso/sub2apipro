@@ -60,4 +60,32 @@ describe('PaymentMethodSelector', () => {
     expect(button.classes()).toContain('border-gray-950')
     expect(button.classes()).not.toContain('border-[#02A9F1]')
   })
+
+  it('preserves provider-ordered method_options without re-grouping and renders 3 columns on desktop', async () => {
+    const methods = [
+      { key: '1:wxpay', provider_instance_id: 1, type: 'wxpay', fee_rate: 0, available: true },
+      { key: '1:alipay', provider_instance_id: 1, type: 'alipay', fee_rate: 0, available: true },
+      { key: '2:wxpay', provider_instance_id: 2, type: 'wxpay', fee_rate: 0, available: true },
+      { key: '2:alipay', provider_instance_id: 2, type: 'alipay', fee_rate: 0, available: true },
+      { key: '2:qqpay', provider_instance_id: 2, type: 'qqpay', display_name: 'QQ Pay', fee_rate: 0, available: true },
+    ]
+
+    const wrapper = mount(PaymentMethodSelector, {
+      props: {
+        selected: '1:wxpay',
+        methods,
+        preserveOrder: true,
+      },
+    })
+
+    const grid = wrapper.get('[data-testid="payment-method-grid"]')
+    expect(grid.classes()).toContain('lg:grid-cols-3')
+
+    const labels = wrapper.findAll('[data-testid="payment-method-label"]').map(el => el.text())
+    expect(labels).toEqual(['wxpay', 'alipay', 'wxpay', 'alipay', 'QQ Pay'])
+
+    const buttons = wrapper.findAll('button')
+    await buttons[2].trigger('click')
+    expect(wrapper.emitted('select')).toEqual([['2:wxpay']])
+  })
 })

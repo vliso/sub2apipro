@@ -1,7 +1,10 @@
 package handler
 
 import (
+	"encoding/json"
+	"io"
 	"log/slog"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -119,4 +122,96 @@ func (h *SiteChangeHandler) List(c *gin.Context) {
 	}
 
 	response.Success(c, res)
+}
+
+// Clear deletes historical site change records according to admin-specified criteria.
+// DELETE /api/v1/admin/site-changes
+func (h *SiteChangeHandler) Clear(c *gin.Context) {
+	if h.siteChangeService == nil {
+		response.NotFound(c, "Site changes service is not available")
+		return
+	}
+
+	var req service.SiteChangeCleanupFilter
+	// Never combine two sources of destructive filters.
+	dec := json.NewDecoder(c.Request.Body)
+	dec.DisallowUnknownFields()
+	err := dec.Decode(&req)
+	if err == io.EOF {
+		q, parseErr := url.ParseQuery(c.Request.URL.RawQuery)
+		if parseErr != nil || !bindCleanupQuery(q, &req) {
+			response.BadRequest(c, "Invalid cleanup query")
+			return
+		}
+	} else if err != nil || c.Request.URL.RawQuery != "" || dec.Decode(new(any)) != io.EOF {
+		response.BadRequest(c, "Invalid cleanup request")
+		return
+	}
+	res, err := h.siteChangeService.ClearChanges(c.Request.Context(), req)
+	if response.ErrorFrom(c, err) {
+		return
+	}
+	response.Success(c, res)
+}
+
+func bindCleanupQuery(q url.Values, req *service.SiteChangeCleanupFilter) bool {
+	for key, values := range q {
+		if len(values) != 1 || strings.TrimSpace(values[0]) == "" {
+			return false
+		}
+		value := strings.TrimSpace(values[0])
+		var err error
+		switch key {
+		case "mode":
+			req.Mode = value
+		case "change_type":
+			req.ChangeType = value
+		case "before_days":
+			req.BeforeDays, err = strconv.Atoi(value)
+			if req.BeforeDays <= 0 {
+				return false
+			}
+		case "group_id":
+			req.GroupID, err = strconv.ParseInt(value, 10, 64)
+			if req.GroupID <= 0 {
+				return false
+			}
+		case "confirm_all":
+			req.ConfirmAll, err = strconv.ParseBool(value)
+		case "reset_baseline":
+			req.ResetBaseline, err = strconv.ParseBool(value)
+		default:
+			return false
+		}
+		if err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// DeleteByID deletes a single site change record by ID.
+// DELETE /api/v1/admin/site-changes/:id
+func (h *SiteChangeHandler) DeleteByID(c *gin.Context) {
+	if h.siteChangeService == nil {
+		response.NotFound(c, "Site changes service is not available")
+		return
+	}
+
+	id, err := strconv.ParseInt(strings.TrimSpace(c.Param("id")), 10, 64)
+	if err != nil || id <= 0 {
+		response.BadRequest(c, "Invalid site change ID")
+		return
+	}
+
+	deleted, err := h.siteChangeService.DeleteChangeByID(c.Request.Context(), id)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	if !deleted {
+		response.NotFound(c, "Site change record not found")
+		return
+	}
+	response.Success(c, gin.H{"deleted": true, "id": id})
 }
