@@ -58,11 +58,17 @@ func (h *AuthHandler) GeetestOneLogin(c *gin.Context) {
 	}
 
 	if err := h.ensureBackendModeAllowsUser(c.Request.Context(), user); err != nil {
+		if tokenPair != nil && tokenPair.RefreshToken != "" {
+			_ = h.authService.RevokeRefreshToken(c.Request.Context(), tokenPair.RefreshToken)
+		}
 		response.ErrorFrom(c, err)
 		return
 	}
 
-	if h.totpService != nil && h.settingSvc.IsTotpEnabled(c.Request.Context()) && user.TotpEnabled {
+	if h.totpService != nil && h.settingSvc != nil && h.settingSvc.IsTotpEnabled(c.Request.Context()) && user.TotpEnabled {
+		if tokenPair != nil && tokenPair.RefreshToken != "" {
+			_ = h.authService.RevokeRefreshToken(c.Request.Context(), tokenPair.RefreshToken)
+		}
 		tempToken, err := h.totpService.CreateLoginSession(c.Request.Context(), user.ID, user.Email)
 		if err != nil {
 			slog.Error("failed to create 2fa session for geetest onelogin", "error", err, "user_id", user.ID)

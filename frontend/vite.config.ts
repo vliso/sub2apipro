@@ -143,6 +143,12 @@ export default defineConfig(({ mode }) => {
               return 'vendor-stripe'
             }
 
+            // The Airwallex SDK starts loading external scripts on module evaluation.
+            // Keep it behind the payment view's dynamic import, away from public pages.
+            if (id.includes('/@airwallex/components-sdk/')) {
+              return 'vendor-airwallex'
+            }
+
             // 其他小型第三方库合并
             return 'vendor-misc'
           }

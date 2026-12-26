@@ -4,8 +4,8 @@ import { createPinia, setActivePinia } from 'pinia'
 import AnnouncementBell from '../AnnouncementBell.vue'
 import { useAnnouncementStore } from '@/stores/announcements'
 
-const { markRead, showError, showSuccess } = vi.hoisted(() => ({ markRead: vi.fn(), showError: vi.fn(), showSuccess: vi.fn() }))
-vi.mock('@/api', () => ({ announcementsAPI: { markRead } }))
+const { list, markRead, showError, showSuccess } = vi.hoisted(() => ({ list: vi.fn(), markRead: vi.fn(), showError: vi.fn(), showSuccess: vi.fn() }))
+vi.mock('@/api', () => ({ announcementsAPI: { markRead, list } }))
 vi.mock('@/stores/app', () => ({ useAppStore: () => ({ showError, showSuccess }) }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('@/utils/format', () => ({ formatRelativeTime: () => 'now', formatRelativeWithDateTime: () => 'now' }))
@@ -13,12 +13,25 @@ enableAutoUnmount(afterEach)
 beforeEach(() => {
   setActivePinia(createPinia())
   vi.clearAllMocks()
+  list.mockImplementation(async () => useAnnouncementStore().announcements)
   vi.spyOn(console, 'error').mockImplementation(() => {})
   useAnnouncementStore().announcements = [{ id: 1, title: 'Notice', content: 'Details', notify_mode: 'silent', created_at: '2026-09-30', updated_at: '2026-09-30' }]
 })
 afterEach(() => { vi.restoreAllMocks(); document.body.style.overflow = '' })
 
 describe('announcement read confirmation', () => {
+  it('refreshes on open even after a recent fetch without popping a silent notice', async () => {
+    const store = useAnnouncementStore()
+    await store.fetchAnnouncements()
+    list.mockResolvedValueOnce([{ ...store.announcements[0], id: 2, title: 'New silent announcement' }])
+    const wrapper = mount(AnnouncementBell, { global: { stubs: { Teleport: true, Transition: true, Icon: true } } })
+    await wrapper.get('button').trigger('click')
+    await flushPromises()
+    expect(list).toHaveBeenCalledTimes(2)
+    expect(wrapper.text()).toContain('New silent announcement')
+    expect(store.currentPopup).toBeNull()
+  })
+
   it('keeps a failed read confirmation open and only reports success after retry', async () => {
     markRead.mockRejectedValue(new Error('offline'))
     const wrapper = mount(AnnouncementBell, { global: { stubs: { Teleport: true, Transition: true, Icon: true } } })

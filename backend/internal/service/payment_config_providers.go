@@ -7,12 +7,16 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"entgo.io/ent/dialect"
+	"entgo.io/ent/dialect/sql"
+	"entgo.io/ent/dialect/sql/sqljson"
 
 	dbent "github.com/Wei-Shaw/sub2api/ent"
 	"github.com/Wei-Shaw/sub2api/ent/paymentorder"
 	"github.com/Wei-Shaw/sub2api/ent/paymentproviderinstance"
+	"github.com/Wei-Shaw/sub2api/ent/predicate"
 	"github.com/Wei-Shaw/sub2api/internal/payment"
 	"github.com/Wei-Shaw/sub2api/internal/payment/provider"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
@@ -33,7 +37,9 @@ func (s *PaymentConfigService) validateProviderConfig(providerKey string, config
 // --- Provider Instance CRUD ---
 
 func (s *PaymentConfigService) ListProviderInstances(ctx context.Context) ([]*dbent.PaymentProviderInstance, error) {
-	return s.entClient.PaymentProviderInstance.Query().Order(paymentproviderinstance.BySortOrder(), paymentproviderinstance.ByID()).All(ctx)
+	return s.entClient.PaymentProviderInstance.Query().
+		Where(paymentproviderinstance.RetiredAtIsNil()).
+		Order(paymentproviderinstance.BySortOrder(), paymentproviderinstance.ByID()).All(ctx)
 }
 
 // ProviderInstanceResponse is the API response for a provider instance.
@@ -53,8 +59,7 @@ type ProviderInstanceResponse struct {
 
 // ListProviderInstancesWithConfig returns provider instances with decrypted config.
 func (s *PaymentConfigService) ListProviderInstancesWithConfig(ctx context.Context) ([]ProviderInstanceResponse, error) {
-	instances, err := s.entClient.PaymentProviderInstance.Query().
-		Order(paymentproviderinstance.BySortOrder(), paymentproviderinstance.ByID()).All(ctx)
+	instances, err := s.ListProviderInstances(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -164,10 +169,21 @@ func providerConfigFieldValue(config map[string]string, fieldName string) string
 	return ""
 }
 
+// Refund resolution also accepts legacy orders bound only through a snapshot.
+func providerOrderBinding(id int64) predicate.PaymentOrder {
+	key := strconv.FormatInt(id, 10)
+	return paymentorder.Or(
+		paymentorder.ProviderInstanceIDEQ(key),
+		func(s *sql.Selector) {
+			s.Where(sqljson.ValueEQ(paymentorder.FieldProviderSnapshot, key, sqljson.Path("provider_instance_id")))
+		},
+	)
+}
+
 func (s *PaymentConfigService) countPendingOrders(ctx context.Context, providerInstanceID int64) (int, error) {
 	return s.entClient.PaymentOrder.Query().
 		Where(
-			paymentorder.ProviderInstanceIDEQ(strconv.FormatInt(providerInstanceID, 10)),
+			providerOrderBinding(providerInstanceID),
 			paymentorder.StatusIn(pendingOrderStatuses...),
 		).Count(ctx)
 }
@@ -294,7 +310,11 @@ func easyPayCustomMethodTypeConflictsWithBuiltin(methodType string) bool {
 // NOTE: This function exceeds 30 lines due to per-field nil-check patch update
 // boilerplate and pending-order safety checks.
 func (s *PaymentConfigService) UpdateProviderInstance(ctx context.Context, id int64, req UpdateProviderInstanceRequest) (*dbent.PaymentProviderInstance, error) {
-	current, err := s.entClient.PaymentProviderInstance.Get(ctx, id)
+	current, err := s.entClient.PaymentProviderInstance.Query().
+		Where(paymentproviderinstance.IDEQ(id), paymentproviderinstance.RetiredAtIsNil()).Only(ctx)
+	if dbent.IsNotFound(err) {
+		return nil, infraerrors.NotFound("PROVIDER_NOT_FOUND", "payment provider not found")
+	}
 	if err != nil {
 		return nil, fmt.Errorf("load provider instance: %w", err)
 	}
@@ -366,7 +386,8 @@ func (s *PaymentConfigService) UpdateProviderInstance(ctx context.Context, id in
 			return nil, err
 		}
 	}
-	u := s.entClient.PaymentProviderInstance.UpdateOneID(id)
+	// A stale edit (including drag reorder) must not revive a concurrently retired instance.
+	u := s.entClient.PaymentProviderInstance.UpdateOneID(id).Where(paymentproviderinstance.RetiredAtIsNil())
 	if req.Name != nil {
 		u.SetName(*req.Name)
 	}
@@ -498,13 +519,17 @@ func (s *PaymentConfigService) DeleteProviderInstance(ctx context.Context, id in
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if _, err := lockPaymentProvider(ctx, tx, id); err != nil {
+	instance, err := lockPaymentProvider(ctx, tx, id)
+	if dbent.IsNotFound(err) || (err == nil && instance.RetiredAt != nil) {
+		return infraerrors.NotFound("PROVIDER_NOT_FOUND", "payment provider not found")
+	}
+	if err != nil {
 		return fmt.Errorf("lock payment provider: %w", err)
 	}
-	idStr := strconv.FormatInt(id, 10)
+	binding := providerOrderBinding(id)
 	count, err := tx.PaymentOrder.Query().
 		Where(
-			paymentorder.ProviderInstanceIDEQ(idStr),
+			binding,
 			paymentorder.StatusIn(pendingOrderStatuses...),
 		).Count(ctx)
 	if err != nil {
@@ -516,12 +541,12 @@ func (s *PaymentConfigService) DeleteProviderInstance(ctx context.Context, id in
 	}
 
 	// Preserve the original binding and configuration for historical refunds.
-	referenced, err := tx.PaymentOrder.Query().Where(paymentorder.ProviderInstanceIDEQ(idStr)).Exist(ctx)
+	referenced, err := tx.PaymentOrder.Query().Where(binding).Exist(ctx)
 	if err != nil {
 		return fmt.Errorf("check historical orders: %w", err)
 	}
 	if referenced {
-		err = tx.PaymentProviderInstance.UpdateOneID(id).SetEnabled(false).Exec(ctx)
+		err = tx.PaymentProviderInstance.UpdateOneID(id).SetEnabled(false).SetRetiredAt(time.Now()).Exec(ctx)
 	} else {
 		err = tx.PaymentProviderInstance.DeleteOneID(id).Exec(ctx)
 	}

@@ -652,6 +652,12 @@ ${transport}${buildCodexApiKeyAuthConfig(input.apiKey)}
     if (deeplink.length > MAX_SAFE_DEEPLINK_LENGTH) {
       const withoutIconAndNotes = withoutIcon.filter(([k]) => k !== 'notes')
       deeplink = `ccswitch://v1/import?${encodeQueryEntries(withoutIconAndNotes)}`
+      if (deeplink.length > MAX_SAFE_DEEPLINK_LENGTH) {
+        const withoutUsage = withoutIconAndNotes.filter(
+          ([k]) => k !== 'usageScript' && k !== 'usageEnabled' && k !== 'usageAutoInterval'
+        )
+        deeplink = `ccswitch://v1/import?${encodeQueryEntries(withoutUsage)}`
+      }
     }
   }
   return deeplink

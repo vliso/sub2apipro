@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { effectScope, nextTick, ref } from 'vue'
+import { useAnnouncementSync } from '@/composables/useAnnouncementSync'
 import { createPinia, setActivePinia } from 'pinia'
 import { useAnnouncementStore } from '../announcements'
 import type { UserAnnouncement } from '@/types'
@@ -26,6 +28,60 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks())
 
 describe('announcement fetch ownership', () => {
+  it('refreshes silent notices while visible and releases listeners on logout or unmount', async () => {
+    vi.useFakeTimers()
+    const scope = effectScope()
+    const user = ref<number>()
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    const store = useAnnouncementStore()
+    const silent = { ...notice(38), notify_mode: 'silent' as const }
+    list.mockResolvedValueOnce([]).mockResolvedValue([silent])
+    try {
+      scope.run(() => useAnnouncementSync(() => user.value))
+      expect(list).not.toHaveBeenCalled()
+      user.value = 1
+      await nextTick()
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(list).toHaveBeenCalledTimes(2)
+      expect(store.unreadCount).toBe(1)
+      expect(store.currentPopup).toBeNull()
+      visibility.mockReturnValue('hidden')
+      document.dispatchEvent(new Event('visibilitychange'))
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect(list).toHaveBeenCalledTimes(2)
+      visibility.mockReturnValue('visible')
+      document.dispatchEvent(new Event('visibilitychange'))
+      expect(list).toHaveBeenCalledTimes(3)
+      user.value = undefined
+      await nextTick()
+      expect(store.unreadCount).toBe(0)
+      document.dispatchEvent(new Event('visibilitychange'))
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(list).toHaveBeenCalledTimes(3)
+      user.value = 2
+      await nextTick()
+      scope.stop()
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(list).toHaveBeenCalledTimes(4)
+      expect(store.unreadCount).toBe(0)
+    } finally {
+      scope.stop()
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps targeted notices beyond the first 20 and drops withdrawn popups on refresh', async () => {
+    const store = useAnnouncementStore()
+    const silent = Array.from({ length: 21 }, (_, i) => ({ ...notice(i), notify_mode: 'silent' }))
+    list.mockResolvedValueOnce([...silent, notice(22), notice(23)]).mockResolvedValueOnce(silent)
+    await store.fetchAnnouncements()
+    expect(store.unreadCount).toBe(23)
+    expect(store.currentPopup?.id).toBe(22)
+    await store.fetchAnnouncements(true)
+    expect(store.unreadCount).toBe(21)
+    expect(store.currentPopup).toBeNull()
+  })
+
   it('does not restore announcements or popups after logout resets the store', async () => {
     const store = useAnnouncementStore()
     const old = pendingList()

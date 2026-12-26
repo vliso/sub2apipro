@@ -1,35 +1,35 @@
 <template>
   <header class="vsve-glass-header fixed inset-x-0 top-0 z-50 h-16">
     <div
-      class="relative mx-auto flex h-full max-w-7xl items-center justify-between gap-3 px-4 sm:px-6 lg:px-8"
+      class="relative mx-auto flex h-full max-w-7xl items-center justify-between gap-2 px-4 sm:px-6 lg:grid lg:grid-cols-[minmax(max-content,1fr)_minmax(0,auto)_minmax(max-content,1fr)] lg:gap-3 lg:px-8"
     >
       <!-- Left: Cropped Square V Emblem + VSVE Text Brand -->
-      <div class="flex shrink-0 items-center justify-start">
+      <div class="flex min-w-0 items-center justify-start">
         <router-link
           to="/"
-          class="flex items-center gap-2.5 rounded-lg py-1 pr-2 focus:outline-none"
+          class="flex min-w-0 items-center gap-2.5 rounded-lg py-1 pr-2 focus:outline-none"
         >
           <img
             :src="brandLogoSrc"
             :alt="siteName"
             class="h-7 w-7 shrink-0 rounded-md object-contain"
           />
-          <span class="text-sm font-semibold tracking-tight text-gray-900 dark:text-white">
+          <span class="truncate text-sm font-semibold tracking-tight text-gray-900 lg:max-w-28 dark:text-white">
             {{ siteName }}
           </span>
         </router-link>
       </div>
 
-      <!-- Center: 6 Navigation Columns (Mathematically centered on xl+, safe flex-centered on lg..xl) -->
+      <!-- Equal side tracks center the links while space permits. Reserve the real utility width. -->
       <nav
-        class="hidden items-center justify-center gap-0.5 lg:flex xl:absolute xl:left-1/2 xl:-translate-x-1/2 xl:gap-1"
+        class="hidden min-w-0 items-center gap-0.5 overflow-x-auto overscroll-x-contain lg:flex xl:gap-1"
         aria-label="Main Navigation"
       >
         <button
           v-for="item in navItems"
           :key="item.key"
           type="button"
-          class="vsve-ghost-pill whitespace-nowrap rounded-md px-2.5 py-1.5 text-[13.5px] font-medium xl:px-3 xl:text-sm"
+          class="vsve-ghost-pill shrink-0 whitespace-nowrap rounded-md px-2 py-1.5 text-[13.5px] font-medium xl:px-3 xl:text-sm"
           :class="
             item.active
               ? 'bg-gray-100/90 text-gray-900 dark:bg-dark-800 dark:text-white'
@@ -43,18 +43,18 @@
 
       <!-- Right Utility Controls (Single mount across desktop & mobile to avoid duplicate fetches/listeners) -->
       <div class="flex shrink-0 items-center justify-end gap-1.5">
-        <!-- Desktop-only Notification Bell -->
-        <div class="hidden items-center lg:flex">
-          <AnnouncementBell v-if="isAuthenticated" />
+        <!-- Keep the notification entry available in both layouts. -->
+        <div class="flex h-8 w-8 items-center justify-center">
+          <AnnouncementBell v-if="isAuthenticated" :key="authStore.user?.id" />
           <button
             v-else
             type="button"
             :title="t('portal.nav.notifications')"
             :aria-label="t('portal.nav.notifications')"
-            class="vsve-icon-btn inline-flex h-9 w-9 items-center justify-center rounded-lg text-gray-500 hover:bg-gray-100 hover:text-gray-900 dark:text-dark-400 dark:hover:bg-dark-800 dark:hover:text-white"
+            class="vsve-icon-btn inline-flex h-8 w-8 items-center justify-center rounded-lg text-gray-500 hover:bg-gray-100 hover:text-gray-900 dark:text-dark-400 dark:hover:bg-dark-800 dark:hover:text-white"
             @click="handleBellLoggedOut"
           >
-            <Icon name="bell" size="sm" />
+            <Icon name="bell" size="md" />
           </button>
         </div>
 
@@ -72,7 +72,7 @@
             class="vsve-star-btn"
             @click="handlePrimaryCta"
           >
-            <span class="vsve-star-inner h-9 px-4 text-xs">
+            <span class="vsve-star-inner h-9 whitespace-nowrap px-4 text-xs">
               <span>
                 {{
                   isAuthenticated

@@ -927,7 +927,7 @@ func localBackupPath(record *BackupRecord) (string, error) {
 }
 
 func ensureLocalBackupDirectory(directory string) error {
-	if err := os.MkdirAll(directory, 0700); err != nil {
+	if err := makeBackupDirectory(directory); err != nil {
 		return fmt.Errorf("create local backup directory: %w", err)
 	}
 	info, err := os.Lstat(directory)
@@ -952,7 +952,7 @@ func persistLocalBackup(record *BackupRecord, archivePath string) error {
 	if err != nil {
 		return err
 	}
-	temp, err := os.CreateTemp(directory, ".backup-"+record.ID+"-*.tmp")
+	temp, err := createBackupTemp(directory, ".backup-"+record.ID+"-*.tmp")
 	if err != nil {
 		return fmt.Errorf("create local backup file: %w", err)
 	}
@@ -1029,7 +1029,7 @@ func (s *BackupService) createCompressedBackupFile(ctx context.Context) (string,
 	if err != nil {
 		return "", 0, fmt.Errorf("pg_dump: %w", err)
 	}
-	archive, err := os.CreateTemp("", "sub2api-backup-*.sql.gz")
+	archive, err := createBackupTemp("", "sub2api-backup-*.sql.gz")
 	if err != nil {
 		_ = dumpReader.Close()
 		return "", 0, fmt.Errorf("create backup archive: %w", err)
@@ -1384,7 +1384,7 @@ func (s *BackupService) downloadBackupParts(ctx context.Context, objectStore Bac
 		}
 	}
 
-	archive, err := os.CreateTemp("", "sub2api-restore-*.sql.gz")
+	archive, err := createBackupTemp("", "sub2api-restore-*.sql.gz")
 	if err != nil {
 		return "", fmt.Errorf("create restore archive: %w", err)
 	}

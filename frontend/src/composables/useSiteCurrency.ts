@@ -98,16 +98,27 @@ export interface DisplayRates {
 }
 
 const liveRates = ref<DisplayRates | null>(null)
+let ratesFetchInFlight: Promise<void> | null = null
 export const rateDate = computed(() => liveRates.value?.date)
 
 export async function refreshDisplayRates(): Promise<void> {
-  try {
-    const { apiClient } = await import('@/api/client')
-    const { data } = await apiClient.get<DisplayRates>('/settings/exchange-rates', { timeout: 7000 })
-    if (data?.date && data.rates) liveRates.value = data
-  } catch {
-    // Offline clients retain the last snapshot and display its source date.
+  if (ratesFetchInFlight) {
+    await ratesFetchInFlight
+    return
   }
+  ratesFetchInFlight = (async () => {
+    try {
+      const { apiClient } = await import('@/api/client')
+      const { data } = await apiClient.get<DisplayRates>('/settings/exchange-rates', { timeout: 7000 })
+      const entries = data?.rates ? Object.values(data.rates).filter((v) => typeof v === 'number' && Number.isFinite(v) && v > 0) : []
+      if (data?.date && entries.length > 0) liveRates.value = data
+    } catch {
+      // Offline clients retain the last snapshot and display its source date.
+    } finally {
+      ratesFetchInFlight = null
+    }
+  })()
+  await ratesFetchInFlight
 }
 
 const initial = readInitialServerConfig()
@@ -210,9 +221,10 @@ export function formatSiteMoney(
   const raw = Number(usdAmount ?? 0)
   const safeUsd = Number.isFinite(raw) ? raw : 0
   const converted = safeUsd * getActiveSiteCurrencyRate()
-  const sign = converted < 0 ? '-' : ''
   const absVal = Math.abs(converted)
-  const d = resolveDisplayDecimals(absVal, decimals, option)
+  const d = Math.max(0, Math.min(20, resolveDisplayDecimals(absVal, decimals, option)))
+  const roundedZero = Number(absVal.toFixed(d)) === 0
+  const sign = converted < 0 && !roundedZero ? '-' : ''
   const formatted = options?.grouping
     ? absVal.toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d })
     : absVal.toFixed(d)
@@ -237,10 +249,10 @@ export function formatSiteMoneyParts(
   const raw = Number(usdAmount ?? 0)
   const safeUsd = Number.isFinite(raw) ? raw : 0
   const converted = safeUsd * getActiveSiteCurrencyRate()
-  const sign = converted < 0 ? '-' : ''
   const absVal = Math.abs(converted)
-  const d = resolveDisplayDecimals(absVal, decimals, option)
+  const d = Math.max(0, Math.min(20, resolveDisplayDecimals(absVal, decimals, option)))
   const fixed = absVal.toFixed(d)
+  const sign = converted < 0 && Number(fixed) !== 0 ? '-' : ''
   const [intRaw, fracRaw] = fixed.split('.')
   const integer = Number(intRaw || 0).toLocaleString('en-US')
   const fraction = d > 0 && fracRaw !== undefined ? `.${fracRaw}` : ''

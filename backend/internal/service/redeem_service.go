@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -197,24 +198,40 @@ func (s *RedeemService) GenerateRandomCode() (string, error) {
 	return strings.Join(parts, "-"), nil
 }
 
+func isValidRedeemCodeType(codeType string) bool {
+	switch codeType {
+	case RedeemTypeBalance, RedeemTypeConcurrency, RedeemTypeSubscription, RedeemTypeInvitation, RedeemTypeAffiliateBalance:
+		return true
+	default:
+		return false
+	}
+}
+
 // GenerateCodes 批量生成兑换码
 func (s *RedeemService) GenerateCodes(ctx context.Context, req GenerateCodesRequest) ([]RedeemCode, error) {
 	if req.Count <= 0 {
 		return nil, errors.New("count must be greater than 0")
 	}
 
+	codeType := strings.TrimSpace(req.Type)
+	if codeType == "" {
+		codeType = RedeemTypeBalance
+	}
+	if !isValidRedeemCodeType(codeType) {
+		return nil, fmt.Errorf("unsupported redeem type: %s", codeType)
+	}
+
+	if math.IsNaN(req.Value) || math.IsInf(req.Value, 0) {
+		return nil, errors.New("value must be finite")
+	}
+
 	// 邀请码类型不需要数值，其他类型需要非零值（支持负数用于退款）
-	if req.Type != RedeemTypeInvitation && req.Value == 0 {
+	if codeType != RedeemTypeInvitation && req.Value == 0 {
 		return nil, errors.New("value must not be zero")
 	}
 
 	if req.Count > 1000 {
 		return nil, errors.New("cannot generate more than 1000 codes at once")
-	}
-
-	codeType := req.Type
-	if codeType == "" {
-		codeType = RedeemTypeBalance
 	}
 
 	// 邀请码类型的 value 设为 0
@@ -257,8 +274,15 @@ func (s *RedeemService) CreateCode(ctx context.Context, code *RedeemCode) error 
 	if code.Code == "" {
 		return errors.New("code is required")
 	}
+	code.Type = strings.TrimSpace(code.Type)
 	if code.Type == "" {
 		code.Type = RedeemTypeBalance
+	}
+	if !isValidRedeemCodeType(code.Type) {
+		return fmt.Errorf("unsupported redeem type: %s", code.Type)
+	}
+	if math.IsNaN(code.Value) || math.IsInf(code.Value, 0) {
+		return errors.New("value must be finite")
 	}
 	if code.Type != RedeemTypeInvitation && code.Value == 0 {
 		return errors.New("value must not be zero")

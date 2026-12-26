@@ -658,16 +658,17 @@
       <div
         v-if="groupSelectorKeyId !== null && dropdownPosition"
         ref="dropdownRef"
-        class="animate-in fade-in slide-in-from-top-2 fixed z-[10050] w-max max-w-[calc(100vw-16px)] overflow-hidden rounded-xl bg-white shadow-lg ring-1 ring-black/5 duration-200 sm:min-w-[380px] dark:bg-dark-800 dark:ring-white/10"
+        class="animate-in fade-in slide-in-from-top-2 fixed z-[10050] flex w-[380px] flex-col max-w-[calc(100vw-16px)] overflow-hidden rounded-xl bg-white shadow-lg ring-1 ring-black/5 duration-200 dark:bg-dark-800 dark:ring-white/10"
         style="pointer-events: auto !important;"
         :style="{
           top: dropdownPosition.top !== undefined ? dropdownPosition.top + 'px' : undefined,
           bottom: dropdownPosition.bottom !== undefined ? dropdownPosition.bottom + 'px' : undefined,
-          left: dropdownPosition.left + 'px'
+          left: dropdownPosition.left + 'px',
+          maxHeight: dropdownPosition.maxHeight + 'px'
         }"
       >
         <!-- Search box -->
-        <div class="border-b border-gray-100 p-2 dark:border-dark-700">
+        <div class="shrink-0 border-b border-gray-100 p-2 dark:border-dark-700">
           <div class="relative">
             <svg class="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
               <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
@@ -682,7 +683,7 @@
           </div>
         </div>
         <!-- Group list -->
-        <div class="max-h-80 overflow-y-auto p-1.5">
+        <div data-test="key-group-list" class="min-h-0 max-h-80 overflow-y-auto overscroll-contain p-1.5">
           <button
             v-for="option in filteredGroupOptions"
             :key="option.value ?? 'null'"
@@ -930,7 +931,7 @@ const publicSettings = ref<PublicSettings | null>(null)
 const dropdownRef = ref<HTMLElement | null>(null)
 const actionMenuRef = ref<HTMLElement | null>(null)
 const columnDropdownRef = ref<HTMLElement | null>(null)
-const dropdownPosition = ref<{ top?: number; bottom?: number; left: number } | null>(null)
+const dropdownPosition = ref<{ top?: number; bottom?: number; left: number; maxHeight: number } | null>(null)
 const actionMenuPosition = ref<{ top?: number; bottom?: number; left: number } | null>(null)
 const groupButtonRefs = ref<Map<number, HTMLElement>>(new Map())
 const actionMenuButtonRefs = ref<Map<number, HTMLElement>>(new Map())
@@ -1241,7 +1242,7 @@ const loadUsageStats = async (keyIds: number[], signal: AbortSignal) => {
   try {
     const usageResponse = await usageAPI.getDashboardApiKeysUsage(keyIds, { signal })
     if (signal.aborted) return
-    usageStats.value = usageResponse.stats
+    usageStats.value = usageResponse?.stats ?? {}
   } catch (e) {
     if (!isAbortError(e)) {
       console.error('Failed to load usage stats:', e)
@@ -1350,12 +1351,14 @@ const openGroupSelector = (key: ApiKey) => {
         // Not enough space below, pop upward
         dropdownPosition.value = {
           bottom: window.innerHeight - rect.top + 4,
+          maxHeight: Math.max(0, spaceAbove - 12),
           left
         }
       } else {
         // Default: pop downward
         dropdownPosition.value = {
           top: rect.bottom + 4,
+          maxHeight: Math.max(0, spaceBelow - 12),
           left
         }
       }
@@ -1559,7 +1562,10 @@ const handleGlobalKeydown = (event: KeyboardEvent) => {
   }
 }
 
-const handleViewportChange = () => {
+const handleViewportChange = (event: Event) => {
+  // Capture sees scroll events from the teleported menu too.
+  if (event.type === 'scroll' && event.target instanceof Node &&
+      (dropdownRef.value?.contains(event.target) || actionMenuRef.value?.contains(event.target))) return
   if (actionMenuKeyId.value !== null) {
     closeActionMenu()
   }

@@ -2,9 +2,12 @@
   <header
     class="vsve-glass-header sticky top-0 z-50 h-16 shrink-0 border-b border-[var(--vsve-kumo-hairline)]"
   >
-    <div class="relative flex h-full items-center justify-between gap-3 px-3 sm:px-5">
+    <div
+      class="relative flex h-full items-center justify-between gap-1 px-3 sm:gap-3 sm:px-5"
+      :class="{ 'lg:grid lg:grid-cols-[minmax(max-content,1fr)_minmax(0,auto)_minmax(max-content,1fr)]': !appStore.backendModeEnabled }"
+    >
       <!-- Left: Mobile Sidebar Toggle + Square V Logo + VSVE + Static Version -->
-      <div class="flex shrink-0 items-center gap-2.5">
+      <div class="flex min-w-0 items-center gap-1.5 sm:gap-2.5">
         <button
           type="button"
           class="inline-flex h-8 w-8 items-center justify-center rounded-lg text-gray-600 transition-colors hover:bg-[var(--vsve-kumo-recessed)] hover:text-gray-950 dark:text-dark-300 dark:hover:text-white sm:hidden"
@@ -15,6 +18,7 @@
         </button>
 
         <VsveBrandMark
+          class="max-w-full overflow-hidden max-sm:hidden"
           :to="brandHomePath"
           size="md"
           :badge="isAdminRoute ? 'ADMIN' : ''"
@@ -23,17 +27,17 @@
         <VersionBadge v-if="siteVersion" :version="siteVersion" class="hidden sm:block" />
       </div>
 
-      <!-- Center: Unified Portal / Console Navigation Links (Mathematically centered on xl+, safe flex-centered on lg..xl) -->
+      <!-- Reserve space for the account controls before centering the links. -->
       <nav
         v-if="!appStore.backendModeEnabled"
-        class="hidden items-center justify-center gap-0.5 lg:flex xl:absolute xl:left-1/2 xl:-translate-x-1/2 xl:gap-1"
+        class="hidden min-w-0 items-center gap-0.5 overflow-x-auto overscroll-x-contain lg:flex xl:gap-1"
         aria-label="Primary"
       >
         <router-link
           v-for="link in centerNavLinks"
           :key="link.key"
           :to="link.to"
-          class="whitespace-nowrap rounded-md px-2.5 py-1.5 text-[13.5px] font-medium transition-colors xl:px-3"
+          class="shrink-0 whitespace-nowrap rounded-md px-2 py-1.5 text-[13.5px] font-medium transition-colors xl:px-3"
           :class="
             link.active
               ? 'bg-[var(--vsve-kumo-accent)] text-gray-950 font-semibold dark:text-white'
@@ -45,8 +49,8 @@
       </nav>
 
       <!-- Right: Announcements + Site Changes + Currency + Theme + Language + Recharge CTA + User Pill -->
-      <div class="flex shrink-0 items-center justify-end gap-1.5 sm:gap-2">
-        <AnnouncementBell v-if="user" />
+      <div class="flex shrink-0 items-center justify-end gap-0.5 sm:gap-2">
+        <AnnouncementBell v-if="user" :key="user.id" />
 
         <SiteChangesPopover />
 

@@ -32,7 +32,11 @@ export function useDisplayOrder<T extends { id: number }>(
     } catch {
       if (rows.value === optimistic) rows.value = previous
       store.showError(t('common.orderFailed'))
-      await reload()
+      try {
+        await reload()
+      } catch {
+        // Reload error is already handled or non-fatal after optimistic rollback.
+      }
     } finally {
       saving.value = false
     }

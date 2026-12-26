@@ -43,6 +43,13 @@ export function markSiteChangesSeen(ts: string | null): void {
   }
 }
 
+export function resetSiteChangesState(): void {
+  latestUpdatedAt.value = null
+  latestCounts.value = emptyCounts()
+  indicatorLoaded = false
+  indicatorInFlight = null
+}
+
 export function syncSiteChangesSummary(
   updatedAt: string | null | undefined,
   counts?: SiteChangeCounts | null
@@ -107,8 +114,12 @@ export function formatSiteChangeUpdatedAt(
 export function useSiteChangesState() {
   const hasUnread = computed(() => {
     if (!latestUpdatedAt.value || latestCounts.value.all === 0) return false
+    const latestMs = new Date(latestUpdatedAt.value).getTime()
+    if (Number.isNaN(latestMs)) return false
     if (!lastSeenAt.value) return true
-    return new Date(latestUpdatedAt.value).getTime() > new Date(lastSeenAt.value).getTime()
+    const seenMs = new Date(lastSeenAt.value).getTime()
+    if (Number.isNaN(seenMs)) return true
+    return latestMs > seenMs
   })
 
   return {
@@ -117,6 +128,7 @@ export function useSiteChangesState() {
     latestCounts,
     hasUnread,
     markSiteChangesSeen,
+    resetSiteChangesState,
     syncSiteChangesSummary,
     prefetchSiteChangesIndicator,
     formatSiteChangeUpdatedAt,

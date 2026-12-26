@@ -179,6 +179,7 @@ const DataTableStub = {
         </div>
         <slot name="cell-name" :value="row.name" :row="row" />
         <slot name="cell-key" :value="row.key" :row="row" />
+        <slot name="cell-group" :row="row" />
         <slot name="cell-actions" :row="row" />
         <div data-test="current-concurrency">
           <slot name="cell-current_concurrency" :value="row.current_concurrency" :row="row" />
@@ -229,8 +230,9 @@ const IconStub = {
   template: '<span data-test="icon">{{ name }}</span>',
 }
 
-const mountView = async () => {
+const mountView = async (attachTo?: HTMLElement) => {
   const wrapper = mount(KeysView, {
+    attachTo,
     global: {
       stubs: {
         AppLayout: AppLayoutStub,
@@ -760,6 +762,25 @@ describe('user KeysView column settings', () => {
       )
     })
 
+    it('keeps the group picker open during internal scroll but closes it on page scroll', async () => {
+      const host = document.createElement('div')
+      document.body.appendChild(host)
+      const wrapper = await mountView(host)
+      try {
+        await wrapper.get('[title="keys.clickToChangeGroup"]').trigger('click')
+        const list = wrapper.get('[data-test="key-group-list"]')
+        list.element.dispatchEvent(new Event('scroll'))
+        await nextTick()
+        expect(wrapper.find('[data-test="key-group-list"]').exists()).toBe(true)
+        window.dispatchEvent(new Event('scroll'))
+        await nextTick()
+        expect(wrapper.find('[data-test="key-group-list"]').exists()).toBe(false)
+      } finally {
+        wrapper.unmount()
+        host.remove()
+      }
+    })
+
     it('closes row overflow menu on Escape and viewport scroll', async () => {
       const wrapper = await mountView()
       await wrapper.get('[data-test="key-row-actions-menu"]').trigger('click')
@@ -781,6 +802,14 @@ describe('user KeysView column settings', () => {
   })
 
   describe('usage stats loading', () => {
+    it('keeps the table usable if the batch response omits stats', async () => {
+      getDashboardApiKeysUsage.mockResolvedValue({})
+      const wrapper = await mountView()
+      expect(wrapper.find('[data-test="usage-pending"]').exists()).toBe(false)
+      expect(wrapper.find('[title="keys.clickToChangeGroup"]').exists()).toBe(true)
+      wrapper.unmount()
+    })
+
     it('renders the key list without waiting for slow usage stats', async () => {
       let resolveUsage!: (value: { stats: Record<string, unknown> }) => void
       getDashboardApiKeysUsage.mockReturnValue(new Promise((resolve) => { resolveUsage = resolve }))

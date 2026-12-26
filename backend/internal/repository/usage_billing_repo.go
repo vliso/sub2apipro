@@ -4,12 +4,15 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"math"
 	"strings"
 
 	dbent "github.com/Wei-Shaw/sub2api/ent"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 )
+
+var errUsageBillingNegativeAmount = errors.New("usage billing contains negative amount")
 
 type usageBillingRepository struct {
 	db *sql.DB
@@ -30,6 +33,14 @@ func (r *usageBillingRepository) Apply(ctx context.Context, cmd *service.UsageBi
 	cmd.Normalize()
 	if cmd.RequestID == "" {
 		return nil, service.ErrUsageBillingRequestIDRequired
+	}
+	for _, amount := range []float64{cmd.BalanceCost, cmd.SubscriptionCost, cmd.APIKeyQuotaCost, cmd.APIKeyRateLimitCost, cmd.AccountQuotaCost} {
+		if math.IsNaN(amount) || math.IsInf(amount, 0) {
+			return nil, errUsageBillingBatchNonFiniteAmount
+		}
+		if amount < 0 {
+			return nil, errUsageBillingNegativeAmount
+		}
 	}
 
 	tx, err := r.db.BeginTx(ctx, nil)
@@ -135,6 +146,14 @@ func (r *usageBillingRepository) applyBatchImageBalanceHold(
 	cmd.Normalize()
 	if cmd.RequestID == "" {
 		return nil, service.ErrUsageBillingRequestIDRequired
+	}
+	for _, amount := range []float64{cmd.HoldAmount, cmd.ActualAmount} {
+		if math.IsNaN(amount) || math.IsInf(amount, 0) {
+			return nil, errUsageBillingBatchNonFiniteAmount
+		}
+		if amount < 0 {
+			return nil, errUsageBillingNegativeAmount
+		}
 	}
 
 	tx, err := r.db.BeginTx(ctx, nil)

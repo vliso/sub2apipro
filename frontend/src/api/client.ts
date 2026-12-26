@@ -38,10 +38,18 @@ const getUserTimezone = (): string => {
   }
 }
 
+const safeStorageGet = (key: string): string | null => {
+  try {
+    return localStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+
 apiClient.interceptors.request.use(
   (config: InternalAxiosRequestConfig) => {
     // Attach token from localStorage
-    const token = localStorage.getItem('auth_token')
+    const token = safeStorageGet('auth_token')
     if (token && config.headers) {
       config.headers.Authorization = `Bearer ${token}`
     }
@@ -52,11 +60,22 @@ apiClient.interceptors.request.use(
     }
 
     // Attach timezone for all GET requests (backend may use it for default date ranges)
-    if (config.method === 'get') {
-      if (!config.params) {
-        config.params = {}
+    if (config.method?.toLowerCase() === 'get') {
+      const tz = getUserTimezone()
+      if (config.params instanceof URLSearchParams) {
+        const nextParams = new URLSearchParams(config.params)
+        if (!nextParams.has('timezone')) {
+          nextParams.set('timezone', tz)
+        }
+        config.params = nextParams
+      } else if (config.params && typeof config.params === 'object') {
+        const existing = config.params as Record<string, unknown>
+        if (existing.timezone === undefined || existing.timezone === null || existing.timezone === '') {
+          config.params = { ...existing, timezone: tz }
+        }
+      } else {
+        config.params = { timezone: tz }
       }
-      config.params.timezone = getUserTimezone()
     }
 
     if (config.headers) {
@@ -206,14 +225,18 @@ apiClient.interceptors.response.use(
       // The upstream account can lose authorization while the admin session is valid.
       const quotaAuthFailure = apiData.reason === 'OPENAI_QUOTA_UPSTREAM_ERROR' ||
         apiData.reason === 'OPENAI_QUOTA_RESET_UPSTREAM_ERROR'
-      if (status === 401 && !quotaAuthFailure && !originalRequest._retry) {
-        const refreshToken = localStorage.getItem('refresh_token')
+      if (status === 401 && !quotaAuthFailure && originalRequest && !originalRequest._retry) {
+        const refreshToken = safeStorageGet('refresh_token')
         const isAuthEndpoint =
-          url.includes('/auth/login') || url.includes('/auth/register') || url.includes('/auth/refresh')
+          url.includes('/auth/login') ||
+          url.includes('/auth/register') ||
+          url.includes('/auth/refresh') ||
+          url.includes('/auth/geetest-onelogin') ||
+          url.includes('/auth/passkey/login')
 
         // If we have a refresh token and this is not an auth endpoint, try to refresh
         if (refreshToken && !isAuthEndpoint) {
-          const refreshSessionUser = localStorage.getItem('auth_user')
+          const refreshSessionUser = safeStorageGet('auth_user')
           originalRequest._retry = true
 
           try {

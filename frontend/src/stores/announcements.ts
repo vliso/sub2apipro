@@ -3,7 +3,7 @@ import { ref, computed } from 'vue'
 import { announcementsAPI } from '@/api'
 import type { UserAnnouncement } from '@/types'
 
-const THROTTLE_MS = 20 * 60 * 1000 // 20 minutes
+const THROTTLE_MS = 60_000
 
 export const useAnnouncementStore = defineStore('announcements', () => {
   // State
@@ -16,6 +16,8 @@ export const useAnnouncementStore = defineStore('announcements', () => {
   // Session-scoped dedup set — not reactive, used as plain lookup only
   let shownPopupIds = new Set<number>()
   let fetchGeneration = 0
+  let session = 0
+  let popupTimer: ReturnType<typeof setTimeout> | undefined
 
   // Getters
   const unreadCount = computed(() =>
@@ -37,7 +39,11 @@ export const useAnnouncementStore = defineStore('announcements', () => {
       loading.value = true
       const all = await announcementsAPI.list(false)
       if (generation !== fetchGeneration) return
-      announcements.value = all.slice(0, 20)
+      // A refresh started before a read acknowledgement must not resurrect its unread dot.
+      const read = new Map(announcements.value.filter(a => a.read_at).map(a => [a.id, a.read_at]))
+      announcements.value = all.map(a =>
+        !a.read_at && read.has(a.id) ? { ...a, read_at: read.get(a.id) } : a
+      )
       enqueueNewPopups()
     } catch (err: any) {
       if (generation !== fetchGeneration) return
@@ -50,20 +56,13 @@ export const useAnnouncementStore = defineStore('announcements', () => {
   }
 
   function enqueueNewPopups() {
-    const newPopups = announcements.value.filter(
-      (a) => a.notify_mode === 'popup' && !a.read_at && !shownPopupIds.has(a.id)
-    )
-    if (newPopups.length === 0) return
-
-    for (const p of newPopups) {
-      if (!popupQueue.value.some((q) => q.id === p.id)) {
-        popupQueue.value.push(p)
-      }
+    const eligible = announcements.value.filter(a => a.notify_mode === 'popup' && !a.read_at)
+    if (currentPopup.value) {
+      const currentId = currentPopup.value.id
+      currentPopup.value = eligible.find(a => a.id === currentId) ?? null
     }
-
-    if (!currentPopup.value) {
-      showNextPopup()
-    }
+    popupQueue.value = eligible.filter(a => !shownPopupIds.has(a.id))
+    if (!currentPopup.value && !popupTimer) showNextPopup()
   }
 
   function showNextPopup() {
@@ -85,16 +84,22 @@ export const useAnnouncementStore = defineStore('announcements', () => {
 
     // Show next popup after a short delay
     if (popupQueue.value.length > 0) {
-      setTimeout(() => showNextPopup(), 300)
+      popupTimer = setTimeout(() => {
+        popupTimer = undefined
+        showNextPopup()
+      }, 300)
     }
   }
 
   async function markAsRead(id: number) {
+    const owner = session
     try {
       await announcementsAPI.markRead(id)
+      if (owner !== session) return false
       const ann = announcements.value.find((a) => a.id === id)
       if (ann) {
         ann.read_at = new Date().toISOString()
+        enqueueNewPopups()
       }
       return true
     } catch (err: any) {
@@ -107,23 +112,32 @@ export const useAnnouncementStore = defineStore('announcements', () => {
     const unread = announcements.value.filter((a) => !a.read_at)
     if (unread.length === 0) return
 
+    const owner = session
     try {
       loading.value = true
-      const results = await Promise.allSettled(unread.map(async (a) => {
-        await announcementsAPI.markRead(a.id)
-        a.read_at = new Date().toISOString()
-      }))
-      const failure = results.find((result) => result.status === 'rejected')
+      // The API returns up to 200 items. Keep read acknowledgements bounded.
+      let failure: PromiseRejectedResult | undefined
+      for (let i = 0; i < unread.length && owner === session; i += 5) {
+        const results = await Promise.allSettled(unread.slice(i, i + 5).map(async (a) => {
+          await announcementsAPI.markRead(a.id)
+          if (owner !== session) return
+          const current = announcements.value.find(item => item.id === a.id)
+          if (current) current.read_at = new Date().toISOString()
+        }))
+        failure ??= results.find((result): result is PromiseRejectedResult => result.status === 'rejected')
+      }
+      if (owner !== session) return
+      enqueueNewPopups()
       if (failure) throw failure.reason
-    } catch (err: any) {
-      console.error('Failed to mark all as read:', err)
-      throw err
     } finally {
-      loading.value = false
+      if (owner === session) loading.value = false
     }
   }
 
   function reset() {
+    session++
+    clearTimeout(popupTimer)
+    popupTimer = undefined
     fetchGeneration++
     announcements.value = []
     lastFetchTime.value = 0

@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -55,7 +54,7 @@ func TestPgDumperHoldsMigrationLockThroughReaderClose(t *testing.T) {
 		require.Equal(t, "pg_dump", name)
 		require.Contains(t, args, "--clean")
 		require.NoError(t, mock.ExpectationsWereMet(), "migration lock must be acquired before pg_dump is created")
-		return exec.CommandContext(ctx, "sh", "-c", "printf backup-data")
+		return backupTestProcess(ctx, "dump")
 	})
 	mock = createdMock
 	expectBackupMigrationLock(mock)
@@ -76,7 +75,7 @@ func TestPgDumperHoldsMigrationLockThroughReaderClose(t *testing.T) {
 
 func TestPgDumperReleasesMigrationLockWhenStdoutPipeSetupFails(t *testing.T) {
 	dumper, mock := newTestPgDumper(t, func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
-		cmd := exec.CommandContext(ctx, "sh", "-c", "true")
+		cmd := backupTestProcess(ctx, "noop")
 		cmd.Stdout = io.Discard
 		return cmd
 	})
@@ -104,7 +103,7 @@ func TestPgDumperReleasesMigrationLockWhenProcessStartFails(t *testing.T) {
 
 func TestPgDumperReleasesMigrationLockWhenProcessFails(t *testing.T) {
 	dumper, mock := newTestPgDumper(t, func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
-		return exec.CommandContext(ctx, "sh", "-c", "printf partial-backup; exit 7")
+		return backupTestProcess(ctx, "partial")
 	})
 	expectBackupMigrationLock(mock)
 
@@ -120,7 +119,7 @@ func TestPgDumperReleasesMigrationLockWhenProcessFails(t *testing.T) {
 
 func TestPgDumperReportsUnlockFailureAndDiscardsConnection(t *testing.T) {
 	dumper, mock := newTestPgDumper(t, func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
-		return exec.CommandContext(ctx, "sh", "-c", "printf backup-data")
+		return backupTestProcess(ctx, "dump")
 	})
 	expectBackupMigrationLock(mock)
 
@@ -139,7 +138,7 @@ func TestPgDumperDoesNotStartProcessWhenMigrationLockFails(t *testing.T) {
 	commandCreated := false
 	dumper, mock := newTestPgDumper(t, func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
 		commandCreated = true
-		return exec.CommandContext(ctx, "sh", "-c", "true")
+		return backupTestProcess(ctx, "noop")
 	})
 	mock.ExpectQuery(regexp.QuoteMeta("SELECT pg_try_advisory_lock($1)")).
 		WithArgs(migrationsAdvisoryLockID).
@@ -159,19 +158,42 @@ func TestPgDumperRejectsNilDatabase(t *testing.T) {
 	require.ErrorContains(t, err, "nil sql db")
 }
 
+// Reuse the test executable so these tests exercise real pipes and exit codes
+// on Windows and Unix without requiring a shell or installed PostgreSQL tools.
+func backupTestProcess(ctx context.Context, mode string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestPgDumperChildProcess$")
+	cmd.Env = append(os.Environ(), "VSVE_TEST_PG_CHILD="+mode)
+	return cmd
+}
+
+func TestPgDumperChildProcess(t *testing.T) {
+	switch os.Getenv("VSVE_TEST_PG_CHILD") {
+	case "dump":
+		_, _ = io.WriteString(os.Stdout, "backup-data")
+	case "partial":
+		_, _ = io.WriteString(os.Stdout, "partial-backup")
+		os.Exit(7)
+	case "restore":
+		body, err := io.ReadAll(os.Stdin)
+		if err != nil || string(body) != "INSERT INTO broken VALUES (1);" {
+			os.Exit(2)
+		}
+		_, _ = io.WriteString(os.Stderr, "SQL failure")
+		os.Exit(3)
+	case "noop":
+	default:
+		return
+	}
+	os.Exit(0)
+}
+
 func TestPgDumperRestoreStopsOnSQLFailure(t *testing.T) {
-	dir := t.TempDir()
-	argsFile := filepath.Join(dir, "args")
-	script := filepath.Join(dir, "psql")
-	require.NoError(t, os.WriteFile(script, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$PSQL_ARGS_FILE\"\ncat >/dev/null\n"), 0700))
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("PSQL_ARGS_FILE", argsFile)
-
-	dumper := &PgDumper{cfg: &config.DatabaseConfig{Host: "db", Port: 5432, User: "user", DBName: "db"}}
-	require.NoError(t, dumper.Restore(context.Background(), strings.NewReader("INSERT INTO broken VALUES (1);")))
-
-	args, err := os.ReadFile(argsFile)
-	require.NoError(t, err)
-	require.Contains(t, string(args), "--single-transaction\n")
-	require.Contains(t, string(args), "-v\nON_ERROR_STOP=1\n")
+	dumper, _ := newTestPgDumper(t, func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		require.Equal(t, "psql", name)
+		require.Contains(t, args, "--single-transaction")
+		require.Contains(t, strings.Join(args, " "), "-v ON_ERROR_STOP=1")
+		return backupTestProcess(ctx, "restore")
+	})
+	err := dumper.Restore(context.Background(), strings.NewReader("INSERT INTO broken VALUES (1);"))
+	require.ErrorContains(t, err, "SQL failure")
 }

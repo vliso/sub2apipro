@@ -19,6 +19,7 @@ import (
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/oauth"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
+	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 
 	"github.com/gin-gonic/gin"
@@ -87,6 +88,7 @@ type wechatOAuthUserInfoResponse struct {
 }
 
 type wechatPaymentOAuthContext struct {
+	UserID             int64  `json:"user_id,omitempty"`
 	ProviderInstanceID int64  `json:"provider_instance_id,omitempty"`
 	PaymentType        string `json:"payment_type"`
 	Amount             string `json:"amount,omitempty"`
@@ -364,7 +366,12 @@ func (h *AuthHandler) WeChatPaymentOAuthStart(c *gin.Context) {
 			return
 		}
 	}
+	var authedUserID int64
+	if subject, ok := middleware.GetAuthSubjectFromContext(c); ok && subject.UserID > 0 {
+		authedUserID = subject.UserID
+	}
 	rawContext, err := encodeWeChatPaymentOAuthContext(wechatPaymentOAuthContext{
+		UserID:             authedUserID,
 		ProviderInstanceID: providerID,
 		PaymentType:        paymentType,
 		Amount:             strings.TrimSpace(c.Query("amount")),
@@ -466,6 +473,7 @@ func (h *AuthHandler) WeChatPaymentOAuthCallback(c *gin.Context) {
 	}
 
 	resumeToken, err := h.wechatPaymentResumeService().CreateWeChatPaymentResumeToken(service.WeChatPaymentResumeClaims{
+		UserID:             paymentContext.UserID,
 		OpenID:             openid,
 		PaymentType:        paymentContext.PaymentType,
 		ProviderInstanceID: paymentContext.ProviderInstanceID,

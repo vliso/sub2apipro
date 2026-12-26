@@ -33658,6 +33658,7 @@ type PaymentProviderInstanceMutation struct {
 	_config           *string
 	supported_types   *string
 	enabled           *bool
+	retired_at        *time.Time
 	payment_mode      *string
 	sort_order        *int
 	addsort_order     *int
@@ -33948,6 +33949,55 @@ func (m *PaymentProviderInstanceMutation) OldEnabled(ctx context.Context) (v boo
 // ResetEnabled resets all changes to the "enabled" field.
 func (m *PaymentProviderInstanceMutation) ResetEnabled() {
 	m.enabled = nil
+}
+
+// SetRetiredAt sets the "retired_at" field.
+func (m *PaymentProviderInstanceMutation) SetRetiredAt(t time.Time) {
+	m.retired_at = &t
+}
+
+// RetiredAt returns the value of the "retired_at" field in the mutation.
+func (m *PaymentProviderInstanceMutation) RetiredAt() (r time.Time, exists bool) {
+	v := m.retired_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRetiredAt returns the old "retired_at" field's value of the PaymentProviderInstance entity.
+// If the PaymentProviderInstance object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PaymentProviderInstanceMutation) OldRetiredAt(ctx context.Context) (v *time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRetiredAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRetiredAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRetiredAt: %w", err)
+	}
+	return oldValue.RetiredAt, nil
+}
+
+// ClearRetiredAt clears the value of the "retired_at" field.
+func (m *PaymentProviderInstanceMutation) ClearRetiredAt() {
+	m.retired_at = nil
+	m.clearedFields[paymentproviderinstance.FieldRetiredAt] = struct{}{}
+}
+
+// RetiredAtCleared returns if the "retired_at" field was cleared in this mutation.
+func (m *PaymentProviderInstanceMutation) RetiredAtCleared() bool {
+	_, ok := m.clearedFields[paymentproviderinstance.FieldRetiredAt]
+	return ok
+}
+
+// ResetRetiredAt resets all changes to the "retired_at" field.
+func (m *PaymentProviderInstanceMutation) ResetRetiredAt() {
+	m.retired_at = nil
+	delete(m.clearedFields, paymentproviderinstance.FieldRetiredAt)
 }
 
 // SetPaymentMode sets the "payment_mode" field.
@@ -34256,7 +34306,7 @@ func (m *PaymentProviderInstanceMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *PaymentProviderInstanceMutation) Fields() []string {
-	fields := make([]string, 0, 12)
+	fields := make([]string, 0, 13)
 	if m.provider_key != nil {
 		fields = append(fields, paymentproviderinstance.FieldProviderKey)
 	}
@@ -34271,6 +34321,9 @@ func (m *PaymentProviderInstanceMutation) Fields() []string {
 	}
 	if m.enabled != nil {
 		fields = append(fields, paymentproviderinstance.FieldEnabled)
+	}
+	if m.retired_at != nil {
+		fields = append(fields, paymentproviderinstance.FieldRetiredAt)
 	}
 	if m.payment_mode != nil {
 		fields = append(fields, paymentproviderinstance.FieldPaymentMode)
@@ -34311,6 +34364,8 @@ func (m *PaymentProviderInstanceMutation) Field(name string) (ent.Value, bool) {
 		return m.SupportedTypes()
 	case paymentproviderinstance.FieldEnabled:
 		return m.Enabled()
+	case paymentproviderinstance.FieldRetiredAt:
+		return m.RetiredAt()
 	case paymentproviderinstance.FieldPaymentMode:
 		return m.PaymentMode()
 	case paymentproviderinstance.FieldSortOrder:
@@ -34344,6 +34399,8 @@ func (m *PaymentProviderInstanceMutation) OldField(ctx context.Context, name str
 		return m.OldSupportedTypes(ctx)
 	case paymentproviderinstance.FieldEnabled:
 		return m.OldEnabled(ctx)
+	case paymentproviderinstance.FieldRetiredAt:
+		return m.OldRetiredAt(ctx)
 	case paymentproviderinstance.FieldPaymentMode:
 		return m.OldPaymentMode(ctx)
 	case paymentproviderinstance.FieldSortOrder:
@@ -34401,6 +34458,13 @@ func (m *PaymentProviderInstanceMutation) SetField(name string, value ent.Value)
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetEnabled(v)
+		return nil
+	case paymentproviderinstance.FieldRetiredAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRetiredAt(v)
 		return nil
 	case paymentproviderinstance.FieldPaymentMode:
 		v, ok := value.(string)
@@ -34495,7 +34559,11 @@ func (m *PaymentProviderInstanceMutation) AddField(name string, value ent.Value)
 // ClearedFields returns all nullable fields that were cleared during this
 // mutation.
 func (m *PaymentProviderInstanceMutation) ClearedFields() []string {
-	return nil
+	var fields []string
+	if m.FieldCleared(paymentproviderinstance.FieldRetiredAt) {
+		fields = append(fields, paymentproviderinstance.FieldRetiredAt)
+	}
+	return fields
 }
 
 // FieldCleared returns a boolean indicating if a field with the given name was
@@ -34508,6 +34576,11 @@ func (m *PaymentProviderInstanceMutation) FieldCleared(name string) bool {
 // ClearField clears the value of the field with the given name. It returns an
 // error if the field is not defined in the schema.
 func (m *PaymentProviderInstanceMutation) ClearField(name string) error {
+	switch name {
+	case paymentproviderinstance.FieldRetiredAt:
+		m.ClearRetiredAt()
+		return nil
+	}
 	return fmt.Errorf("unknown PaymentProviderInstance nullable field %s", name)
 }
 
@@ -34529,6 +34602,9 @@ func (m *PaymentProviderInstanceMutation) ResetField(name string) error {
 		return nil
 	case paymentproviderinstance.FieldEnabled:
 		m.ResetEnabled()
+		return nil
+	case paymentproviderinstance.FieldRetiredAt:
+		m.ResetRetiredAt()
 		return nil
 	case paymentproviderinstance.FieldPaymentMode:
 		m.ResetPaymentMode()

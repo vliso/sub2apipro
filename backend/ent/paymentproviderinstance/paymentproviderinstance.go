@@ -23,6 +23,8 @@ const (
 	FieldSupportedTypes = "supported_types"
 	// FieldEnabled holds the string denoting the enabled field in the database.
 	FieldEnabled = "enabled"
+	// FieldRetiredAt holds the string denoting the retired_at field in the database.
+	FieldRetiredAt = "retired_at"
 	// FieldPaymentMode holds the string denoting the payment_mode field in the database.
 	FieldPaymentMode = "payment_mode"
 	// FieldSortOrder holds the string denoting the sort_order field in the database.
@@ -49,6 +51,7 @@ var Columns = []string{
 	FieldConfig,
 	FieldSupportedTypes,
 	FieldEnabled,
+	FieldRetiredAt,
 	FieldPaymentMode,
 	FieldSortOrder,
 	FieldLimits,
@@ -132,6 +135,11 @@ func BySupportedTypes(opts ...sql.OrderTermOption) OrderOption {
 // ByEnabled orders the results by the enabled field.
 func ByEnabled(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldEnabled, opts...).ToFunc()
+}
+
+// ByRetiredAt orders the results by the retired_at field.
+func ByRetiredAt(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldRetiredAt, opts...).ToFunc()
 }
 
 // ByPaymentMode orders the results by the payment_mode field.

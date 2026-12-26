@@ -46,6 +46,10 @@ func (r *displayOrderRepository) Reorder(ctx context.Context, resource string, b
 	}
 	defer func() { _ = tx.Rollback() }()
 	if resource == "groups" {
+		// Lock in deterministic primary-key order before normalizing shared ranks to avoid deadlocks.
+		if _, err = tx.ExecContext(ctx, `SELECT id FROM groups WHERE deleted_at IS NULL ORDER BY id FOR UPDATE`); err != nil {
+			return err
+		}
 		// Existing groups (and new groups with default 0) may share a rank.
 		_, err = tx.ExecContext(ctx, `WITH ranked AS (
    SELECT id, row_number() OVER (ORDER BY sort_order,id) AS rank
@@ -79,6 +83,28 @@ func (r *displayOrderRepository) Reorder(ctx context.Context, resource string, b
 	if len(slots) != len(ids) {
 		return service.ErrStaleOrder
 	}
+	if resource != "groups" && hasDuplicateSlots(slots) {
+		whereClause := ""
+		if filter != "" {
+			whereClause = " WHERE deleted_at IS NULL"
+		}
+		lockAll := fmt.Sprintf("SELECT id FROM %s%s ORDER BY id FOR UPDATE", resource, whereClause)
+		if _, err = tx.ExecContext(ctx, lockAll); err != nil {
+			return err
+		}
+		normalizeSQL := fmt.Sprintf(`WITH ranked AS (
+   SELECT id, row_number() OVER (ORDER BY %s, id) AS rank
+   FROM %s%s
+  ) UPDATE %s t SET %s = r.rank FROM ranked r
+  WHERE t.id = r.id AND (t.%s IS NULL OR t.%s <> r.rank)`, position, resource, whereClause, resource, column, column, column)
+		if _, err = tx.ExecContext(ctx, normalizeSQL); err != nil {
+			return err
+		}
+		slots, err = reloadSlots(ctx, tx, query, ids, before)
+		if err != nil {
+			return err
+		}
+	}
 	update := fmt.Sprintf(`UPDATE %s t SET %s=ordered.pos
  FROM unnest($1::bigint[], $2::bigint[]) AS ordered(id,pos)
  WHERE t.id=ordered.id`, resource, column)
@@ -86,4 +112,39 @@ func (r *displayOrderRepository) Reorder(ctx context.Context, resource string, b
 		return err
 	}
 	return tx.Commit()
+}
+
+func hasDuplicateSlots(slots []int64) bool {
+	for i := 1; i < len(slots); i++ {
+		if slots[i] == slots[i-1] {
+			return true
+		}
+	}
+	return false
+}
+
+func reloadSlots(ctx context.Context, tx *sql.Tx, query string, ids, before []int64) ([]int64, error) {
+	rows, err := tx.QueryContext(ctx, query, pq.Array(ids))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	slots := make([]int64, 0, len(ids))
+	for rows.Next() {
+		var id, slot int64
+		if err := rows.Scan(&id, &slot); err != nil {
+			return nil, err
+		}
+		if len(slots) >= len(before) || before[len(slots)] != id {
+			return nil, service.ErrStaleOrder
+		}
+		slots = append(slots, slot)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(slots) != len(ids) {
+		return nil, service.ErrStaleOrder
+	}
+	return slots, nil
 }

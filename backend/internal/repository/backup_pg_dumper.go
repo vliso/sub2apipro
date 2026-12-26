@@ -61,11 +61,7 @@ func (d *PgDumper) Dump(ctx context.Context) (io.ReadCloser, error) {
 		"--if-exists",
 	}
 
-	commandContext := d.commandContext
-	if commandContext == nil {
-		commandContext = exec.CommandContext
-	}
-	cmd := commandContext(ctx, "pg_dump", args...)
+	cmd := d.command(ctx, "pg_dump", args...)
 	if d.cfg.Password != "" {
 		cmd.Env = append(cmd.Environ(), "PGPASSWORD="+d.cfg.Password)
 	}
@@ -105,6 +101,13 @@ func discardSQLConnection(conn *sql.Conn) {
 	_ = conn.Close()
 }
 
+func (d *PgDumper) command(ctx context.Context, name string, args ...string) *exec.Cmd {
+	if d.commandContext != nil {
+		return d.commandContext(ctx, name, args...)
+	}
+	return exec.CommandContext(ctx, name, args...)
+}
+
 // Restore executes psql to restore from a streaming reader
 func (d *PgDumper) Restore(ctx context.Context, data io.Reader) error {
 	args := []string{
@@ -116,7 +119,7 @@ func (d *PgDumper) Restore(ctx context.Context, data io.Reader) error {
 		"-v", "ON_ERROR_STOP=1",
 	}
 
-	cmd := exec.CommandContext(ctx, "psql", args...)
+	cmd := d.command(ctx, "psql", args...)
 	if d.cfg.Password != "" {
 		cmd.Env = append(cmd.Environ(), "PGPASSWORD="+d.cfg.Password)
 	}

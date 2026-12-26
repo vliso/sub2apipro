@@ -12,7 +12,17 @@ function readFrontendFile(path: string): string {
   return readFileSync(resolve(frontendRoot, path), 'utf8')
 }
 
-describe('Stripe lazy-loading contract', () => {
+describe('Payment SDK lazy-loading contract', () => {
+  it('keeps the Airwallex side effects behind the payment view import', () => {
+    expect(readFrontendFile('src/views/user/AirwallexPaymentView.vue')).toContain(
+      "await import('@airwallex/components-sdk')"
+    )
+    const config = readFrontendFile('vite.config.ts')
+    const rules = config.slice(0, config.indexOf("return 'vendor-misc'"))
+    expect(rules).toContain("id.includes('/@airwallex/components-sdk/')")
+    expect(rules).toContain("return 'vendor-airwallex'")
+  })
+
   it.each(stripeConsumers)('%s uses the side-effect-free Stripe loader', (path) => {
     const source = readFrontendFile(path)
 

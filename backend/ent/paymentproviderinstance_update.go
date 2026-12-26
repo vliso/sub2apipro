@@ -98,6 +98,26 @@ func (_u *PaymentProviderInstanceUpdate) SetNillableEnabled(v *bool) *PaymentPro
 	return _u
 }
 
+// SetRetiredAt sets the "retired_at" field.
+func (_u *PaymentProviderInstanceUpdate) SetRetiredAt(v time.Time) *PaymentProviderInstanceUpdate {
+	_u.mutation.SetRetiredAt(v)
+	return _u
+}
+
+// SetNillableRetiredAt sets the "retired_at" field if the given value is not nil.
+func (_u *PaymentProviderInstanceUpdate) SetNillableRetiredAt(v *time.Time) *PaymentProviderInstanceUpdate {
+	if v != nil {
+		_u.SetRetiredAt(*v)
+	}
+	return _u
+}
+
+// ClearRetiredAt clears the value of the "retired_at" field.
+func (_u *PaymentProviderInstanceUpdate) ClearRetiredAt() *PaymentProviderInstanceUpdate {
+	_u.mutation.ClearRetiredAt()
+	return _u
+}
+
 // SetPaymentMode sets the "payment_mode" field.
 func (_u *PaymentProviderInstanceUpdate) SetPaymentMode(v string) *PaymentProviderInstanceUpdate {
 	_u.mutation.SetPaymentMode(v)
@@ -274,6 +294,12 @@ func (_u *PaymentProviderInstanceUpdate) sqlSave(ctx context.Context) (_node int
 	if value, ok := _u.mutation.Enabled(); ok {
 		_spec.SetField(paymentproviderinstance.FieldEnabled, field.TypeBool, value)
 	}
+	if value, ok := _u.mutation.RetiredAt(); ok {
+		_spec.SetField(paymentproviderinstance.FieldRetiredAt, field.TypeTime, value)
+	}
+	if _u.mutation.RetiredAtCleared() {
+		_spec.ClearField(paymentproviderinstance.FieldRetiredAt, field.TypeTime)
+	}
 	if value, ok := _u.mutation.PaymentMode(); ok {
 		_spec.SetField(paymentproviderinstance.FieldPaymentMode, field.TypeString, value)
 	}
@@ -382,6 +408,26 @@ func (_u *PaymentProviderInstanceUpdateOne) SetNillableEnabled(v *bool) *Payment
 	if v != nil {
 		_u.SetEnabled(*v)
 	}
+	return _u
+}
+
+// SetRetiredAt sets the "retired_at" field.
+func (_u *PaymentProviderInstanceUpdateOne) SetRetiredAt(v time.Time) *PaymentProviderInstanceUpdateOne {
+	_u.mutation.SetRetiredAt(v)
+	return _u
+}
+
+// SetNillableRetiredAt sets the "retired_at" field if the given value is not nil.
+func (_u *PaymentProviderInstanceUpdateOne) SetNillableRetiredAt(v *time.Time) *PaymentProviderInstanceUpdateOne {
+	if v != nil {
+		_u.SetRetiredAt(*v)
+	}
+	return _u
+}
+
+// ClearRetiredAt clears the value of the "retired_at" field.
+func (_u *PaymentProviderInstanceUpdateOne) ClearRetiredAt() *PaymentProviderInstanceUpdateOne {
+	_u.mutation.ClearRetiredAt()
 	return _u
 }
 
@@ -590,6 +636,12 @@ func (_u *PaymentProviderInstanceUpdateOne) sqlSave(ctx context.Context) (_node 
 	}
 	if value, ok := _u.mutation.Enabled(); ok {
 		_spec.SetField(paymentproviderinstance.FieldEnabled, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.RetiredAt(); ok {
+		_spec.SetField(paymentproviderinstance.FieldRetiredAt, field.TypeTime, value)
+	}
+	if _u.mutation.RetiredAtCleared() {
+		_spec.ClearField(paymentproviderinstance.FieldRetiredAt, field.TypeTime)
 	}
 	if value, ok := _u.mutation.PaymentMode(); ok {
 		_spec.SetField(paymentproviderinstance.FieldPaymentMode, field.TypeString, value)

@@ -164,6 +164,18 @@ func TestProviderRetirementKeepsHistoricalRefundBinding(t *testing.T) {
 		Save(ctx)
 	require.NoError(t, err)
 
+	// An in-progress order must keep the provider active and visible.
+	require.NoError(t, client.PaymentOrder.UpdateOneID(order.ID).SetStatus(OrderStatusPending).Exec(ctx))
+	require.Error(t, svc.DeleteProviderInstance(ctx, p2.ID))
+	active, err := svc.ListProviderInstances(ctx)
+	require.NoError(t, err)
+	require.Len(t, active, 2)
+	require.True(t, active[1].Enabled)
+	// Older orders can carry only the immutable snapshot.
+	require.NoError(t, client.PaymentOrder.UpdateOneID(order.ID).ClearProviderInstanceID().Exec(ctx))
+	require.Error(t, svc.DeleteProviderInstance(ctx, p2.ID))
+	require.NoError(t, client.PaymentOrder.UpdateOneID(order.ID).SetStatus(OrderStatusCompleted).Exec(ctx))
+
 	// Retirement must keep the original provider for refunds.
 	require.NoError(t, svc.DeleteProviderInstance(ctx, p2.ID))
 	historical, err := client.PaymentOrder.Get(ctx, order.ID)
@@ -173,6 +185,21 @@ func TestProviderRetirementKeepsHistoricalRefundBinding(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, p2.ID, inst.ID)
 	require.False(t, inst.Enabled)
+	require.NotNil(t, inst.RetiredAt)
+	enabled := true
+	_, err = svc.UpdateProviderInstance(ctx, p2.ID, UpdateProviderInstanceRequest{Enabled: &enabled})
+	require.Error(t, err)
+	// Manual disable remains visible and reversible; retirement does not.
+	disabled := false
+	_, err = svc.UpdateProviderInstance(ctx, p1.ID, UpdateProviderInstanceRequest{Enabled: &disabled})
+	require.NoError(t, err)
+	listed, err := svc.ListProviderInstancesWithConfig(ctx)
+	require.NoError(t, err)
+	require.Len(t, listed, 1)
+	require.Equal(t, p1.ID, listed[0].ID)
+	require.False(t, listed[0].Enabled)
+	_, err = svc.UpdateProviderInstance(ctx, p1.ID, UpdateProviderInstanceRequest{Enabled: &enabled})
+	require.NoError(t, err)
 	p2New, err := svc.CreateProviderInstance(ctx, CreateProviderInstanceRequest{
 		ProviderKey:    payment.TypeEasyPayV2,
 		Name:           "Provider 2 Recreated",
@@ -186,6 +213,12 @@ func TestProviderRetirementKeepsHistoricalRefundBinding(t *testing.T) {
 
 	// A provider without orders can be deleted, but its ID stays retired.
 	require.NoError(t, svc.DeleteProviderInstance(ctx, p1.ID))
+	_, err = client.PaymentProviderInstance.Get(ctx, p1.ID)
+	require.Error(t, err)
+	remaining, err := svc.ListProviderInstances(ctx)
+	require.NoError(t, err)
+	require.Len(t, remaining, 1)
+	require.Equal(t, p2New.ID, remaining[0].ID)
 
 	p1New, err := svc.CreateProviderInstance(ctx, CreateProviderInstanceRequest{
 		ProviderKey:    payment.TypeEasyPay,

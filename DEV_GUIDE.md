@@ -20,7 +20,7 @@
 
 ### 1. 前端门户与布局
 - **门户总框架与黑曜石页脚**：`frontend/src/components/layout/PortalLayout.vue`
-  - 顶栏导航：`frontend/src/components/navigation/VsveTopNavbar.vue`（导航项绝对居中 `xl:left-1/2 xl:-translate-x-1/2`，主题切换 `VsveThemeSwitcher.vue`）
+  - 顶栏导航：`frontend/src/components/navigation/VsveTopNavbar.vue`（三列 Grid 为品牌和操作区预留实际宽度，空间足够时居中，窄屏切换抽屉，主题切换 `VsveThemeSwitcher.vue`）
   - 页脚动效：`frontend/src/components/common/VsvePatternWaves.vue`（原生 WebGL2 3-Pass 丝绸波纹 + 烟熏玻璃）
 - **首页**：`frontend/src/views/portal/PortalHomeView.vue`
   - 第一张黑色 Hero 卡背景：`frontend/src/components/common/VsveLineSpiral.vue`（原生 WebGL2 6-Pass 螺旋隧道）
@@ -36,6 +36,7 @@
 - **控制台框架**：`frontend/src/components/layout/AppLayout.vue`（支持 `compact-top` 与 `full-bleed`）、`AppHeader.vue`、`AppSidebar.vue`
 - **站内变动（Site Changes）**：`backend/migrations/257_site_model_changes.sql`、`backend/internal/service/site_change_service.go`、`backend/internal/repository/site_change_repo.go`、`backend/internal/handler/site_change_handler.go`、`frontend/src/composables/useSiteChangesState.ts`、`frontend/src/components/common/SiteChangesPopover.vue`、`frontend/src/components/common/SiteChangesFeed.vue`、`frontend/src/views/user/SiteChangesView.vue`
   - 后端通过目录快照 diff 与 `pg_advisory_xact_lock` 自动落库模型新增/下线/调价记录，读路径采用后台 SWR 非阻塞刷新，仅管理员支持 `?refresh=1`（5s 限频）；顶栏 `VsveTopNavbar.vue` 单实例挂载 `SiteChangesPopover` 并与 `/changes` 页共享未读状态与 `AbortController`
+- **公告同步**：`frontend/src/composables/useAnnouncementSync.ts` 按登录用户管理刷新。可见页面每 60 秒刷新，回到前台和打开铃铛时主动拉取。静默公告只出现在铃铛和未读状态，弹窗模式才进入弹窗队列。切换账号时清空旧状态。
 - **API 密钥与 CC Switch 导入**：`backend/migrations/258_api_key_notes.sql`、`frontend/src/views/user/KeysView.vue`、`frontend/src/components/keys/ApiKeyFormModal.vue`、`frontend/src/components/keys/ApiKeyGroupPicker.vue`、`frontend/src/components/keys/ModelCombobox.vue`、`frontend/src/components/keys/CcSwitchImportModal.vue`、`frontend/src/utils/ccswitchImport.ts`
   - API Key 支持 Ent 原生 `notes` 备注字段、创建/编辑分层表单（非 USD 编辑采用脏标记保留精确 USD 限额）、`keysAPI.createWithPayload` 具名入参与 `...` 悬浮操作菜单
   - CC Switch 导入接入模型广场分组真实模型（可搜索下拉 + Claude Haiku/Sonnet/Opus 分层模型 + 多端点切换），内置精简版用量脚本以控制深度链接长度低于 Windows `ShellExecute` 2,048 字符上限，采用纯 `%20` 编码与同步 `<a>` 标签跨平台唤起，拦截 Claude Desktop 代理卡片误带 `enabled=true`，并在弹窗顶部常驻展示目标标签页引导与复制兜底
@@ -157,9 +158,21 @@ go run github.com/google/wire/cmd/wire ./cmd/server
    - 门户页保持平滑极细实线分割，不要重新引入 `border-dashed` 锯齿虚线或外框小方框锚点。
 7. **支付与测试兼容性**
    - 修改 `PaymentView.vue`、`SettingsView.vue`、`KeysView.vue`、`ProfileInfoCard.vue` 等核心页面后，务必执行 `make test-frontend-critical` 确认全部关键测试通过。
-   - 支付实例主键不可回收，页面序号按排序计算。进行中订单阻止删除，已有历史订单时停用实例，退款继续读取原绑定。不得把旧的 `archived:` 引用直接指派给新实例。
+   - 支付实例主键不可回收。管理列表按 `sort_order, id` 排列，隐藏行号，拖拽只更新排序值。迁移 260 引入 `retired_at`，手动停用和关停渠道类型仍可见，禁止把已停用实例批量当成已删除。进行中订单阻止删除，无订单时物理删除，有历史订单时退役并隐藏，退款继续读取原绑定（含仅快照绑定）。不得把旧的 `archived:` 引用直接指派给新实例。
    - 充值单笔上限按候选渠道币种、折扣及手续费后的实付金额计算。日额度按实例、支付方式和 UTC 自然日统计，自动与指定渠道都要在创建订单的同一事务中锁定实例、复核额度。微信授权前后保持同一实例，渠道失效时重新选择。
    - 新写入的非空支付配置需要固定的 `TOTP_ENCRYPTION_KEY`。旧 JSON 在下次保存配置时迁移，恢复数据库需保留对应密钥。宝塔单卷部署默认由入口脚本将自动生成的密钥持久化至 `/data/app/.secrets`。若显式设置了环境变量，应分别备份实际生效的密钥，勿写入仓库或日志。
    - 执行 `TestProviderLimitConcurrentPostgres` 时用 `SCOPED_ADMIN_TEST_DSN` 指向可创建隔离 schema 的本地 PostgreSQL 测试库。未设置时该测试会跳过。发布前确认测试输出包含通过记录。
 8. **避免提交临时构建产物**
    - 服务端二进制统一输出到 `backend/bin/sub2apipro`，勿在 `backend/` 根目录遗留临时编译文件（如 `backend/server`）或旧命名产物（如 `backend/bin/sub2api*`）。
+
+---
+
+## 五、提交、推送与发布规范
+
+1. **禁止入库内容**：严禁提交任何临时构建产物（`backend/server`、`backend/bin/`）、本地运维笔记（`/docs-local/` 已忽略）、运行期数据（`backend/data/`）以及真实密钥/配置（`.env`、`backend/config.yaml`、`JWT_SECRET`、`TOTP_ENCRYPTION_KEY`、第三方支付私钥等）。
+2. **推送前必跑门禁**：
+   - 前端（CI 使用 `pnpm 9` + `--frozen-lockfile`）：`check:i18n`、`lint:check`、`typecheck`、`vitest run`（或 `make test-frontend-critical`）与 `build`。
+   - 后端：`go mod verify`、`go vet -tags=unit ./...`、`go test -count=1 -tags=unit ./...`；涉及支付额度时需设置 `SCOPED_ADMIN_TEST_DSN` 确认 `TestProviderLimitConcurrentPostgres` 通过（非跳过）。
+3. **版本与镜像发布**：
+   - 源码版本以 `backend/cmd/server/VERSION` 为准；推送 `v*` 标签（如 `git tag v2.1.x && git push origin v2.1.x`）自动触发 `.github/workflows/release.yml` 构建并发布多架构 Docker 镜像与二进制包。
+   - 默认要求标签与 `VERSION` 一致，变更说明同步记录在 `docs/` 下对应反馈/发布文档并在 `docs/README.md` 保持索引。

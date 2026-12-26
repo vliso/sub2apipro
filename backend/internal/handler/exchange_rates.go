@@ -21,9 +21,10 @@ type displayRates struct {
 }
 
 type rateCache struct {
-	mu   sync.Mutex
-	next time.Time
-	last displayRates
+	mu       sync.Mutex
+	next     time.Time
+	last     displayRates
+	inFlight chan struct{}
 }
 
 // Only public reference rates are cached. No account or payment data is sent.
@@ -38,19 +39,57 @@ func (h *SettingHandler) ExchangeRates(c *gin.Context) {
 }
 
 func (r *rateCache) get(now time.Time, fetch func(time.Time) (displayRates, error)) displayRates {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if !now.Before(r.next) {
-		r.next = now.Add(10 * time.Minute)
-		if data, err := fetch(now); err == nil && data.Date >= r.last.Date {
-			r.last = data
-			r.next = now.Add(6 * time.Hour)
+	nowUTC := now.UTC()
+	cutoff := nowUTC.AddDate(0, 0, -7).Format(time.DateOnly)
+
+	for {
+		r.mu.Lock()
+		if nowUTC.Before(r.next) {
+			last := r.last
+			r.mu.Unlock()
+			if last.Date < cutoff {
+				return displayRates{}
+			}
+			return last
 		}
+		if r.inFlight != nil {
+			// If we already have a non-expired snapshot, return it immediately without blocking on network I/O.
+			if r.last.Rates != nil && r.last.Date >= cutoff {
+				last := r.last
+				r.mu.Unlock()
+				return last
+			}
+			waitCh := r.inFlight
+			r.mu.Unlock()
+			<-waitCh
+			continue
+		}
+		done := make(chan struct{})
+		r.inFlight = done
+		r.mu.Unlock()
+
+		data, err := fetch(nowUTC)
+
+		r.mu.Lock()
+		if err == nil && data.Date >= r.last.Date {
+			r.last = data
+			r.next = nowUTC.Add(6 * time.Hour)
+		} else if r.last.Rates == nil {
+			// Short backoff on cold-start failure so a transient glitch does not lock out for 10 minutes.
+			r.next = nowUTC.Add(30 * time.Second)
+		} else {
+			r.next = nowUTC.Add(10 * time.Minute)
+		}
+		last := r.last
+		r.inFlight = nil
+		close(done)
+		r.mu.Unlock()
+
+		if last.Date < cutoff {
+			return displayRates{}
+		}
+		return last
 	}
-	if r.last.Date < now.UTC().AddDate(0, 0, -7).Format(time.DateOnly) {
-		return displayRates{}
-	}
-	return r.last
 }
 
 func fetchRates(now time.Time) (displayRates, error) {
@@ -74,8 +113,9 @@ func parseRates(body io.Reader, now time.Time) (displayRates, error) {
 	if err := json.NewDecoder(io.LimitReader(body, 128<<10)).Decode(&payload); err != nil {
 		return displayRates{}, err
 	}
+	nowUTC := now.UTC()
 	date, err := time.Parse(time.DateOnly, payload.Date)
-	if err != nil || date.After(now.Add(24*time.Hour)) || date.Before(now.Add(-7*24*time.Hour)) || payload.USD["usd"] != 1 {
+	if err != nil || date.After(nowUTC.Add(24*time.Hour)) || date.Before(nowUTC.Add(-7*24*time.Hour)) || payload.USD["usd"] != 1 {
 		return displayRates{}, errors.New("invalid USD reference date or base")
 	}
 	rates := make(map[string]float64)

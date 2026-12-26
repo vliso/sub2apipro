@@ -51,8 +51,7 @@
         class="space-y-3"
         @end="onDragEnd"
       >
-        <div v-for="(p, index) in localProviders" :key="p.id" class="flex items-center gap-2.5">
-          <span class="text-xs tabular-nums text-gray-500">{{ index + 1 }}</span>
+        <div v-for="p in localProviders" :key="p.id" class="flex items-center gap-2.5">
           <div class="drag-handle flex cursor-grab items-center justify-center rounded-md p-1 text-gray-300 transition-colors hover:bg-gray-100 hover:text-gray-500 active:cursor-grabbing dark:text-dark-600 dark:hover:bg-dark-800 dark:hover:text-dark-400">
             <svg class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
               <path d="M7 2a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM13 2a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM7 8a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM13 8a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM7 14a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM13 14a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"/>

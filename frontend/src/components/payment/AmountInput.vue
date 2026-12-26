@@ -164,6 +164,23 @@ const placeholderText = computed(() => {
   return t('payment.enterAmount')
 })
 
+watch(
+  () => props.modelValue,
+  (val) => {
+    if (val === null || val === undefined) {
+      if (customText.value !== '' && customText.value !== '.' && customText.value !== '0') {
+        customText.value = ''
+      }
+      return
+    }
+    const parsed = parseFloat(customText.value)
+    if (Number.isNaN(parsed) || parsed !== val) {
+      customText.value = String(val)
+    }
+  },
+  { immediate: true }
+)
+
 watch(currencyDigits, () => {
   if (amountPattern.value.test(customText.value)) return
   const current = props.modelValue == null ? '' : String(props.modelValue)
@@ -183,7 +200,13 @@ function selectAmount(amt: number) {
 function handleInput(e: Event) {
   const input = e.target as HTMLInputElement
   const val = input.value
-  if (!amountPattern.value.test(val) || (val !== '.' && !Number.isFinite(Number(val)))) {
+  const intPart = val.split('.')[0] || ''
+  const parsedNum = val === '' || val === '.' ? 0 : Number(val)
+  if (
+    !amountPattern.value.test(val) ||
+    intPart.length > 12 ||
+    (val !== '.' && (!Number.isFinite(parsedNum) || Math.trunc(parsedNum) > Number.MAX_SAFE_INTEGER))
+  ) {
     input.value = customText.value
     return
   }

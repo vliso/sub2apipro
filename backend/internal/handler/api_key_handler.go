@@ -296,14 +296,19 @@ func (h *APIKeyHandler) Update(c *gin.Context) {
 	}
 	// Parse expires_at if provided
 	if req.ExpiresAt != nil {
-		if *req.ExpiresAt == "" {
+		trimmed := strings.TrimSpace(*req.ExpiresAt)
+		if trimmed == "" {
 			// Empty string means clear expiration
 			svcReq.ExpiresAt = nil
 			svcReq.ClearExpiration = true
 		} else {
-			t, err := time.Parse(time.RFC3339, *req.ExpiresAt)
+			t, err := time.Parse(time.RFC3339, trimmed)
 			if err != nil {
 				response.BadRequest(c, "Invalid expires_at format: "+err.Error())
+				return
+			}
+			if !t.After(time.Now()) {
+				response.BadRequest(c, "Invalid request: expires_at must be in the future")
 				return
 			}
 			svcReq.ExpiresAt = &t

@@ -13305,10 +13305,13 @@ const cancelRateLimitModeOptions = computed(() => [
   },
 ]);
 
+let providersRequest = 0;
 async function loadProviders() {
+  const request = ++providersRequest;
   providersLoading.value = true;
   try {
     const res = await adminAPI.payment.getProviders();
+    if (request !== providersRequest) return;
     // Normalize supported_types: backend returns null when the list is empty
     // (Go nil slice → JSON null). Without this, ProviderCard's isSelected()
     // throws TypeError on null.includes(), causing the card to vanish.
@@ -13319,9 +13322,10 @@ async function loadProviders() {
         : [],
     }));
   } catch (err: unknown) {
+    if (request !== providersRequest) return;
     appStore.showError(extractI18nErrorMessage(err, t, "payment.errors", t("common.error")));
   } finally {
-    providersLoading.value = false;
+    if (request === providersRequest) providersLoading.value = false;
   }
 }
 
@@ -13347,7 +13351,7 @@ async function handleSaveProvider(payload: Partial<ProviderInstance>) {
     } else {
       await adminAPI.payment.createProvider({
         ...payload,
-        sort_order: providers.value.length,
+        sort_order: providers.value.reduce((max, p) => Math.max(max, p.sort_order ?? 0), -1) + 1,
       });
     }
     showProviderDialog.value = false;
@@ -13427,10 +13431,13 @@ async function handleReorderProviders(
 async function handleDeleteProvider() {
   if (!deletingProviderId.value) return;
   try {
-    await adminAPI.payment.deleteProvider(deletingProviderId.value);
+    const id = deletingProviderId.value;
+    await adminAPI.payment.deleteProvider(id);
+    providers.value = providers.value.filter((provider) => provider.id !== id);
+    deletingProviderId.value = null;
     appStore.showSuccess(t("common.success"));
     showDeleteProviderDialog.value = false;
-    loadProviders();
+    await loadProviders();
   } catch (err: unknown) {
     appStore.showError(extractI18nErrorMessage(err, t, "payment.errors", t("common.error")));
   }

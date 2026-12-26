@@ -69,7 +69,7 @@
             <!-- Body -->
             <div class="max-h-[65vh] overflow-y-auto">
               <!-- Loading -->
-              <div v-if="loading" class="flex items-center justify-center py-16">
+              <div v-if="loading && !announcements.length" class="flex items-center justify-center py-16">
                 <div class="h-7 w-7 animate-spin rounded-full border-2 border-gray-900 border-t-transparent dark:border-white dark:border-t-transparent"></div>
               </div>
 
@@ -320,6 +320,7 @@ function renderMarkdown(content: string): string {
 
 function openModal() {
   isModalOpen.value = true
+  if (!announcementStore.loading) void announcementStore.fetchAnnouncements(true)
 }
 
 function closeModal() {

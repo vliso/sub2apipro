@@ -772,6 +772,16 @@ func cloneFloatPtr(v *float64) *float64 {
 	return &c
 }
 
+func equalIntPtr(a, b *int) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return *a == *b
+}
+
 func comparePricingSnapshots(oldP, newP SiteChangePricingSnapshot) (changed bool, direction string) {
 	hasUp := false
 	hasDown := false
@@ -807,7 +817,7 @@ func comparePricingSnapshots(oldP, newP SiteChangePricingSnapshot) (changed bool
 	} else {
 		for i := range oldP.Tiers {
 			ot, nt := oldP.Tiers[i], newP.Tiers[i]
-			if ot.Label != nt.Label || ot.MinTokens != nt.MinTokens {
+			if ot.Label != nt.Label || ot.MinTokens != nt.MinTokens || !equalIntPtr(ot.MaxTokens, nt.MaxTokens) {
 				hasStructuralDiff = true
 			}
 			comparePtr(ot.Input, nt.Input)

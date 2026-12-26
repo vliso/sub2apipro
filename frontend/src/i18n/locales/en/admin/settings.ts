@@ -1006,7 +1006,7 @@ export default {
         createProvider: 'Add Provider',
         editProvider: 'Edit Provider',
         deleteProvider: 'Delete Provider',
-        deleteProviderConfirm: 'Delete this provider? Providers with order history will be disabled and kept for refunds.',
+        deleteProviderConfirm: 'Delete this provider? It will disappear from the list and cannot be re-enabled. If it has prior orders, its configuration will be retained for refunds.',
         providerName: 'Provider Name',
         providerKey: 'Provider Type',
         selectProviderKey: 'Select Provider Type',

@@ -76,6 +76,20 @@ func (_c *PaymentProviderInstanceCreate) SetNillableEnabled(v *bool) *PaymentPro
 	return _c
 }
 
+// SetRetiredAt sets the "retired_at" field.
+func (_c *PaymentProviderInstanceCreate) SetRetiredAt(v time.Time) *PaymentProviderInstanceCreate {
+	_c.mutation.SetRetiredAt(v)
+	return _c
+}
+
+// SetNillableRetiredAt sets the "retired_at" field if the given value is not nil.
+func (_c *PaymentProviderInstanceCreate) SetNillableRetiredAt(v *time.Time) *PaymentProviderInstanceCreate {
+	if v != nil {
+		_c.SetRetiredAt(*v)
+	}
+	return _c
+}
+
 // SetPaymentMode sets the "payment_mode" field.
 func (_c *PaymentProviderInstanceCreate) SetPaymentMode(v string) *PaymentProviderInstanceCreate {
 	_c.mutation.SetPaymentMode(v)
@@ -356,6 +370,10 @@ func (_c *PaymentProviderInstanceCreate) createSpec() (*PaymentProviderInstance,
 		_spec.SetField(paymentproviderinstance.FieldEnabled, field.TypeBool, value)
 		_node.Enabled = value
 	}
+	if value, ok := _c.mutation.RetiredAt(); ok {
+		_spec.SetField(paymentproviderinstance.FieldRetiredAt, field.TypeTime, value)
+		_node.RetiredAt = &value
+	}
 	if value, ok := _c.mutation.PaymentMode(); ok {
 		_spec.SetField(paymentproviderinstance.FieldPaymentMode, field.TypeString, value)
 		_node.PaymentMode = value
@@ -493,6 +511,24 @@ func (u *PaymentProviderInstanceUpsert) SetEnabled(v bool) *PaymentProviderInsta
 // UpdateEnabled sets the "enabled" field to the value that was provided on create.
 func (u *PaymentProviderInstanceUpsert) UpdateEnabled() *PaymentProviderInstanceUpsert {
 	u.SetExcluded(paymentproviderinstance.FieldEnabled)
+	return u
+}
+
+// SetRetiredAt sets the "retired_at" field.
+func (u *PaymentProviderInstanceUpsert) SetRetiredAt(v time.Time) *PaymentProviderInstanceUpsert {
+	u.Set(paymentproviderinstance.FieldRetiredAt, v)
+	return u
+}
+
+// UpdateRetiredAt sets the "retired_at" field to the value that was provided on create.
+func (u *PaymentProviderInstanceUpsert) UpdateRetiredAt() *PaymentProviderInstanceUpsert {
+	u.SetExcluded(paymentproviderinstance.FieldRetiredAt)
+	return u
+}
+
+// ClearRetiredAt clears the value of the "retired_at" field.
+func (u *PaymentProviderInstanceUpsert) ClearRetiredAt() *PaymentProviderInstanceUpsert {
+	u.SetNull(paymentproviderinstance.FieldRetiredAt)
 	return u
 }
 
@@ -686,6 +722,27 @@ func (u *PaymentProviderInstanceUpsertOne) SetEnabled(v bool) *PaymentProviderIn
 func (u *PaymentProviderInstanceUpsertOne) UpdateEnabled() *PaymentProviderInstanceUpsertOne {
 	return u.Update(func(s *PaymentProviderInstanceUpsert) {
 		s.UpdateEnabled()
+	})
+}
+
+// SetRetiredAt sets the "retired_at" field.
+func (u *PaymentProviderInstanceUpsertOne) SetRetiredAt(v time.Time) *PaymentProviderInstanceUpsertOne {
+	return u.Update(func(s *PaymentProviderInstanceUpsert) {
+		s.SetRetiredAt(v)
+	})
+}
+
+// UpdateRetiredAt sets the "retired_at" field to the value that was provided on create.
+func (u *PaymentProviderInstanceUpsertOne) UpdateRetiredAt() *PaymentProviderInstanceUpsertOne {
+	return u.Update(func(s *PaymentProviderInstanceUpsert) {
+		s.UpdateRetiredAt()
+	})
+}
+
+// ClearRetiredAt clears the value of the "retired_at" field.
+func (u *PaymentProviderInstanceUpsertOne) ClearRetiredAt() *PaymentProviderInstanceUpsertOne {
+	return u.Update(func(s *PaymentProviderInstanceUpsert) {
+		s.ClearRetiredAt()
 	})
 }
 
@@ -1058,6 +1115,27 @@ func (u *PaymentProviderInstanceUpsertBulk) SetEnabled(v bool) *PaymentProviderI
 func (u *PaymentProviderInstanceUpsertBulk) UpdateEnabled() *PaymentProviderInstanceUpsertBulk {
 	return u.Update(func(s *PaymentProviderInstanceUpsert) {
 		s.UpdateEnabled()
+	})
+}
+
+// SetRetiredAt sets the "retired_at" field.
+func (u *PaymentProviderInstanceUpsertBulk) SetRetiredAt(v time.Time) *PaymentProviderInstanceUpsertBulk {
+	return u.Update(func(s *PaymentProviderInstanceUpsert) {
+		s.SetRetiredAt(v)
+	})
+}
+
+// UpdateRetiredAt sets the "retired_at" field to the value that was provided on create.
+func (u *PaymentProviderInstanceUpsertBulk) UpdateRetiredAt() *PaymentProviderInstanceUpsertBulk {
+	return u.Update(func(s *PaymentProviderInstanceUpsert) {
+		s.UpdateRetiredAt()
+	})
+}
+
+// ClearRetiredAt clears the value of the "retired_at" field.
+func (u *PaymentProviderInstanceUpsertBulk) ClearRetiredAt() *PaymentProviderInstanceUpsertBulk {
+	return u.Update(func(s *PaymentProviderInstanceUpsert) {
+		s.ClearRetiredAt()
 	})
 }
 

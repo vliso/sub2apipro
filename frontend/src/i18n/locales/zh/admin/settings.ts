@@ -1001,7 +1001,7 @@ export default {
         createProvider: '添加服务商',
         editProvider: '编辑服务商',
         deleteProvider: '删除服务商',
-        deleteProviderConfirm: '确定删除此服务商？已有历史订单的服务商将停用并保留退款关联。',
+        deleteProviderConfirm: '确定删除此服务商？删除后将从列表移除，无法重新启用。有历史订单时保留原渠道配置供退款使用。',
         providerName: '服务商名称',
         providerKey: '服务商类型',
         selectProviderKey: '选择服务商类型',

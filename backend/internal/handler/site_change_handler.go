@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -134,18 +135,30 @@ func (h *SiteChangeHandler) Clear(c *gin.Context) {
 
 	var req service.SiteChangeCleanupFilter
 	// Never combine two sources of destructive filters.
-	dec := json.NewDecoder(c.Request.Body)
-	dec.DisallowUnknownFields()
-	err := dec.Decode(&req)
-	if err == io.EOF {
-		q, parseErr := url.ParseQuery(c.Request.URL.RawQuery)
+	if c.Request == nil || c.Request.Body == nil || c.Request.Body == http.NoBody {
+		rawQuery := ""
+		if c.Request != nil && c.Request.URL != nil {
+			rawQuery = c.Request.URL.RawQuery
+		}
+		q, parseErr := url.ParseQuery(rawQuery)
 		if parseErr != nil || !bindCleanupQuery(q, &req) {
 			response.BadRequest(c, "Invalid cleanup query")
 			return
 		}
-	} else if err != nil || c.Request.URL.RawQuery != "" || dec.Decode(new(any)) != io.EOF {
-		response.BadRequest(c, "Invalid cleanup request")
-		return
+	} else {
+		dec := json.NewDecoder(c.Request.Body)
+		dec.DisallowUnknownFields()
+		err := dec.Decode(&req)
+		if err == io.EOF {
+			q, parseErr := url.ParseQuery(c.Request.URL.RawQuery)
+			if parseErr != nil || !bindCleanupQuery(q, &req) {
+				response.BadRequest(c, "Invalid cleanup query")
+				return
+			}
+		} else if err != nil || c.Request.URL.RawQuery != "" || dec.Decode(new(any)) != io.EOF {
+			response.BadRequest(c, "Invalid cleanup request")
+			return
+		}
 	}
 	res, err := h.siteChangeService.ClearChanges(c.Request.Context(), req)
 	if response.ErrorFrom(c, err) {

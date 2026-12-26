@@ -76,14 +76,27 @@ func (h *PaymentWebhookHandler) AirwallexWebhook(c *gin.Context) {
 // handleNotify is the shared logic for all provider webhook handlers.
 func (h *PaymentWebhookHandler) handleNotify(c *gin.Context, providerKey string) {
 	var rawBody string
+	if c.Request == nil {
+		c.String(http.StatusBadRequest, "invalid request")
+		return
+	}
 	if c.Request.Method == http.MethodGet {
 		// GET callbacks (e.g. EasyPay) pass params as URL query string
 		rawBody = c.Request.URL.RawQuery
 	} else {
-		body, err := io.ReadAll(io.LimitReader(c.Request.Body, maxWebhookBodySize))
+		if c.Request.Body == nil {
+			c.String(http.StatusBadRequest, "missing request body")
+			return
+		}
+		body, err := io.ReadAll(io.LimitReader(c.Request.Body, maxWebhookBodySize+1))
 		if err != nil {
 			slog.Error("[Payment Webhook] failed to read body", "provider", providerKey, "error", err)
 			c.String(http.StatusBadRequest, "failed to read body")
+			return
+		}
+		if len(body) > maxWebhookBodySize {
+			slog.Warn("[Payment Webhook] body exceeds limit", "provider", providerKey, "maxBytes", maxWebhookBodySize)
+			c.String(http.StatusRequestEntityTooLarge, "request body too large")
 			return
 		}
 		rawBody = string(body)
@@ -95,12 +108,18 @@ func (h *PaymentWebhookHandler) handleNotify(c *gin.Context, providerKey string)
 
 	providers, err := h.paymentService.GetWebhookProviders(c.Request.Context(), providerKey, outTradeNo)
 	if err != nil {
-		slog.Warn("[Payment Webhook] provider not found", "provider", providerKey, "outTradeNo", outTradeNo, "error", err)
+		slog.Warn("[Payment Webhook] provider lookup failed", "provider", providerKey, "outTradeNo", outTradeNo, "error", err)
 		if providerKey == payment.TypeWxpay {
 			c.String(http.StatusBadRequest, "verify failed")
 			return
 		}
-		writeSuccessResponse(c, providerKey)
+		// Only ack when the provider is genuinely not configured; transient DB/context
+		// failures must return 503 so the payment gateway retries instead of dropping paid orders.
+		if shouldAckWebhookProviderLookupError(providerKey, err) {
+			writeSuccessResponse(c, providerKey)
+			return
+		}
+		c.String(http.StatusServiceUnavailable, "provider lookup temporarily unavailable")
 		return
 	}
 
@@ -217,6 +236,16 @@ const (
 	wxpaySuccessCode    = "SUCCESS"
 	wxpaySuccessMessage = "成功"
 )
+
+// shouldAckWebhookProviderLookupError returns true only when a non-WeChat
+// provider is genuinely unconfigured (ErrProviderNotFound). Transient DB or
+// context errors must NOT be acked with 200 so payment gateways can retry.
+func shouldAckWebhookProviderLookupError(providerKey string, err error) bool {
+	if providerKey == payment.TypeWxpay {
+		return false
+	}
+	return errors.Is(err, payment.ErrProviderNotFound)
+}
 
 // writeSuccessResponse 返回各支付服务商要求的成功响应。
 // 微信支付需要 JSON {"code":"SUCCESS","message":"成功"}；
