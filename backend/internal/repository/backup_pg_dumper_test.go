@@ -161,7 +161,7 @@ func TestPgDumperRejectsNilDatabase(t *testing.T) {
 // Reuse the test executable so these tests exercise real pipes and exit codes
 // on Windows and Unix without requiring a shell or installed PostgreSQL tools.
 func backupTestProcess(ctx context.Context, mode string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestPgDumperChildProcess$")
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestPgDumperChildProcess$") //nolint:gosec // G702: 测试辅助函数仅重跑当前测试二进制自身且参数固定，无外部命令注入风险
 	cmd.Env = append(os.Environ(), "VSVE_TEST_PG_CHILD="+mode)
 	return cmd
 }

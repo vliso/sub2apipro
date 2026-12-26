@@ -64,4 +64,3 @@ func TestRedeemService_GenerateCodes_RejectsNaNInfAndUnknownType(t *testing.T) {
 	})
 	require.Error(t, err, "CreateCode must reject NaN")
 }
-

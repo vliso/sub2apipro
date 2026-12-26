@@ -127,5 +127,3 @@ func TestPaymentWebhookHandler_NilBodyAndOversizedBody(t *testing.T) {
 	require.False(t, shouldAckWebhookProviderLookupError("alipay", errors.New("dial tcp: i/o timeout")))
 	require.False(t, shouldAckWebhookProviderLookupError("stripe", errors.New("context deadline exceeded")))
 }
-
-
