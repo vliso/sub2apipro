@@ -71,6 +71,8 @@ func TestReserveInflightBalance_UnpricedFailOpenByDefaultFailClosedOptIn(t *test
 	t.Cleanup(billing.Stop)
 	apiKey := &service.APIKey{User: &service.User{ID: 1}}
 	est := &countingEstimator{priced: false}
+	sink, restore := captureHandlerStructuredLog(t)
+	defer restore()
 
 	done, err := reserveInflightBalance(newInflightTestGinContext(), billing, est, apiKey, nil, tokenInflightEstimate("unknown", nil))
 	require.NoError(t, err)
@@ -79,6 +81,13 @@ func TestReserveInflightBalance_UnpricedFailOpenByDefaultFailClosedOptIn(t *test
 	cfg.Billing.InflightReservation.FailClosedOnUnpriced = true
 	_, err = reserveInflightBalance(newInflightTestGinContext(), billing, est, apiKey, nil, tokenInflightEstimate("unknown", nil))
 	require.ErrorIs(t, err, service.ErrInsufficientBalance)
+	require.True(t, sink.ContainsMessageAtLevel("action=skip_reservation", "warn"))
+	require.True(t, sink.ContainsMessageAtLevel("action=reject_unpriced", "warn"))
+	est.priced = true
+	done, err = reserveInflightBalance(newInflightTestGinContext(), billing, est, apiKey, nil, tokenInflightEstimate("free", nil))
+	require.NoError(t, err, "an explicitly free request is not unpriced")
+	done()
+	require.Empty(t, cache.res)
 }
 
 // handlerInflightCache 内存版余额缓存 + 在途预留（语义同 Redis Lua）。

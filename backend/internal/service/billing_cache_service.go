@@ -127,6 +127,9 @@ type BillingCacheService struct {
 	cacheWriteDropFullLastLog   int64
 	cacheWriteDropClosedCount   uint64
 	cacheWriteDropClosedLastLog int64
+	// Throttle each decision separately so a policy change remains visible.
+	unpricedSkipLastLog   atomic.Int64
+	unpricedRejectLastLog atomic.Int64
 }
 
 // NewBillingCacheService 创建计费缓存服务

@@ -252,3 +252,77 @@ func TestComputeRuleMetricNewIndicators(t *testing.T) {
 		})
 	}
 }
+
+type rateAlertTestRepo struct {
+	opsRepoMock
+	rule              *OpsAlertRule
+	overview          *OpsDashboardOverview
+	active            *OpsAlertEvent
+	created, resolved int
+}
+
+func (r *rateAlertTestRepo) ListAlertRules(context.Context) ([]*OpsAlertRule, error) {
+	return []*OpsAlertRule{r.rule}, nil
+}
+func (r *rateAlertTestRepo) GetDashboardOverview(context.Context, *OpsDashboardFilter) (*OpsDashboardOverview, error) {
+	return r.overview, nil
+}
+func (r *rateAlertTestRepo) GetActiveAlertEvent(context.Context, int64) (*OpsAlertEvent, error) {
+	return r.active, nil
+}
+func (r *rateAlertTestRepo) CreateAlertEvent(_ context.Context, e *OpsAlertEvent) (*OpsAlertEvent, error) {
+	r.active = e
+	r.created++
+	return e, nil
+}
+func (r *rateAlertTestRepo) UpdateAlertEventStatus(_ context.Context, _ int64, status string, _ *time.Time) error {
+	if status == OpsAlertStatusResolved {
+		r.resolved++
+		r.active = nil
+	}
+	return nil
+}
+
+func TestOpsRateAlertLifecycle(t *testing.T) {
+	repo := &rateAlertTestRepo{
+		rule:     &OpsAlertRule{ID: 1, Enabled: true, MetricType: "error_rate", Operator: ">", Threshold: 5, SustainedMinutes: 2, WindowMinutes: 5},
+		overview: &OpsDashboardOverview{RequestCountSLA: 4, ErrorRate: 0.5},
+	}
+	svc := NewOpsAlertEvaluatorService(nil, repo, nil, nil, nil, nil)
+	tick := func() { svc.evaluateOnce(time.Minute) }
+	tick()
+	require.Nil(t, repo.active)
+	tick()
+	require.Equal(t, 1, repo.created)
+	repo.overview.RequestCountSLA = 0
+	tick()
+	require.NotNil(t, repo.active, "missing data is not recovery")
+	repo.overview.RequestCountSLA = 4
+	tick()
+	require.Zero(t, repo.resolved, "a fresh breach after a data gap must not resolve an active incident")
+	svc = NewOpsAlertEvaluatorService(nil, repo, nil, nil, nil, nil)
+	tick()
+	require.Zero(t, repo.resolved, "leader change must not resolve a breach")
+	require.Equal(t, 1, repo.created)
+	repo.overview.ErrorRate = 0
+	tick()
+	require.Equal(t, 1, repo.resolved)
+}
+
+func TestOpsRateAlertSampleFloor(t *testing.T) {
+	overview := &OpsDashboardOverview{RequestCountSLA: 1, RequestCountTotal: 100, ErrorRate: 1}
+	svc := &OpsAlertEvaluatorService{opsRepo: &stubOpsRepo{overview: overview}}
+	for _, metric := range []string{"error_rate", "success_rate", "upstream_error_rate"} {
+		rule := &OpsAlertRule{MetricType: metric}
+		evaluate := func() bool {
+			_, ok := svc.computeRuleMetric(context.Background(), rule, nil, time.Time{}, time.Now(), "", nil)
+			return ok
+		}
+		overview.RequestCountSLA = 1
+		require.True(t, evaluate(), "preserve existing low volume rules")
+		rule.Filters = map[string]any{"min_requests": float64(4)}
+		require.False(t, evaluate(), "business limits do not count towards the SLA sample")
+		overview.RequestCountSLA = 4
+		require.True(t, evaluate())
+	}
+}

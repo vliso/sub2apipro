@@ -129,6 +129,24 @@ func validateOpsAlertRulePayload(raw map[string]json.RawMessage) (*opsAlertRuleV
 		return nil, fmt.Errorf("metric_type must be one of: %s", strings.Join(validOpsAlertMetricTypes, ", "))
 	}
 
+	if data, ok := raw["filters"]; ok {
+		var filters map[string]json.RawMessage
+		if err := json.Unmarshal(data, &filters); err != nil {
+			return nil, fmt.Errorf("filters must be an object")
+		}
+		if value, present := filters["min_requests"]; present {
+			switch metricType {
+			case "error_rate", "success_rate", "upstream_error_rate":
+				var minRequests int32
+				if json.Unmarshal(value, &minRequests) != nil || minRequests <= 0 {
+					return nil, fmt.Errorf("filters.min_requests must be a positive 32-bit integer")
+				}
+			default:
+				return nil, fmt.Errorf("filters.min_requests only applies to request rates")
+			}
+		}
+	}
+
 	var operator string
 	if err := json.Unmarshal(raw["operator"], &operator); err != nil || strings.TrimSpace(operator) == "" {
 		return nil, fmt.Errorf("operator is required")

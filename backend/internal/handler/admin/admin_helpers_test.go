@@ -233,6 +233,19 @@ func TestOpsAlertRuleValidation(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "High error rate", validated.Name)
 
+	raw["filters"] = json.RawMessage(`{"group_id":2,"min_requests":4}`)
+	_, err = validateOpsAlertRulePayload(raw)
+	require.NoError(t, err)
+	for _, invalid := range []string{"0", "-1", "1.5", `"3"`, "null", "true"} {
+		raw["filters"] = json.RawMessage(`{"min_requests":` + invalid + `}`)
+		_, err = validateOpsAlertRulePayload(raw)
+		require.Error(t, err, invalid)
+	}
+
+	raw["metric_type"] = json.RawMessage(`"cpu_usage_percent"`)
+	raw["filters"] = json.RawMessage(`{"min_requests":4}`)
+	_, err = validateOpsAlertRulePayload(raw)
+	require.Error(t, err)
 	_, err = validateOpsAlertRulePayload(map[string]json.RawMessage{})
 	require.Error(t, err)
 

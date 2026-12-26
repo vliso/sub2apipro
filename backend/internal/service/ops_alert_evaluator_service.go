@@ -243,8 +243,10 @@ func (s *OpsAlertEvaluatorService) evaluateOnce(interval time.Duration) {
 			continue
 		}
 
-		if breachedNow && consecutive >= required {
-			if activeEvent != nil {
+		// SustainedMinutes gates opening, never recovery. After a gap or
+		// leadership change the in-memory counter can restart during an incident.
+		if breachedNow {
+			if activeEvent != nil || consecutive < required {
 				continue
 			}
 
@@ -593,29 +595,30 @@ func (s *OpsAlertEvaluatorService) computeRuleMetric(
 	if err != nil {
 		return 0, false
 	}
-	if overview == nil {
+	if overview == nil || overview.RequestCountSLA < minAlertRequests(rule.Filters) {
 		return 0, false
 	}
 
 	switch strings.TrimSpace(rule.MetricType) {
 	case "success_rate":
-		if overview.RequestCountSLA <= 0 {
-			return 0, false
-		}
 		return overview.SLA * 100, true
 	case "error_rate":
-		if overview.RequestCountSLA <= 0 {
-			return 0, false
-		}
 		return overview.ErrorRate * 100, true
 	case "upstream_error_rate":
-		if overview.RequestCountSLA <= 0 {
-			return 0, false
-		}
 		return overview.UpstreamErrorRate * 100, true
 	default:
 		return 0, false
 	}
+}
+
+// Only dashboard rate rules use this optional floor. JSON filters are
+// decoded as float64 by the repository. Keep legacy rules live at one request.
+func minAlertRequests(filters map[string]any) int64 {
+	n, ok := filters["min_requests"].(float64)
+	if ok && n >= 1 && n <= math.MaxInt32 && n == math.Trunc(n) {
+		return int64(n)
+	}
+	return 1
 }
 
 func compareMetric(value float64, operator string, threshold float64) bool {

@@ -456,19 +456,23 @@ func accountMappedModelsFrom(accounts []Account, model string) []string {
 	return out
 }
 
-var inflightUnpricedLastLog atomic.Int64
-
-func logInflightUnpriced(model string, groupID *int64) {
+// LogUnpricedReservation records the actual reservation decision at the gate.
+// Estimating a cost alone says nothing about whether the request will proceed.
+func (s *BillingCacheService) LogUnpricedReservation(model string, groupID *int64, rejected bool) {
+	action, stamp := "skip_reservation", &s.unpricedSkipLastLog
+	if rejected {
+		action, stamp = "reject_unpriced", &s.unpricedRejectLastLog
+	}
 	now := time.Now().UnixNano()
-	last := inflightUnpricedLastLog.Load()
-	if now-last < int64(inflightUnpricedLogInterval) || !inflightUnpricedLastLog.CompareAndSwap(last, now) {
+	last := stamp.Load()
+	if now-last < int64(inflightUnpricedLogInterval) || !stamp.CompareAndSwap(last, now) {
 		return
 	}
 	var gid int64
 	if groupID != nil {
 		gid = *groupID
 	}
-	logger.LegacyPrintf("service.billing_cache", "Warning: inflight reservation cannot price model=%q group=%d; request admitted without reservation (fail-open, throttled log)", model, gid)
+	logger.LegacyPrintf("service.billing_cache", "Warning: inflight reservation cannot price model=%q group=%d; action=%s (throttled log)", model, gid, action)
 }
 
 // inflightBillingModelCandidates 与计费路径一致地挑选计费模型：
@@ -780,7 +784,6 @@ func (d inflightEstimateDeps) estimate(ctx context.Context, apiKey *APIKey, req 
 					}
 				}
 				if best <= 0 {
-					logInflightUnpriced(req.Model, apiKey.GroupID)
 					return 0, false
 				}
 				return best, true
@@ -789,7 +792,6 @@ func (d inflightEstimateDeps) estimate(ctx context.Context, apiKey *APIKey, req 
 	}
 	best := d.estimateForContext(ctx, apiKey, req, textRate, imageRate, composite)
 	if best <= 0 {
-		logInflightUnpriced(req.Model, apiKey.GroupID)
 		return 0, false
 	}
 	return best, true
