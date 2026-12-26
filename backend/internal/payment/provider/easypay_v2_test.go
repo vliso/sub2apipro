@@ -60,7 +60,8 @@ func TestEasyPayV2KeyFormatsAndFactory(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, payment.TypeEasyPayV2, prov.ProviderKey())
 
-	ep2 := prov.(*EasyPayV2)
+	ep2, ok := prov.(*EasyPayV2)
+	require.True(t, ok, "expected EasyPayV2 provider, got %T", prov)
 	assert.Equal(t, "https://pay.example.com", ep2.apiBase())
 }
 
