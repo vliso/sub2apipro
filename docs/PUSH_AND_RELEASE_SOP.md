@@ -1,0 +1,211 @@
+# VSVE (`sub2apipro`) 推送与发布标准操作流程（SOP）
+
+> **适用范围**：本仓库所有分支提交、跨设备代码同步、热更新镜像刷新以及正式版本发布（无论人工操作还是 AI 协助执行，均**必须严格遵守**本流程，不得跳过阶段）。
+>
+> **关联文档**：开发架构与代码红线见 [DEV_GUIDE.md](../DEV_GUIDE.md)；CI/CD 定义见 [backend-ci.yml](../.github/workflows/backend-ci.yml)、[security-scan.yml](../.github/workflows/security-scan.yml)、[release.yml](../.github/workflows/release.yml)。
+
+---
+
+## 一、六条不可突破的铁律
+
+1. **先确认、后推送**：任何时候都**禁止未经明确确认擅自执行 `git push` 或推送 Tag**。必须先在本地通过全套清理与门禁，输出「Stage 4 推送确认卡」并获得维护者明确放行后再执行推送。
+2. **主分支禁止强推**：`main` 分支永久禁止 `git push --force` / `--force-with-lease`。跨设备切换开发时，推送前必须先 `git fetch origin` 检查远端新提交，严禁直接覆盖其他设备的工作成果。
+3. **推前必清冗余、必整文档（防误导红线）**：每次推送前必须完成**冗余代码残留清理**与**项目文档整理校准**，严禁把废弃逻辑、死代码、无效兼容分支、过期注释或与现状矛盾的旧文档带入仓库，防止误导后续开发或新接手的 AI。
+4. **版本与镜像显式分流**：推送前必须明确属于 **模式 A（仅代码）**、**模式 B（同版本刷新镜像）** 还是 **模式 C（升级新版本发版）**，绝不默许混用。
+5. **已上线迁移与凭证红线**：
+   - 严禁修改任何已推送/已上线的历史数据库迁移文件（`backend/migrations/*.sql`），否则生产库启动时会因 SHA256 checksum 不匹配直接拒绝启动；表结构变更只能新增下一编号迁移文件。
+   - 严禁提交 `.env`、`backend/config.yaml`、真实商户密钥/PID、`JWT_SECRET`、`TOTP_ENCRYPTION_KEY`、临时编译产物（`backend/bin/`、`backend/server`）、运行期数据（`backend/data/`）及本地运维笔记（`/docs-local/`）。
+6. **非绿灯不算完成**：推送完成的标准不是本地 `git push` 返回退出码 0，而是本次触发的所有 GitHub Actions 全部绿灯（模式 B / C 需同时确认 GHCR 镜像与 Release 产物就绪）。
+
+---
+
+## 二、推送架构全景图
+
+```text
+[Stage 0] 多设备同步与分支检查
+          └── git fetch 核对远端提交，防止跨设备覆盖与分叉
+    ↓
+[Stage 1] 冗余代码残留清理 & 项目文档整理（强制前置阶段）
+          ├── 清理：废弃文件/组件/接口/死代码/废弃 i18n 键/调试打印/过时注释
+          └── 整理：校准 DEV_GUIDE、docs/ 与 deploy/ 文档，清除错误旧信息，确保与代码 100% 一致
+    ↓
+[Stage 2] 安全红线与版本号核对
+          └── 无密钥/无临时构建产物/历史迁移零篡改/VERSION 与 package.json 按模式严格对齐
+    ↓
+[Stage 3] 本地全量门禁（与 GitHub CI 100% 对齐）
+          └── 前端(i18n/typecheck/lint/vitest/build) + 后端(gofmt/mod/vet/unit/embed build) + 部署脚本测试
+    ↓
+[Stage 4] 人工确认推送方案（强制审批暂停点）
+          └── 出示推送确认卡（含模式 A/B/C、冗余清理与文档整理结论、门禁结果、Commit/Tag 文案）
+    ↓
+[Stage 5] 执行提交与推送
+          ├── 模式 A：仅推送代码 (main)                ──▶ 触发 CI + Security Scan（不改版/不发镜像）
+          ├── 模式 B：同版本热更新 (main + 重打当前 Tag) ──▶ 触发 Release 覆盖刷新同版本镜像与 Release
+          └── 模式 C：正式发版 (升版本 + main + 新 Tag)  ──▶ 触发 Release 发布新版本多架构镜像 + 压缩包
+    ↓
+[Stage 6] 远端流水线盯盘与验收闭环
+          └── 跟踪全部 Actions 绿灯 + 回报镜像摘要/Release 状态 + 宝塔升级与备份提醒
+```
+
+---
+
+## 三、三种推送模式对照表
+
+| 维度 | 模式 A：仅推送代码（日常同步） | 模式 B：同版本热更新（不升版本号，但要更新线上镜像） | 模式 C：正式发版（升级版本号，如 `2.1.6` → `2.1.7`） |
+| --- | --- | --- | --- |
+| **适用场景** | 跨设备同步代码、阶段性修复、文档更新、暂不发镜像 | 刚发版后的小修补，要求**不改版本号**但需让宝塔拉取最新镜像 | 正常迭代发布、包含新功能 / 新迁移 / 重要安全修复 |
+| **版本号文件** | 保持不变 | 保持不变（`VERSION` 与 `package.json` 一致） | 同步升级 `backend/cmd/server/VERSION` 与 `frontend/package.json` |
+| **Git 推送动作** | `git push origin main` | 先 `git push origin main`，再经明确授权重打附注标签 `git tag -fa vX.Y.Z -m "..."` 并 `git push origin vX.Y.Z --force` | 先 `git push origin main`，再打全新附注标签 `git tag -a vX.Y.Z -m "..."` 并 `git push origin vX.Y.Z` |
+| **触发的 Actions** | `CI` + `Security Scan` | `CI` + `Security Scan` + `Release`（自动启用 `REPLACE_TAG_RELEASE=true` 覆盖同 Tag Release 与 `latest` 镜像） | `CI` + `Security Scan` + `Release`（新建 Release、生成多架构 `vX.Y.Z` + `latest` 镜像及全套部署/源码压缩包） |
+| **文档要求** | 校准受影响的架构/模块说明，确保无过期误导 | 补齐反馈记录并清理旧说明，附注标签写明热更新内容 | 补齐 `docs/` 变更与验收记录并在 `docs/README.md` 建索引，附注标签写清结构化发版说明 |
+
+---
+
+## 四、分阶段执行清单
+
+### Stage 0：多设备同步与分支检查
+
+```bash
+git fetch origin --prune
+git status -sb
+git log --oneline main..origin/main
+```
+
+- 确认当前位于目标推送分支（通常为 `main`）。
+- 若 `main..origin/main` 非空（说明另一台设备已推过新提交），**必须先同步整合远端提交并重新执行 Stage 1 ～ Stage 3**，严禁跳过复测直接推送。
+
+---
+
+### Stage 1：冗余代码残留清理 & 项目文档整理（强制前置阶段）
+
+> 本阶段必须在运行本地门禁（Stage 3）**之前**完成，以确保清理行为本身也接受编译与测试验证。
+
+#### 1.1 冗余代码残留清理
+- **废弃文件与死代码**：排查本次改动及关联目录，删除不再被引用的旧组件、旧页面、旧路由、旧 API 封装、旧 Store/Composable、未使用的导出函数/类型/常量。
+- **调试与兼容残留**：清除临时 `console.log` / `fmt.Println`、注释掉的大段历史代码、已失效的旧兼容分支、死 CSS 样式类及无用静态图标/图片。
+- **废弃文案与误导注释**：清理因 UI/功能调整已废弃的中英文 i18n 键；修正或删除与最新代码逻辑冲突的过时注释和失效 `TODO`。
+
+#### 1.2 项目文档整理与防误导校准
+- **核心架构文档**：核对 [DEV_GUIDE.md](../DEV_GUIDE.md) 中的目录索引、接口路径、UI 规范、迁移清单和防踩坑红线，确保与当前真实代码 100% 一致。
+- **专项与部署文档**：涉及支付、计费、备份、环境变量、宝塔或 Docker 部署变化时，同步校准 `docs/` 和 `deploy/` 下对应手册，并在 [docs/README.md](./README.md) 保持最新索引。
+- **白名单入库核对**：本仓库 `.gitignore` 默认忽略 `docs/*` 并采用白名单放行；若在 `docs/` 下新增正式文档，**必须在 `.gitignore` 中补充 `!docs/<文件名>.md` 并在 `git status` 中确认已被跟踪**，避免遗漏入库。
+- **清除失效信息**：删除或明确标注过时方案、错误默认值、已废弃命令和矛盾段落，确保任何后续开发者或 AI 阅读文档时不会走弯路。
+
+---
+
+### Stage 2：安全红线与版本号核对
+
+1. **干净度与敏感信息检查**：
+   ```bash
+   git status --short
+   git diff --stat
+   ```
+   - 确认无 `backend/bin/`、`backend/server`、`backend/data/`、`.env`、`backend/config.yaml` 等禁止入库内容。
+   - 确认改动中未硬编码任何真实商户 PID、私钥、Token、测试域名或内网凭证。
+2. **迁移不可变性检查**：
+   - 检查 `git diff --name-only origin/main -- backend/migrations/`，确认仅出现新增文件（`A`），绝无修改历史已上线迁移文件（`M` / `D`）。
+3. **版本号一致性检查**：
+   - 核对 `backend/cmd/server/VERSION` 与 `frontend/package.json` 的 `version` 字段：
+     - 模式 A / B：两者均保持原版本号未变动；
+     - 模式 C：两者同步更新为目标版本号，且与即将推送的 `vX.Y.Z` 完全一致（`release.yml` 的 `prepare` 阶段会强制校验 `VERSION == Tag`，不匹配将直接失败）。
+
+---
+
+### Stage 3：本地全量门禁（与 GitHub CI 100% 对齐）
+
+按本次变更范围执行对应门禁（纯文档改动仅需核对链接与 `git diff`；前后端均有改动须全部跑通）：
+
+#### 3.1 前端门禁（对齐 `CI/frontend` 与 `Security Scan/frontend-security`）
+```bash
+pnpm --dir frontend run check:i18n
+pnpm --dir frontend run typecheck
+pnpm --dir frontend run lint:check
+make test-frontend-critical
+pnpm --dir frontend run build
+```
+- 修改新模块或未收录进 `FRONTEND_CRITICAL_VITEST` 的页面/组件时，额外运行对应单测（`pnpm --dir frontend exec vitest run <spec>`）。
+- 修改 `frontend/package.json` 或 `frontend/pnpm-lock.yaml` 时，补跑安全审计：`pnpm --dir frontend audit --prod --audit-level=high`。
+
+#### 3.2 后端门禁（对齐 `CI/test`、`CI/golangci-lint` 与 `Release` 嵌入构建）
+```bash
+cd backend
+test -z "$(gofmt -l internal)"
+go mod verify
+go vet -tags=unit ./...
+go test -count=1 -tags=unit ./...
+go build -tags=embed -mod=readonly -o /tmp/sub2apipro-preflight ./cmd/server && rm -f /tmp/sub2apipro-preflight
+```
+- 涉及支付限额、服务商退役或迁移变更时，须指向隔离 PostgreSQL 测试库设置 `SCOPED_ADMIN_TEST_DSN` 运行并发测试，并确认输出为 `PASS`（非 `SKIP`）：
+  ```bash
+  go test -count=3 -tags=unit ./internal/service -run 'TestProviderLimitConcurrentPostgres|TestProviderRetirementKeepsHistoricalRefundBinding|TestEasyPayV2AndCoexistenceWithV1' -v
+  ```
+
+#### 3.3 部署与发布脚本门禁（改动 `deploy/` 或 `.github/release-tools/` 时必跑）
+```bash
+/bin/sh deploy/tests/docker-compose-security-test.sh
+/bin/sh deploy/tests/docker-compose-gateway-env-test.sh
+/bin/sh deploy/tests/docker-compose-simple-mode-env-test.sh
+/bin/sh deploy/tests/docker-runtime-resources-test.sh
+/bin/sh deploy/test-caddyfile-cache.sh
+python3 -m unittest discover -s .github/release-tools -p 'test_release_matrix.py'
+```
+
+---
+
+### Stage 4：人工确认推送方案（强制审批暂停点）
+
+在执行 `git commit` / `git push` 之前，必须向维护者输出如下格式的确认卡，**收到明确放行指令后才能进入 Stage 5**：
+
+```markdown
+### 推送前确认卡
+- **推送模式**：模式 A（仅代码） / 模式 B（同版本刷镜像） / 模式 C（新版本 vX.Y.Z）
+- **目标分支 & 版本号**：`main`｜当前 VERSION：`X.Y.Z`（不变 / 升级至 `X.Y.Z`）
+- **核心改动摘要**：改动 X 个文件（是否含新增数据库迁移：`无` / `26x_*.sql`）
+  1. ...
+- **冗余清理 & 文档整理结论**：
+  - 冗余代码清理：已清理 XXX（或已核查本次关联目录，无死代码/废弃残留）
+  - 项目文档整理：已校准更新 XXX（或已核对 `DEV_GUIDE.md` / `docs/`，与最新代码一致）
+- **本地门禁结果**：前端（i18n / typecheck / lint / vitest / build）✅｜后端（gofmt / vet / unit / embed build）✅
+- **拟用 Commit Message**：`fix(...): ...`
+- **拟用 Tag 附注说明**（仅模式 B / C）：
+  > ...
+```
+
+---
+
+### Stage 5：执行提交与推送
+
+1. **Commit 规范**：
+   - 使用明确语义前缀：`feat:` / `fix:` / `docs:` / `refactor:` / `chore:` / `perf:` / `test:`。
+   - 严禁使用 `git add -A` 盲目暂存未经核对的未跟踪文件；按需精准暂存并通过 `git diff --cached --stat` 二次确认。
+2. **按已批准模式执行推送**：
+   - **模式 A（仅推代码）**：
+     ```bash
+     git push origin main
+     ```
+   - **模式 B（同版本热更新，需明确授权）**：
+     ```bash
+     git push origin main
+     git tag -fa vX.Y.Z -m "vX.Y.Z 热更新说明..."
+     git push origin vX.Y.Z --force
+     ```
+   - **模式 C（正式新版本发布）**：
+     ```bash
+     git push origin main
+     git tag -a vX.Y.Z -m "vX.Y.Z 发版说明..."
+     git push origin vX.Y.Z
+     ```
+   - **强制要求**：模式 B / C 必须使用 `-a` **附注标签** 填写完整更新说明（`release.yml` 会直接提取附注正文生成 Release Notes），且**必须先推 `main` 再推 Tag**。
+
+---
+
+### Stage 6：远端流水线盯盘与验收闭环
+
+1. **核对所有远端流水线全部绿灯**：
+   - 所有模式：`CI`（`shell` / `test` / `frontend` / `golangci-lint` / `release-helpers`）+ `Security Scan`（`backend-security` / `frontend-security`）。
+   - 模式 B / C：额外盯盘 `Release`（`prepare` → `build-frontend` → `build-binaries` → `release`）全部完成绿灯。
+2. **闭环回报**：
+   - 向维护者回报最终状态：Commit 短哈希、版本号、所有 Actions 绿灯结果；模式 B / C 同时回报 GHCR 镜像（`ghcr.io/vliso/sub2apipro:latest` / `:X.Y.Z`）与 GitHub Release 产物已就绪。
+   - 若本次包含新增数据库迁移，明确提醒：**宝塔面板更新镜像前先确认数据库备份与 `/data/app/.secrets` 密钥持久化完好**。
+3. **红灯处理**：
+   - 若任一 Job 失败，严禁宣告发布完成；必须立即拉取失败日志定位根因，本地修复后重新执行 **Stage 1 ～ Stage 6**。

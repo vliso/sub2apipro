@@ -1,6 +1,6 @@
 # VSVE 开发与架构指南 (DEV_GUIDE)
 
-> 本文档说明 VSVE 的目录、构建与开发约定。v2.1.3 ~ v2.1.6 的修复范围、上游核心吞并记录、本地验证结果和待验证事项见[上线反馈评审与回归记录](./docs/ONLINE_FEEDBACK_REVIEW_CN.md)。历史记录见[文档索引](./docs/README.md)。每次发布以待发布版本的复跑结果为准。
+> 本文档说明 VSVE 的目录、构建与开发约定。最新反馈修复与验收见 [12 月 26 日反馈记录](./docs/FEEDBACK_2026_12_26.md) 与 [上线反馈评审与回归记录](./docs/ONLINE_FEEDBACK_REVIEW_CN.md)；**代码推送与发布必须严格执行 [推送与发布标准操作流程（SOP）](./docs/PUSH_AND_RELEASE_SOP.md)**；完整索引见 [文档索引](./docs/README.md)。
 
 ---
 
@@ -26,32 +26,33 @@
   - 第一张黑色 Hero 卡背景：`frontend/src/components/common/VsveLineSpiral.vue`（原生 WebGL2 6-Pass 螺旋隧道）
   - 标题与副标题：`frontend/src/components/portal/VsveTrueFocus.vue`、`VsveTechText.vue`
   - 底部无缝滚动生态栏：`frontend/src/components/portal/VsveEcosystemMarquee.vue`
-- **模型广场**：`frontend/src/views/portal/PortalPricingView.vue`、`frontend/src/components/modelPlaza/VsveModelPlazaCatalog.vue`
-  - 子组件：`PlazaHeroBanner.vue`、`PlazaSidebarFilters.vue`、`PlazaToolbar.vue`、`PlazaModelCard.vue`、`PlazaModelCompactTable.vue`、`PlazaModelDetailDrawer.vue`、`catalogUtils.ts`
-  - 厂商彩色 SVG 图标：`frontend/src/components/icons/ModelVendorIcon.vue`
-  - 控制台内嵌入口：复用 `/pricing?embedded=1`，嵌入态默认以表格视图展示并遵守模型广场开关
-- **其他门户页与代码高亮**：`PortalQuickstartView.vue`（`/quickstart`）、`PortalDocsView.vue`（`/docs`）、`PortalStatusView.vue`（`/status`）；示例请求代码统一通过 `frontend/src/components/portal/PortalCode.vue` 本地词法高亮渲染
+- **模型广场与全站品牌图标**：`frontend/src/views/portal/PortalPricingView.vue`、`frontend/src/components/modelPlaza/VsveModelPlazaCatalog.vue`
+  - 子组件：`PlazaHeroBanner.vue`、`PlazaSidebarFilters.vue`、`PlazaToolbar.vue`、`PlazaModelCard.vue`、`PlazaModelCompactTable.vue`、`PlazaModelDetailDrawer.vue`、`catalogUtils.ts`（覆盖 33+ 模型厂商识别）
+  - 统一 1:1 本地官方品牌 SVG 图标库：`frontend/src/components/icons/brandIcons.ts` + `BrandSvg.ts`（离线静态提取、零外链 CDN、全局唯一梯度 ID），统一驱动 `ModelVendorIcon.vue`、`ModelIcon.vue`、`PlatformIcon.vue`、`ProviderIcon.vue`
+  - 控制台内嵌入口：复用 `/pricing?embedded=1`，嵌入态采用 `VsvePageHeader`、合并单行 `⌘K` 工具栏、`2xl` 以下抽屉筛选与 6 列无横向滚动精简表，并遵守模型广场开关
+- **其他门户页与代码展示**：`PortalQuickstartView.vue`（`/quickstart`）、`PortalDocsView.vue`（`/docs`）、`PortalStatusView.vue`（`/status`）；示例请求代码统一通过 `frontend/src/components/portal/PortalCode.vue` 本地词法高亮渲染，首页 SDK 示例卡开启可选的纯本地 `TextType` 打字机模式（`typewriter` + 居中触发 + 占位锁高 + 预分词无闪烁高亮 + 细竖线滑行光标）
 
 ### 2. 控制台与核心交互页面
 - **控制台框架**：`frontend/src/components/layout/AppLayout.vue`（支持 `compact-top` 与 `full-bleed`）、`AppHeader.vue`、`AppSidebar.vue`
 - **站内变动（Site Changes）**：`backend/migrations/257_site_model_changes.sql`、`backend/internal/service/site_change_service.go`、`backend/internal/repository/site_change_repo.go`、`backend/internal/handler/site_change_handler.go`、`frontend/src/composables/useSiteChangesState.ts`、`frontend/src/components/common/SiteChangesPopover.vue`、`frontend/src/components/common/SiteChangesFeed.vue`、`frontend/src/views/user/SiteChangesView.vue`
-  - 后端通过目录快照 diff 与 `pg_advisory_xact_lock` 自动落库模型新增/下线/调价记录，读路径采用后台 SWR 非阻塞刷新，仅管理员支持 `?refresh=1`（5s 限频）；顶栏 `VsveTopNavbar.vue` 单实例挂载 `SiteChangesPopover` 并与 `/changes` 页共享未读状态与 `AbortController`
+  - 后端通过目录快照 diff 与 `pg_advisory_xact_lock` 自动落库模型新增/下线/调价记录，读路径采用后台 SWR 非阻塞刷新，仅管理员支持 `?refresh=1`（5s 限频）及清理接口 `DELETE /api/v1/admin/site-changes`、`DELETE /api/v1/admin/site-changes/:id`（支持按天/分类/全量清理与可选基线重置）；顶栏 `VsveTopNavbar.vue` 单实例挂载 `SiteChangesPopover` 并与 `/changes` 页共享未读状态与 `AbortController`，后台系统设置同步提供快捷清理入口
 - **公告同步**：`frontend/src/composables/useAnnouncementSync.ts` 按登录用户管理刷新。可见页面每 60 秒刷新，回到前台和打开铃铛时主动拉取。静默公告只出现在铃铛和未读状态，弹窗模式才进入弹窗队列。切换账号时清空旧状态。
 - **API 密钥与 CC Switch 导入**：`backend/migrations/258_api_key_notes.sql`、`frontend/src/views/user/KeysView.vue`、`frontend/src/components/keys/ApiKeyFormModal.vue`、`frontend/src/components/keys/ApiKeyGroupPicker.vue`、`frontend/src/components/keys/ModelCombobox.vue`、`frontend/src/components/keys/CcSwitchImportModal.vue`、`frontend/src/utils/ccswitchImport.ts`
-  - API Key 支持 Ent 原生 `notes` 备注字段、创建/编辑分层表单（非 USD 编辑采用脏标记保留精确 USD 限额）、`keysAPI.createWithPayload` 具名入参与 `...` 悬浮操作菜单
+  - API Key 支持 Ent 原生 `notes` 备注字段、创建/编辑分层表单（非 USD 编辑采用脏标记保留精确 USD 限额）、`keysAPI.createWithPayload` 具名入参与 `...` 悬浮操作菜单（分组下拉滚轮仅在外部滚动/点击外部/Esc 时关闭）
   - CC Switch 导入接入模型广场分组真实模型（可搜索下拉 + Claude Haiku/Sonnet/Opus 分层模型 + 多端点切换），内置精简版用量脚本以控制深度链接长度低于 Windows `ShellExecute` 2,048 字符上限，采用纯 `%20` 编码与同步 `<a>` 标签跨平台唤起，拦截 Claude Desktop 代理卡片误带 `enabled=true`，并在弹窗顶部常驻展示目标标签页引导与复制兜底
 - **Playground（在线对话实验室）**：`frontend/src/views/user/PlaygroundView.vue`
   - 参数抽屉默认收起（`showParamsDrawer = ref(false)`）
-  - 请求直连 `/v1/chat/completions`；支持流式 SSE / 非流式 JSON 多模态图片解析、灯箱预览与本地一键下载；**后端仅内存透传，不落盘存储生成图片/文件**
-- **钱包管理**：`frontend/src/views/user/WalletView.vue` + `frontend/src/views/user/PaymentView.vue` + `frontend/src/components/payment/AmountInput.vue`
-  - 启用 `compact-top` 首屏单视口构图，集成余额走势图、充值、账单记录、兑换码、邀请好友四标签页
+  - 按所选 API Key 实时调用 `GET /v1/models` 加载可用模型；请求直连 `/v1/chat/completions`，支持流式 SSE / 非流式 JSON 多模态图片解析、灯箱预览与本地一键下载；**后端仅内存透传，不落盘存储生成图片/文件**
+- **钱包管理与支付网关**：`frontend/src/views/user/WalletView.vue` + `frontend/src/views/user/PaymentView.vue` + `frontend/src/components/payment/` + `backend/internal/payment/provider/easypay_v2.go` + `backend/migrations/260_payment_provider_retirement.sql`
+  - 启用 `compact-top` 首屏单视口构图，集成余额走势图、充值、账单记录、兑换码、邀请好友四标签页；充值页采用首行「快捷金额 + 订单摘要」底部对齐、次行整宽支付方式卡（最多 3 列，纯按服务商排序展示，不显示服务商名称）
+  - 同时支持易支付 V1（MD5）、易支付 V2（`easypay_v2`，SHA256WithRSA）、支付宝/微信官方、Stripe 与 Airwallex 多服务商并存，详见 [支付配置指南](./docs/PAYMENT_CN.md)
 - **个人资料与内置头像**：
   - 静态资源：`frontend/public/avatars/tx01.jpg` ~ `tx05.jpg`
   - 前端选择组件：`frontend/src/constants/builtinAvatars.ts`、`frontend/src/components/user/profile/ProfileAvatarCard.vue`
   - 后端白名单与注册随机分配：`backend/internal/service/builtin_avatars.go`、`user_service.go`、`auth_service.go`
 - **后台拖拽排序体系（双路径，避免混淆）**：
   - 通用表格拖拽能力：`frontend/src/components/common/DataTable.vue`（`rowDraggable` / `dragHandleSelector` / `@reorder` / `resetSort`）
-  - **账号列表**（`AccountsView.vue`）：使用独立字段 `accounts.sort_order`（迁移 `255_add_account_sort_order.sql`）与接口 `PUT /api/v1/admin/accounts/sort-order`，首列展示连续序号与 `⋮⋮` 手柄，默认隐藏真实数据库 `账号ID`（列设置中仍可勾选排查）
+  - **账号列表**（`AccountsView.vue`）：使用独立字段 `accounts.sort_order`（迁移 `255_add_account_sort_order.sql`）与接口 `PUT /api/v1/admin/accounts/sort-order`，首列展示连续序号与 `⋮⋮` 手柄，默认隐藏真实数据库 `账号ID`（列设置中仍可勾选排查）；自动刷新菜单通过 `Teleport` 与视口边界定位防遮挡
   - **分组 / 用户 / 渠道 / 代理列表**（`GroupsView.vue`、`UsersView.vue`、`ChannelsView.vue`、`ProxiesView.vue`）：共用 `frontend/src/composables/useDisplayOrder.ts`，调用 `PUT /api/v1/admin/{groups|users|channels|proxies}/display-order`（`backend/internal/handler/admin/display_order.go`、`backend/internal/repository/display_order.go`）；分组沿用 `groups.sort_order`，其余三表使用迁移 `256_admin_display_order.sql` 的 `display_order`，仅在可见行槽位间交换并校验过期顺序（409）；`UsersView.vue` 在非手动排序态提供一键「开启拖拽排序」按钮。**旧版 `PUT /api/v1/admin/groups/sort-order` 及分组排序弹窗已于 v2.1.4 移除**
 - **备份管理与恢复加固**：`backend/internal/service/backup_service.go`、`backend/internal/handler/admin/backup_handler.go`、`backend/internal/repository/backup_pg_dumper.go`、`frontend/src/views/admin/BackupView.vue`、`frontend/src/api/admin/backup.ts`
   - 未配置 S3 时自动回退至 `config.GetDataDir()/backups` 本地存储（`GET /api/v1/admin/backups/:id/download`，需 step-up 2FA）；S3 配置不完整时拒绝创建备份并返回 `BACKUP_S3_CONFIG_INCOMPLETE`；S3 接口通过 `secret_configured` 明确告知前端密钥状态
@@ -59,7 +60,7 @@
 - **公告管理校验**：`backend/ent/schema/announcement.go` 与 `backend/internal/service/announcement_service.go` 按 UTF-8 字符数 `MaxRuneLen(200)` 校验标题，`frontend/src/views/admin/AnnouncementsView.vue` 内联展示校验与接口错误
 
 ### 3. 动效、加载页与错误状态页（全部纯本地实现，零外部依赖）
-- **设计令牌与 Apple HIG 动效系统**：`frontend/src/styles/tokens.css`（`.vsve-target-cursor` 层级高于引导气泡）、`frontend/src/style.css`、`frontend/src/composables/useJellyScroll.ts`
+- **设计令牌与 Apple HIG 动效系统**：`frontend/src/styles/tokens.css`（`.vsve-target-cursor` 设为 `z-index: 2147483647`，高于所有下拉菜单、操作浮层与引导气泡）、`frontend/src/style.css`、`frontend/src/composables/useJellyScroll.ts`
 - **Meta Balls 液态融球**：`frontend/src/components/common/VsveMetaBalls.vue`（原生 WebGL + SVG 降级）
 - **弱网加载**：
   - 首屏零 JS 过渡：`frontend/index.html` 内置 `#vsve-boot-loader`（位于应用根节点外，Vue 挂载后在 `requestAnimationFrame` 中淡出；注意所有内联 `<style>` / `<script>` 必须保留 `nonce="__CSP_NONCE_VALUE__"`）
@@ -167,12 +168,14 @@ go run github.com/google/wire/cmd/wire ./cmd/server
 
 ---
 
-## 五、提交、推送与发布规范
+## 五、提交、推送与发布规范（强制执行独立 SOP）
 
-1. **禁止入库内容**：严禁提交任何临时构建产物（`backend/server`、`backend/bin/`）、本地运维笔记（`/docs-local/` 已忽略）、运行期数据（`backend/data/`）以及真实密钥/配置（`.env`、`backend/config.yaml`、`JWT_SECRET`、`TOTP_ENCRYPTION_KEY`、第三方支付私钥等）。
-2. **推送前必跑门禁**：
-   - 前端（CI 使用 `pnpm 9` + `--frozen-lockfile`）：`check:i18n`、`lint:check`、`typecheck`、`vitest run`（或 `make test-frontend-critical`）与 `build`。
-   - 后端：`go mod verify`、`go vet -tags=unit ./...`、`go test -count=1 -tags=unit ./...`；涉及支付额度时需设置 `SCOPED_ADMIN_TEST_DSN` 确认 `TestProviderLimitConcurrentPostgres` 通过（非跳过）。
-3. **版本与镜像发布**：
-   - 源码版本以 `backend/cmd/server/VERSION` 为准；推送 `v*` 标签（如 `git tag v2.1.x && git push origin v2.1.x`）自动触发 `.github/workflows/release.yml` 构建并发布多架构 Docker 镜像与二进制包。
-   - 默认要求标签与 `VERSION` 一致，变更说明同步记录在 `docs/` 下对应反馈/发布文档并在 `docs/README.md` 保持索引。
+> **完整标准流程见独立文档：[推送与发布标准操作流程（SOP）](./docs/PUSH_AND_RELEASE_SOP.md)**。无论人工操作还是 AI 协助，每次推送均须严格按 `Stage 0` ～ `Stage 6` 顺序执行，核心要点如下：
+
+1. **先确认、后推送，主分支禁强推**：严禁未经明确放行擅自执行 `git push` 或推 Tag；`main` 分支永久禁止强推，换设备开发须先 `git fetch` 同步校验。
+2. **推前必清冗余、必整文档（防误导红线）**：每次推送前必须先完成**冗余代码残留清理**（废弃文件、死代码、无用 i18n 键、调试打印、过期注释）与**项目文档整理校准**（确保 `DEV_GUIDE.md`、`docs/`、`deploy/` 与最新代码 100% 一致），防止误导后续开发。
+3. **禁止入库与迁移不可变红线**：严禁提交临时构建产物（`backend/server`、`backend/bin/`）、本地运维笔记（`/docs-local/`）、运行期数据（`backend/data/`）以及真实密钥/配置（`.env`、`backend/config.yaml`、`JWT_SECRET`、`TOTP_ENCRYPTION_KEY`、支付私钥等）；严禁修改已上线的历史迁移文件。
+4. **本地全量门禁与三种推送模式分流**：
+   - 清理与文档整理完成后，按变更范围跑通与 `.github/workflows/` 对齐的前后端门禁（含 `gofmt -l internal`、`check:i18n`、`typecheck`、`lint:check`、单测、生产构建与 `-tags=embed` 编译校验；支付额度变更需配置 `SCOPED_ADMIN_TEST_DSN` 跑通并发 PostgreSQL 测试）。
+   - 推送前通过「确认卡」明确区分 **模式 A（仅推 `main` 代码，不改版不发镜像）**、**模式 B（同版本热更新刷镜像）** 与 **模式 C（升级 `VERSION` 与 `package.json` 并推附注 Tag 正式发版）**。
+   - 推送后须盯盘确认 `CI`、`Security Scan`（及模式 B/C 的 `Release`）全部绿灯才算闭环完成。

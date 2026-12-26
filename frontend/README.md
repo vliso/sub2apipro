@@ -4,13 +4,13 @@
 
 | 功能 | 实现 |
 | --- | --- |
-| 门户首页与代码高亮 | `src/views/portal/PortalHomeView.vue` 对应 /，/home 重定向到 /；门户代码示例统一用 `src/components/portal/PortalCode.vue` 渲染 |
-| 价格与内嵌广场 | `src/views/portal/PortalPricingView.vue` 对应 /pricing，保留 /model-plaza 别名；控制台通过 `/pricing?embedded=1` 嵌入表格视图 |
-| 登录、注册、找回密码 | 标准模式使用 /?auth=login、/?auth=register、/?auth=reset。检查 AuthModalHost 和 src/components/auth，后台模式和部分认证流程仍使用 src/views/auth |
-| 布局与拖拽排序 | PortalLayout 负责门户，AppLayout 负责控制台。菜单和角色显示在 AppSidebar，路由访问条件还需检查守卫；分组/用户/渠道/代理拖拽共用 `src/composables/useDisplayOrder.ts`，账号排序在 `AccountsView.vue` |
-| 状态、接口和文案 | src/stores、src/api（`client.ts` 支持 Blob 下载响应的 JSON 错误解包）、src/i18n（多地区语言按需加载见 `src/i18n/locales/regional.ts`）。修改用户界面时同步中英文和对应测试 |
+| 门户首页与代码高亮 | `src/views/portal/PortalHomeView.vue` 对应 `/`（`/home` 重定向到 `/`）；代码示例统一用 `src/components/portal/PortalCode.vue` 本地词法高亮渲染，首页 SDK 卡开启纯本地 `typewriter` 居中打字机模式 |
+| 价格广场与品牌图标 | `src/views/portal/PortalPricingView.vue` 对应 `/pricing`（保留 `/model-plaza` 别名）；控制台通过 `/pricing?embedded=1` 嵌入 6 列精简表与抽屉筛选；全站品牌 Logo 统一复用 `src/components/icons/brandIcons.ts` + `BrandSvg.ts` |
+| 登录、注册、找回密码 | 标准模式使用 `/?auth=login`、`/?auth=register`、`/?auth=reset`。检查 `AuthModalHost` 和 `src/components/auth`，后台模式和部分认证流程仍使用 `src/views/auth` |
+| 布局与拖拽排序 | `PortalLayout` 负责门户，`AppLayout` 负责控制台。菜单和角色显示在 `AppSidebar`，路由访问条件还需检查守卫；分组/用户/渠道/代理拖拽共用 `src/composables/useDisplayOrder.ts`，账号排序与 Teleport 自动刷新菜单在 `AccountsView.vue` |
+| 状态、接口、通知与文案 | `src/stores`、`src/api`（`client.ts` 支持 Blob 下载响应的 JSON 错误解包）、`useAnnouncementSync`（60s 可见轮询与前台刷新）、`useSiteChangesState`（含管理员清理接口）、`src/i18n`（多地区语言按需加载见 `src/i18n/locales/regional.ts`）。修改界面时须同步中英文及对应测试 |
 
-在仓库根目录执行以下命令。
+在仓库根目录执行以下命令（提交推送前请遵守 [推送与发布 SOP](../docs/PUSH_AND_RELEASE_SOP.md)）：
 
 ```sh
 pnpm --dir frontend install --frozen-lockfile
