@@ -12,20 +12,40 @@ const props = withDefaults(defineProps<{
 })
 
 const show = ref(false)
+const positioned = ref(false)
 const triggerRef = useTemplateRef<HTMLElement>('trigger')
 const tooltipRef = useTemplateRef<HTMLElement>('tooltip')
 const tooltipStyle = ref({ top: '0px', left: '0px' })
 // 上方放不下时翻到图标下方；箭头始终对准图标中心
 const placeBelow = ref(false)
 const arrowLeft = ref('50%')
+let viewportListenersAttached = false
+
+function attachViewportListeners() {
+  if (viewportListenersAttached || typeof window === 'undefined') return
+  window.addEventListener('resize', onViewportChange, { passive: true })
+  window.addEventListener('scroll', onViewportChange, { capture: true, passive: true })
+  viewportListenersAttached = true
+}
+
+function detachViewportListeners() {
+  if (!viewportListenersAttached || typeof window === 'undefined') return
+  window.removeEventListener('resize', onViewportChange)
+  window.removeEventListener('scroll', onViewportChange, true)
+  viewportListenersAttached = false
+}
 
 function openTooltip() {
+  positioned.value = false
   show.value = true
+  attachViewportListeners()
   nextTick(updatePosition)
 }
 
 function closeTooltip() {
   show.value = false
+  positioned.value = false
+  detachViewportListeners()
 }
 
 function onEnter() {
@@ -95,20 +115,18 @@ function updatePosition() {
   placeBelow.value = top >= rect.bottom
   arrowLeft.value = `${rect.left + rect.width / 2 - left}px`
   tooltipStyle.value = { top: `${top}px`, left: `${left}px` }
+  positioned.value = true
 }
 
 onMounted(() => {
   document.addEventListener('click', onDocumentClick, true)
   document.addEventListener('keydown', onDocumentKeydown)
-  window.addEventListener('resize', onViewportChange)
-  window.addEventListener('scroll', onViewportChange, true)
 })
 
 onBeforeUnmount(() => {
   document.removeEventListener('click', onDocumentClick, true)
   document.removeEventListener('keydown', onDocumentKeydown)
-  window.removeEventListener('resize', onViewportChange)
-  window.removeEventListener('scroll', onViewportChange, true)
+  detachViewportListeners()
 })
 </script>
 
@@ -149,7 +167,7 @@ onBeforeUnmount(() => {
           placeBelow ? 'before:bottom-full' : 'before:top-full',
           props.widthClass,
         ]"
-        :style="tooltipStyle"
+        :style="[tooltipStyle, { visibility: positioned ? 'visible' : 'hidden' }]"
         @mouseleave="onTooltipLeave"
       >
         <button

@@ -47,6 +47,7 @@ const brRef = ref<HTMLElement | null>(null)
 const blRef = ref<HTMLElement | null>(null)
 
 let rafId = 0
+let scrollIdleTimer: ReturnType<typeof setTimeout> | null = null
 let mx = 0
 let my = 0
 let lockedEl: HTMLElement | null = null
@@ -70,10 +71,18 @@ function findInteractiveTarget(target: EventTarget | null): HTMLElement | null {
   return hit
 }
 
+function clearScrollIdleTimer(): void {
+  if (scrollIdleTimer !== null) {
+    clearTimeout(scrollIdleTimer)
+    scrollIdleTimer = null
+  }
+}
+
 function handlePointerMove(e: PointerEvent): void {
   if (e.pointerType && e.pointerType !== 'mouse' && e.pointerType !== 'pen') {
     return
   }
+  clearScrollIdleTimer()
   mx = e.clientX
   my = e.clientY
 
@@ -108,6 +117,7 @@ function handlePointerUp(): void {
 }
 
 function handlePointerLeave(): void {
+  clearScrollIdleTimer()
   isVisible.value = false
   isLocked.value = false
   lockedEl = null
@@ -123,6 +133,23 @@ function refreshTarget(): void {
   lockedEl = findInteractiveTarget(document.elementFromPoint(mx, my))
   isLocked.value = Boolean(lockedEl)
   requestTick()
+}
+
+// During active scrolling, release any locked button immediately instead of calling
+// elementFromPoint/getBoundingClientRect on every scroll pixel (prevents forced reflow
+// stalls inside large modals), then re-acquire the target once scrolling settles.
+function handleScroll(): void {
+  if (!isVisible.value || document.hidden) return
+  if (lockedEl || isLocked.value) {
+    lockedEl = null
+    isLocked.value = false
+    requestTick()
+  }
+  clearScrollIdleTimer()
+  scrollIdleTimer = setTimeout(() => {
+    scrollIdleTimer = null
+    refreshTarget()
+  }, 120)
 }
 
 function tick(): void {
@@ -197,12 +224,13 @@ onMounted(() => {
   window.addEventListener('pointerup', handlePointerUp, { passive: true })
   document.addEventListener('mouseleave', handlePointerLeave)
   window.addEventListener('blur', handlePointerLeave)
-  window.addEventListener('resize', refreshTarget)
-  document.addEventListener('scroll', refreshTarget, true)
+  window.addEventListener('resize', refreshTarget, { passive: true })
+  document.addEventListener('scroll', handleScroll, { capture: true, passive: true })
   document.addEventListener('visibilitychange', refreshTarget)
 })
 
 onBeforeUnmount(() => {
+  clearScrollIdleTimer()
   if (rafId) {
     window.cancelAnimationFrame(rafId)
     rafId = 0
@@ -210,6 +238,8 @@ onBeforeUnmount(() => {
   if (typeof document !== 'undefined') {
     document.body.classList.remove('vsve-has-target-cursor')
     document.removeEventListener('mouseleave', handlePointerLeave)
+    document.removeEventListener('scroll', handleScroll, true)
+    document.removeEventListener('visibilitychange', refreshTarget)
   }
   if (typeof window !== 'undefined') {
     window.removeEventListener('pointermove', handlePointerMove)
@@ -217,8 +247,6 @@ onBeforeUnmount(() => {
     window.removeEventListener('pointerup', handlePointerUp)
     window.removeEventListener('blur', handlePointerLeave)
     window.removeEventListener('resize', refreshTarget)
-    document.removeEventListener('scroll', refreshTarget, true)
-    document.removeEventListener('visibilitychange', refreshTarget)
   }
 })
 </script>

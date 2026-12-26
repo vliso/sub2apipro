@@ -63,9 +63,8 @@
           <TokenUsageTrend :trend-data="trendData" :loading="chartsLoading" />
         </div>
       </div>
-      <!-- 明细区：Kumo 双层嵌套壳 + 单色下划线 Tab -->
-      <div class="rounded-xl bg-[var(--vsve-kumo-elevated)] p-1 ring-1 ring-[var(--vsve-kumo-hairline)]">
-        <div class="overflow-hidden rounded-[9px] bg-[var(--vsve-kumo-base)] ring-1 ring-[var(--vsve-kumo-hairline)]">
+      <!-- 明细区：单层极简 1px 边框容器 + 单色下划线 Tab -->
+      <div class="rounded-xl border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)]">
         <div class="flex flex-wrap items-center border-b border-[var(--vsve-kumo-hairline)] px-2 sm:px-4">
           <button
             v-for="tab in detailTabs"
@@ -83,7 +82,7 @@
           </button>
         </div>
 
-        <UsageFilters v-model="filters" ref="usageFiltersRef" flat :mode="activeTab" class="border-b border-gray-100 dark:border-dark-700/50" :start-date="startDate" :end-date="endDate" :exporting="exporting" :model-options="modelNameOptions" @change="applyFilters" @refresh="refreshData" @reset="resetFilters" @cleanup="openCleanupDialog" @export="exportToExcel">
+        <UsageFilters v-model="filters" ref="usageFiltersRef" flat :mode="activeTab" class="border-b border-[var(--vsve-kumo-hairline)]" :start-date="startDate" :end-date="endDate" :exporting="exporting" :model-options="modelNameOptions" @change="applyFilters" @refresh="refreshData" @reset="resetFilters" @cleanup="openCleanupDialog" @export="exportToExcel">
           <template #after-reset>
             <div v-if="activeTab !== 'ranking'" class="relative" ref="columnDropdownRef">
               <button
@@ -122,7 +121,7 @@
           </template>
         </UsageFilters>
 
-        <div v-show="activeTab === 'usage'" class="overflow-hidden rounded-b-2xl">
+        <div v-show="activeTab === 'usage'" class="overflow-hidden rounded-b-xl">
           <UsageTable
             flat
             :data="usageLogs"
@@ -145,7 +144,7 @@
             @update:pageSize="handlePageSizeChange"
           />
         </div>
-        <div v-show="activeTab === 'errors'" class="overflow-hidden rounded-b-2xl">
+        <div v-show="activeTab === 'errors'" class="overflow-hidden rounded-b-xl">
           <OpsErrorLogTable
             flat
             :rows="errRows" :total="errTotal" :loading="errLoading"
@@ -160,7 +159,7 @@
             @ipGeoBatchFailed="handleIpGeoBatchFailed" />
         </div>
         <!-- 懒挂载：首次切到该 tab 才请求排行数据，之后随筛选自动刷新 -->
-        <div v-if="rankingMounted" v-show="activeTab === 'ranking'" class="overflow-hidden">
+        <div v-if="rankingMounted" v-show="activeTab === 'ranking'" class="overflow-hidden rounded-b-xl">
           <UserTokenRanking
             ref="rankingRef"
             :start-date="startDate"
@@ -169,7 +168,6 @@
             :model="filters.model"
             @select-user="handleRankingSelectUser"
           />
-        </div>
         </div>
       </div>
       <OpsErrorDetailModal v-model:show="showErrorModal" :error-id="selectedErrorId" :error-type="'request'" />

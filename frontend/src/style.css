@@ -392,21 +392,27 @@
     @apply cursor-pointer transition-colors flex items-center gap-2;
   }
 
-  /* ============ 模态框与对话框（macOS Sheet 景深毛玻璃） ============ */
+  /* ============ 模态框与对话框（macOS Sheet 景深毛玻璃，背景与弹窗隔离合成层防滚动闪烁） ============ */
   .modal-overlay {
     @apply fixed inset-0 z-50;
-    @apply bg-black/40;
+    @apply flex items-center justify-center p-2 sm:p-4;
+    overscroll-behavior: contain;
+  }
+
+  .modal-overlay::before {
+    content: '';
+    @apply pointer-events-none absolute inset-0 bg-black/40;
     backdrop-filter: blur(6px) saturate(150%);
     -webkit-backdrop-filter: blur(6px) saturate(150%);
-    @apply flex items-center justify-center p-2 sm:p-4;
   }
 
   .modal-content {
-    @apply w-full max-h-[95vh] sm:max-h-[90vh];
+    @apply relative z-10 w-full max-h-[95vh] sm:max-h-[90vh];
     @apply bg-white dark:bg-dark-900;
-    @apply rounded-xl shadow-2xl;
+    @apply overflow-hidden rounded-xl shadow-2xl;
     @apply border border-gray-200 dark:border-dark-700;
     @apply flex flex-col;
+    isolation: isolate;
   }
 
   .modal-header {
@@ -420,6 +426,9 @@
 
   .modal-body {
     @apply px-4 py-4 sm:px-6 flex-1 overflow-y-auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    will-change: scroll-position;
   }
 
   .modal-footer {

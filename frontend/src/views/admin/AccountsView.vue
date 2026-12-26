@@ -719,7 +719,10 @@ const upstreamBillingNow = ref(Date.now())
 const upstreamBillingRateETag = ref<string | null>(null)
 const upstreamBillingRateRefreshing = ref(false)
 let upstreamBillingRateAbortController: AbortController | null = null
-useIntervalFn(() => { upstreamBillingNow.value = Date.now() }, 60_000)
+useIntervalFn(() => {
+  if (isAnyModalOpen.value || (typeof document !== 'undefined' && document.hidden)) return
+  upstreamBillingNow.value = Date.now()
+}, 60_000)
 
 // Account tools dropdown
 const showAccountToolsDropdown = ref(false)
@@ -2761,8 +2764,10 @@ const proxyExpiryText = (p: AccountProxy): string => {
 
 // 表格滚动时关闭行操作菜单，并让顶部工具菜单继续贴紧触发按钮。
 const handleScroll = (event: Event) => {
+  if (isAnyModalOpen.value) return
+  if (!menu.show && !showAccountToolsDropdown.value && !showAutoRefreshDropdown.value) return
   if (event.target instanceof Element && event.target.closest('.action-menu-content')) return
-  menu.show = false
+  if (menu.show) menu.show = false
   if (showAccountToolsDropdown.value) updateAccountToolsDropdownPosition()
   if (showAutoRefreshDropdown.value) updateAutoRefreshDropdownPosition()
 }
@@ -2808,8 +2813,8 @@ onMounted(async () => {
   } else {
     console.error('Failed to load groups:', groupsResult.reason)
   }
-  window.addEventListener('scroll', handleScroll, true)
-  window.addEventListener('resize', handleViewportResize)
+  window.addEventListener('scroll', handleScroll, { capture: true, passive: true })
+  window.addEventListener('resize', handleViewportResize, { passive: true })
   document.addEventListener('click', handleClickOutside)
 
   if (autoRefreshEnabled.value) {
