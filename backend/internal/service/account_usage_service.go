@@ -93,6 +93,10 @@ type accountUpstreamErrorStatsReader interface {
 	GetAccountDailyUpstreamErrorCounts(ctx context.Context, accountID int64, startTime, endTime time.Time) (map[string]int64, error)
 }
 
+type accountQualityDiagnosticsReader interface {
+	GetAccountQualityDiagnostics(ctx context.Context, accountID int64, startTime, endTime time.Time) (*usagestats.AccountQualityDiagnostics, error)
+}
+
 type opsMonitoringStatusReader interface {
 	IsMonitoringEnabled(ctx context.Context) bool
 }
@@ -1782,6 +1786,20 @@ func (s *AccountUsageService) GetAccountUsageStats(ctx context.Context, accountI
 			slog.Warn("account_daily_upstream_errors_query_failed", "account_id", accountID, "error", err)
 		} else {
 			mergeAccountDailyUpstreamErrors(stats, counts, timezone.Now().Format("2006-01-02"))
+		}
+	}
+	if stats != nil {
+		if qReader, ok := s.usageLogRepo.(accountQualityDiagnosticsReader); ok && qReader != nil {
+			qualityStart := endTime.AddDate(0, 0, -7)
+			if qualityStart.Before(startTime) {
+				qualityStart = startTime
+			}
+			quality, qErr := qReader.GetAccountQualityDiagnostics(ctx, accountID, qualityStart, endTime)
+			if qErr != nil {
+				slog.Warn("account_quality_diagnostics_query_failed", "account_id", accountID, "error", qErr)
+			} else {
+				stats.Quality = quality
+			}
 		}
 	}
 	return stats, nil

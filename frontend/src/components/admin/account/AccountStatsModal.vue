@@ -263,6 +263,138 @@
           </div>
         </div>
 
+        <!-- Row 2.5: Recent Quality Diagnostics (Read-Only Historical Signals) -->
+        <div
+          v-if="stats.quality"
+          class="overflow-hidden rounded-xl border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)]"
+          data-testid="account-quality-diagnostics"
+        >
+          <div class="flex items-center justify-between border-b border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)]/45 px-4 py-2.5">
+            <span class="text-xs font-semibold text-gray-900 dark:text-white">
+              {{ t('admin.accounts.stats.quality.title', { days: stats.quality.window_days }) }}
+            </span>
+            <span class="text-[11px] text-gray-500 dark:text-dark-400">
+              {{ t('admin.accounts.stats.quality.cacheReadBasis') }}
+            </span>
+          </div>
+
+          <div class="grid grid-cols-2 gap-px bg-[var(--vsve-kumo-hairline)] lg:grid-cols-4">
+            <div class="bg-[var(--vsve-kumo-base)] px-4 py-3">
+              <div class="text-[11px] font-medium text-gray-500 dark:text-dark-400">
+                {{ t('admin.accounts.stats.quality.successRate') }}
+              </div>
+              <div
+                class="vsve-mono-num mt-1 font-mono text-lg font-semibold"
+                :class="
+                  stats.quality.success_rate_pct === null
+                    ? 'text-gray-400'
+                    : stats.quality.success_rate_pct >= 95
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : stats.quality.success_rate_pct >= 85
+                        ? 'text-amber-600 dark:text-amber-400'
+                        : 'text-red-600 dark:text-red-400'
+                "
+              >
+                {{ stats.quality.success_rate_pct !== null ? `${stats.quality.success_rate_pct.toFixed(1)}%` : '--' }}
+              </div>
+              <div class="mt-0.5 text-[11px] text-gray-500 dark:text-dark-400">
+                {{
+                  t('admin.accounts.stats.quality.successRateSub', {
+                    ok: formatNumber(stats.quality.success_requests),
+                    err: formatNumber(stats.quality.error_requests)
+                  })
+                }}
+              </div>
+            </div>
+
+            <div class="bg-[var(--vsve-kumo-base)] px-4 py-3">
+              <div class="text-[11px] font-medium text-gray-500 dark:text-dark-400">
+                {{ t('admin.accounts.stats.quality.ttft') }}
+              </div>
+              <div class="vsve-mono-num mt-1 font-mono text-lg font-semibold text-gray-950 dark:text-white">
+                {{ stats.quality.avg_ttft_ms !== null ? `${Math.round(stats.quality.avg_ttft_ms)}ms` : '--' }}
+              </div>
+              <div class="mt-0.5 text-[11px] text-gray-500 dark:text-dark-400">
+                {{
+                  stats.quality.p95_ttft_ms !== null
+                    ? t('admin.accounts.stats.quality.ttftP95', { ms: `${Math.round(stats.quality.p95_ttft_ms)}ms` })
+                    : t('admin.accounts.stats.quality.noSample')
+                }}
+              </div>
+            </div>
+
+            <div class="bg-[var(--vsve-kumo-base)] px-4 py-3">
+              <div class="text-[11px] font-medium text-gray-500 dark:text-dark-400">
+                {{ t('admin.accounts.stats.quality.cacheReadRatio') }}
+              </div>
+              <div class="vsve-mono-num mt-1 font-mono text-lg font-semibold text-gray-950 dark:text-white">
+                {{ stats.quality.cache_read_ratio_pct !== null ? `${stats.quality.cache_read_ratio_pct.toFixed(1)}%` : '--' }}
+              </div>
+              <div class="mt-0.5 truncate text-[11px] text-gray-500 dark:text-dark-400">
+                {{ t('admin.accounts.stats.quality.cacheReadBasis') }}
+              </div>
+            </div>
+
+            <div class="bg-[var(--vsve-kumo-base)] px-4 py-3">
+              <div class="text-[11px] font-medium text-gray-500 dark:text-dark-400">
+                {{ t('admin.accounts.stats.quality.rateLimitCount') }}
+              </div>
+              <div
+                class="vsve-mono-num mt-1 font-mono text-lg font-semibold"
+                :class="
+                  stats.quality.rate_limit_count > 0
+                    ? 'text-amber-600 dark:text-amber-400'
+                    : 'text-gray-950 dark:text-white'
+                "
+              >
+                {{ formatNumber(stats.quality.rate_limit_count) }}
+              </div>
+              <div class="mt-0.5 text-[11px] text-gray-500 dark:text-dark-400">
+                {{ t('admin.accounts.stats.quality.rateLimitSub', { days: stats.quality.window_days }) }}
+              </div>
+            </div>
+          </div>
+
+          <div class="border-t border-[var(--vsve-kumo-hairline)] px-4 py-3">
+            <div class="mb-2 text-[11px] font-semibold uppercase tracking-wider text-gray-500 dark:text-dark-400">
+              {{ t('admin.accounts.stats.quality.recentErrors') }}
+            </div>
+            <div
+              v-if="!stats.quality.recent_errors || stats.quality.recent_errors.length === 0"
+              class="text-xs text-gray-500 dark:text-dark-400"
+            >
+              {{ t('admin.accounts.stats.quality.noRecentErrors', { days: stats.quality.window_days }) }}
+            </div>
+            <ul v-else class="space-y-1.5">
+              <li
+                v-for="(errItem, idx) in stats.quality.recent_errors"
+                :key="`${errItem.created_at}-${idx}`"
+                class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs"
+              >
+                <span class="font-mono text-[11px] text-gray-400 dark:text-dark-400">
+                  {{ errItem.created_at.slice(5, 16).replace('T', ' ') }}
+                </span>
+                <span
+                  class="rounded px-1.5 py-0.2 font-mono text-[10px] font-medium"
+                  :class="
+                    errItem.status_code === 429
+                      ? 'bg-amber-50 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300'
+                      : 'bg-red-50 text-red-700 dark:bg-red-900/30 dark:text-red-300'
+                  "
+                >
+                  {{ errItem.status_code || 'ERR' }}
+                </span>
+                <span v-if="errItem.model" class="font-mono text-[11px] text-gray-700 dark:text-gray-300">
+                  {{ errItem.model }}
+                </span>
+                <span class="min-w-0 flex-1 truncate text-gray-600 dark:text-dark-300" :title="errItem.message">
+                  {{ errItem.message || errItem.error_type || '-' }}
+                </span>
+              </li>
+            </ul>
+          </div>
+        </div>
+
         <!-- Row 3: Token Stats -->
         <div class="grid grid-cols-1 gap-4 lg:grid-cols-3">
           <!-- Accumulated Tokens -->

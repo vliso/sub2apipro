@@ -170,6 +170,26 @@
         <p class="text-xs text-gray-500 dark:text-gray-400">{{ t('admin.accounts.grok.audioUploadHint') }}</p>
       </div>
 
+      <!-- Opt-in Cache-Hit Probe Toggle (Text modes only) -->
+      <div
+        v-if="supportsCacheProbe"
+        class="rounded-xl border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)]/60 px-3.5 py-2.5"
+      >
+        <label class="flex cursor-pointer items-center gap-2 text-xs font-medium text-gray-800 dark:text-gray-200">
+          <input
+            v-model="cacheProbeEnabled"
+            type="checkbox"
+            :disabled="status === 'connecting'"
+            data-testid="account-test-cache-probe-toggle"
+            class="h-3.5 w-3.5 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+          />
+          <span>{{ t('admin.accounts.cacheProbeLabel') }}</span>
+        </label>
+        <p class="mt-1 pl-5 text-[11px] text-gray-500 dark:text-dark-400">
+          {{ t('admin.accounts.cacheProbeWarning') }}
+        </p>
+      </div>
+
       <!-- Terminal Output -->
       <div class="group relative">
         <div
@@ -302,6 +322,33 @@
           </div>
         </Transition>
       </Teleport>
+
+      <!-- Live Measured Latency Metrics (TTFT / Total / Cache Probe Delta) -->
+      <div
+        v-if="measuredTtftMs !== null || measuredDurationMs !== null || cacheProbeRound2TtftMs !== null"
+        class="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)]/50 px-3.5 py-2 text-xs"
+        data-testid="account-test-latency-strip"
+      >
+        <span v-if="measuredTtftMs !== null" class="inline-flex items-center gap-1 font-mono text-gray-800 dark:text-gray-200">
+          <span class="text-gray-500 dark:text-dark-400">{{ t('admin.accounts.testLatencyTtft') }}:</span>
+          <strong>{{ Math.round(measuredTtftMs) }}ms</strong>
+        </span>
+        <span v-if="measuredDurationMs !== null" class="inline-flex items-center gap-1 font-mono text-gray-800 dark:text-gray-200">
+          <span class="text-gray-500 dark:text-dark-400">{{ t('admin.accounts.testLatencyTotal') }}:</span>
+          <strong>{{ Math.round(measuredDurationMs) }}ms</strong>
+        </span>
+        <span
+          v-if="cacheProbeRound1TtftMs !== null && cacheProbeRound2TtftMs !== null"
+          class="inline-flex items-center rounded bg-[var(--vsve-kumo-recessed)] px-2 py-0.5 font-mono text-[11px] text-gray-800 dark:text-gray-200"
+        >
+          {{
+            t('admin.accounts.cacheProbeSummary', {
+              r1: `${Math.round(cacheProbeRound1TtftMs)}ms`,
+              r2: `${Math.round(cacheProbeRound2TtftMs)}ms`
+            })
+          }}
+        </span>
+      </div>
 
       <!-- Test Info -->
       <div class="flex items-center justify-between px-1 text-xs text-gray-500 dark:text-gray-400">
@@ -773,6 +820,22 @@ const loadAvailableModels = async () => {
   }
 }
 
+const cacheProbeEnabled = ref(false)
+const measuredTtftMs = ref<number | null>(null)
+const measuredDurationMs = ref<number | null>(null)
+const cacheProbeRound1TtftMs = ref<number | null>(null)
+const cacheProbeRound2TtftMs = ref<number | null>(null)
+let activeRoundStartedAt = 0
+let activeRoundFirstTokenCaptured = false
+let activeProbeRound = 0
+
+const supportsCacheProbe = computed(() => {
+  if (!showModelSelect.value) return false
+  if (supportsImageTest.value) return false
+  if (isGrokAccount.value && grokTestMode.value !== 'text') return false
+  return true
+})
+
 const resetState = () => {
   status.value = 'idle'
   outputLines.value = []
@@ -782,6 +845,13 @@ const resetState = () => {
   generatedAudios.value = []
   generatedVideos.value = []
   previewImageUrl.value = ''
+  measuredTtftMs.value = null
+  measuredDurationMs.value = null
+  cacheProbeRound1TtftMs.value = null
+  cacheProbeRound2TtftMs.value = null
+  activeRoundStartedAt = 0
+  activeRoundFirstTokenCaptured = false
+  activeProbeRound = 0
 }
 
 const handleClose = () => {
@@ -806,6 +876,62 @@ const scrollToBottom = async () => {
   if (terminalRef.value) {
     terminalRef.value.scrollTop = terminalRef.value.scrollHeight
   }
+}
+
+const runSingleStreamTest = async (
+  url: string,
+  requestBody: Record<string, unknown>,
+  signal: AbortSignal
+): Promise<boolean> => {
+  activeRoundStartedAt = performance.now()
+  activeRoundFirstTokenCaptured = false
+
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${localStorage.getItem('auth_token')}`,
+      'Content-Type': 'application/json',
+      [ADMIN_UI_REQUEST_HEADER]: '1'
+    },
+    body: JSON.stringify(requestBody),
+    signal
+  })
+
+  if (!response.ok) {
+    throw new Error(`HTTP error! status: ${response.status}`)
+  }
+
+  const reader = response.body?.getReader()
+  if (!reader) {
+    throw new Error(t('admin.accounts.grok.noResponseBody'))
+  }
+
+  const decoder = new TextDecoder()
+  let buffer = ''
+
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) break
+
+    buffer += decoder.decode(value, { stream: true })
+    const lines = buffer.split('\n')
+    buffer = lines.pop() || ''
+
+    for (const line of lines) {
+      if (line.startsWith('data: ')) {
+        const jsonStr = line.slice(6).trim()
+        if (jsonStr) {
+          try {
+            const event = JSON.parse(jsonStr)
+            handleEvent(event)
+          } catch (e) {
+            console.error('Failed to parse SSE event:', e)
+          }
+        }
+      }
+    }
+  }
+  return status.value === 'success'
 }
 
 const startTest = async () => {
@@ -841,8 +967,6 @@ const startTest = async () => {
       requestBody.mode = testMode.value
     }
     if (isGrokAccount.value) {
-      // Always send explicit Grok mode. search/tts/stt/realtime are standalone
-      // endpoints (no free-form model select). text/image/video use optional model.
       requestBody.mode = grokTestMode.value
       if (
         grokTestMode.value === 'search' ||
@@ -860,54 +984,29 @@ const startTest = async () => {
       }
     }
 
-    // Use the configured API base; EventSource does not support POST.
     const url = buildApiUrl(`/admin/accounts/${props.account.id}/test`)
 
-    // Use fetch with streaming for SSE since EventSource doesn't support POST
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${localStorage.getItem('auth_token')}`,
-        'Content-Type': 'application/json',
-        [ADMIN_UI_REQUEST_HEADER]: '1'
-      },
-      body: JSON.stringify(requestBody),
-      signal: abortController.signal
-    })
+    if (supportsCacheProbe.value && cacheProbeEnabled.value) {
+      const sharedPrefix =
+        'Cache diagnostic context block: ' +
+        Array.from({ length: 40 }, (_, i) => `segment-${i + 1}: deterministic prompt caching probe payload`).join('; ') +
+        '\nReply with OK only.'
 
-    if (!response.ok) {
-      throw new Error(`HTTP error! status: ${response.status}`)
-    }
-
-    const reader = response.body?.getReader()
-    if (!reader) {
-      throw new Error(t('admin.accounts.grok.noResponseBody'))
-    }
-
-    const decoder = new TextDecoder()
-    let buffer = ''
-
-    while (true) {
-      const { done, value } = await reader.read()
-      if (done) break
-
-      buffer += decoder.decode(value, { stream: true })
-      const lines = buffer.split('\n')
-      buffer = lines.pop() || ''
-
-      for (const line of lines) {
-        if (line.startsWith('data: ')) {
-          const jsonStr = line.slice(6).trim()
-          if (jsonStr) {
-            try {
-              const event = JSON.parse(jsonStr)
-              handleEvent(event)
-            } catch (e) {
-              console.error('Failed to parse SSE event:', e)
-            }
-          }
-        }
+      activeProbeRound = 1
+      addLine(`--- ${t('admin.accounts.cacheProbeRound1')} ---`, 'text-cyan-300')
+      const round1Ok = await runSingleStreamTest(url, { ...requestBody, prompt: sharedPrefix }, abortController.signal)
+      if (!round1Ok || abortController.signal.aborted) {
+        return
       }
+
+      status.value = 'connecting'
+      activeProbeRound = 2
+      addLine('', 'text-gray-300')
+      addLine(`--- ${t('admin.accounts.cacheProbeRound2')} ---`, 'text-cyan-300')
+      await runSingleStreamTest(url, { ...requestBody, prompt: sharedPrefix }, abortController.signal)
+    } else {
+      activeProbeRound = 0
+      await runSingleStreamTest(url, requestBody, abortController.signal)
     }
   } catch (error: unknown) {
     if (error instanceof DOMException && error.name === 'AbortError') {
@@ -964,6 +1063,16 @@ const handleEvent = (event: {
 
     case 'content':
       if (event.text) {
+        if (!activeRoundFirstTokenCaptured && activeRoundStartedAt > 0) {
+          activeRoundFirstTokenCaptured = true
+          const ttft = performance.now() - activeRoundStartedAt
+          measuredTtftMs.value = ttft
+          if (activeProbeRound === 1) {
+            cacheProbeRound1TtftMs.value = ttft
+          } else if (activeProbeRound === 2) {
+            cacheProbeRound2TtftMs.value = ttft
+          }
+        }
         streamingContent.value += event.text
         scrollToBottom()
       }
@@ -1010,6 +1119,9 @@ const handleEvent = (event: {
       if (streamingContent.value) {
         addLine(streamingContent.value, 'text-green-300')
         streamingContent.value = ''
+      }
+      if (activeRoundStartedAt > 0) {
+        measuredDurationMs.value = performance.now() - activeRoundStartedAt
       }
       if (event.success) {
         status.value = 'success'

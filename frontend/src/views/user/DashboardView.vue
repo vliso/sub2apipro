@@ -35,6 +35,25 @@
         </div>
       </div>
 
+      <!-- Initial Stats Load Error -->
+      <div
+        v-else-if="statsError && !stats"
+        data-testid="dashboard-stats-error"
+        class="flex flex-col items-center justify-center gap-3 rounded-xl border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] px-6 py-12 text-center"
+      >
+        <p class="text-sm text-gray-600 dark:text-dark-300">
+          {{ isZh ? '数据看板加载失败，请稍后重试。' : 'Failed to load dashboard overview. Please retry.' }}
+        </p>
+        <button
+          type="button"
+          data-testid="dashboard-stats-retry"
+          class="btn btn-secondary btn-sm h-8"
+          @click="loadStats"
+        >
+          {{ isZh ? '重试' : 'Retry' }}
+        </button>
+      </div>
+
       <template v-else-if="stats">
         <!-- 1. 4-Column Hairline KPI Strip -->
         <VsveMetricStrip :items="kpiMetrics" :cols="4" />
@@ -46,8 +65,25 @@
               :title="isZh ? '请求与消耗趋势' : 'Usage & Cost Trend'"
               :description="isZh ? '当前时间范围内按时间粒度聚合的 Token 消耗走势' : 'Aggregated token usage across the selected range'"
             >
-              <div class="vsve-flat-embed p-1">
-                <TokenUsageTrend :trend-data="trendData" :loading="loadingCharts" />
+              <div
+                v-if="trendError && !loadingTrend"
+                data-testid="dashboard-trend-error"
+                class="flex flex-col items-center justify-center gap-2.5 px-5 py-12 text-center"
+              >
+                <p class="text-sm text-gray-500 dark:text-dark-400">
+                  {{ isZh ? '趋势数据加载失败' : 'Failed to load trend data' }}
+                </p>
+                <button
+                  type="button"
+                  data-testid="dashboard-trend-retry"
+                  class="btn btn-secondary btn-sm h-8"
+                  @click="loadTrend"
+                >
+                  {{ isZh ? '重试' : 'Retry' }}
+                </button>
+              </div>
+              <div v-else class="vsve-flat-embed p-1">
+                <TokenUsageTrend :trend-data="trendData" :loading="loadingTrend" />
               </div>
             </VsveLayerCard>
           </div>
@@ -166,8 +202,25 @@
             </div>
           </template>
 
-          <div v-if="loadingCharts" class="flex items-center justify-center py-12">
+          <div v-if="loadingModels" class="flex items-center justify-center py-12">
             <LoadingSpinner size="md" />
+          </div>
+          <div
+            v-else-if="modelsError"
+            data-testid="dashboard-models-error"
+            class="flex flex-col items-center justify-center gap-2.5 px-5 py-10 text-center"
+          >
+            <p class="text-sm text-gray-500 dark:text-dark-400">
+              {{ isZh ? '模型排行加载失败' : 'Failed to load model ranking' }}
+            </p>
+            <button
+              type="button"
+              data-testid="dashboard-models-retry"
+              class="btn btn-secondary btn-sm h-8"
+              @click="loadModels"
+            >
+              {{ isZh ? '重试' : 'Retry' }}
+            </button>
           </div>
           <div
             v-else-if="rankedModels.length === 0"
@@ -299,6 +352,23 @@
             <LoadingSpinner size="md" />
           </div>
           <div
+            v-else-if="recentError"
+            data-testid="dashboard-recent-error"
+            class="flex flex-col items-center justify-center gap-2.5 px-5 py-10 text-center"
+          >
+            <p class="text-sm text-gray-500 dark:text-dark-400">
+              {{ isZh ? '最近调用记录加载失败' : 'Failed to load recent requests' }}
+            </p>
+            <button
+              type="button"
+              data-testid="dashboard-recent-retry"
+              class="btn btn-secondary btn-sm h-8"
+              @click="loadRecent"
+            >
+              {{ isZh ? '重试' : 'Retry' }}
+            </button>
+          </div>
+          <div
             v-else-if="recentUsage.length === 0"
             class="px-5 py-10 text-center text-sm text-gray-500 dark:text-dark-400"
           >
@@ -384,11 +454,23 @@ const isZh = computed(() => locale.value.toLowerCase().startsWith('zh'))
 const stats = ref<UserStatsType | null>(null)
 const loading = ref(false)
 const loadingUsage = ref(false)
-const loadingCharts = ref(false)
+const loadingTrend = ref(false)
+const loadingModels = ref(false)
+const loadingCharts = computed(() => loadingTrend.value || loadingModels.value)
+const statsError = ref(false)
+const trendError = ref(false)
+const modelsError = ref(false)
+const recentError = ref(false)
 const trendData = ref<TrendDataPoint[]>([])
 const modelStats = ref<ModelStat[]>([])
 const recentUsage = ref<UsageLog[]>([])
 const platformQuotas = ref<PlatformQuotaItem[] | null>(null)
+
+let statsReqSeq = 0
+let trendReqSeq = 0
+let modelsReqSeq = 0
+let recentReqSeq = 0
+let quotasReqSeq = 0
 
 const rangePreset = ref<RangePreset>('7d')
 const rankingMetric = ref<'requests' | 'cost'>('requests')
@@ -539,68 +621,139 @@ function heatmapCellClass(count: number): string {
 }
 
 const loadStats = async () => {
+  const seq = ++statsReqSeq
   loading.value = true
+  statsError.value = false
   try {
-    await authStore.refreshUser()
-    stats.value = await usageAPI.getDashboardStats()
+    await authStore.refreshUser().catch((err) => {
+      console.warn('Failed to refresh user profile:', err)
+    })
+    const res = await usageAPI.getDashboardStats()
+    if (seq !== statsReqSeq) return
+    stats.value = res
   } catch (error) {
+    if (seq !== statsReqSeq) return
     console.error('Failed to load dashboard stats:', error)
+    statsError.value = true
   } finally {
-    loading.value = false
+    if (seq === statsReqSeq) loading.value = false
   }
 }
 
-const loadCharts = async () => {
-  loadingCharts.value = true
+const loadTrend = async () => {
+  const seq = ++trendReqSeq
+  loadingTrend.value = true
+  trendError.value = false
   try {
-    const res = await Promise.all([
-      usageAPI.getDashboardTrend({
-        start_date: startDate.value,
-        end_date: endDate.value,
-        granularity: granularity.value,
-      }),
-      usageAPI.getDashboardModels({
-        start_date: startDate.value,
-        end_date: endDate.value,
-      }),
-    ])
-    trendData.value = res[0].trend || []
-    modelStats.value = res[1].models || []
+    const res = await usageAPI.getDashboardTrend({
+      start_date: startDate.value,
+      end_date: endDate.value,
+      granularity: granularity.value,
+    })
+    if (seq !== trendReqSeq) return
+    trendData.value = res.trend || []
   } catch (error) {
-    console.error('Failed to load charts:', error)
+    if (seq !== trendReqSeq) return
+    console.error('Failed to load trend data:', error)
+    trendError.value = true
   } finally {
-    loadingCharts.value = false
+    if (seq === trendReqSeq) loadingTrend.value = false
   }
+}
+
+const loadModels = async () => {
+  const seq = ++modelsReqSeq
+  loadingModels.value = true
+  modelsError.value = false
+  try {
+    const res = await usageAPI.getDashboardModels({
+      start_date: startDate.value,
+      end_date: endDate.value,
+    })
+    if (seq !== modelsReqSeq) return
+    modelStats.value = res.models || []
+  } catch (error) {
+    if (seq !== modelsReqSeq) return
+    console.error('Failed to load model stats:', error)
+    modelsError.value = true
+  } finally {
+    if (seq === modelsReqSeq) loadingModels.value = false
+  }
+}
+
+const loadCharts = () => {
+  void loadTrend()
+  void loadModels()
 }
 
 const loadRecent = async () => {
+  const seq = ++recentReqSeq
   loadingUsage.value = true
+  recentError.value = false
   try {
     const res = await usageAPI.getByDateRange(startDate.value, endDate.value)
+    if (seq !== recentReqSeq) return
     recentUsage.value = res.items || []
   } catch (error) {
+    if (seq !== recentReqSeq) return
     console.error('Failed to load recent usage:', error)
+    recentError.value = true
   } finally {
-    loadingUsage.value = false
+    if (seq === recentReqSeq) loadingUsage.value = false
   }
 }
 
 const loadPlatformQuotas = async () => {
+  const seq = ++quotasReqSeq
   try {
     const data = await getMyPlatformQuotas()
+    if (seq !== quotasReqSeq) return
     platformQuotas.value = data.platform_quotas ?? []
   } catch (error) {
+    if (seq !== quotasReqSeq) return
     console.warn('Failed to load platform quotas:', error)
     platformQuotas.value = []
   }
 }
 
+const resetDashboardState = () => {
+  statsReqSeq += 1
+  trendReqSeq += 1
+  modelsReqSeq += 1
+  recentReqSeq += 1
+  quotasReqSeq += 1
+  stats.value = null
+  trendData.value = []
+  modelStats.value = []
+  recentUsage.value = []
+  platformQuotas.value = null
+  statsError.value = false
+  trendError.value = false
+  modelsError.value = false
+  recentError.value = false
+  loading.value = false
+  loadingTrend.value = false
+  loadingModels.value = false
+  loadingUsage.value = false
+}
+
 const refreshAll = () => {
   void loadStats()
-  void loadCharts()
+  loadCharts()
   void loadRecent()
   void loadPlatformQuotas()
 }
+
+watch(
+  () => authStore.user?.id,
+  (nextUserId, prevUserId) => {
+    if (nextUserId === prevUserId) return
+    resetDashboardState()
+    if (nextUserId) {
+      refreshAll()
+    }
+  }
+)
 
 onMounted(() => {
   refreshAll()

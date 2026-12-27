@@ -384,11 +384,35 @@ type AccountUsageSummary struct {
 	} `json:"highest_request_day"`
 }
 
+// AccountRecentError 记录账号近期上游/调度异常摘要（脱敏截断）。
+type AccountRecentError struct {
+	CreatedAt  string `json:"created_at"`
+	StatusCode int    `json:"status_code"`
+	Model      string `json:"model,omitempty"`
+	ErrorType  string `json:"error_type,omitempty"`
+	Message    string `json:"message"`
+}
+
+// AccountQualityDiagnostics 账号近期质量诊断汇总（只读历史观测口径）。
+type AccountQualityDiagnostics struct {
+	WindowDays        int                  `json:"window_days"`
+	SuccessRequests   int64                `json:"success_requests"`
+	ErrorRequests     int64                `json:"error_requests"`
+	RateLimitCount    int64                `json:"rate_limit_count"`
+	SuccessRatePct    *float64             `json:"success_rate_pct"`
+	AvgTTFTMs         *float64             `json:"avg_ttft_ms"`
+	P95TTFTMs         *float64             `json:"p95_ttft_ms"`
+	CacheReadRatioPct *float64             `json:"cache_read_ratio_pct"`
+	CacheReadBasis    string               `json:"cache_read_basis"`
+	RecentErrors      []AccountRecentError `json:"recent_errors"`
+}
+
 // AccountUsageStatsResponse represents the full usage statistics response for an account
 type AccountUsageStatsResponse struct {
-	History           []AccountUsageHistory `json:"history"`
-	Summary           AccountUsageSummary   `json:"summary"`
-	Models            []ModelStat           `json:"models"`
-	Endpoints         []EndpointStat        `json:"endpoints"`
-	UpstreamEndpoints []EndpointStat        `json:"upstream_endpoints"`
+	History           []AccountUsageHistory      `json:"history"`
+	Summary           AccountUsageSummary        `json:"summary"`
+	Models            []ModelStat                `json:"models"`
+	Endpoints         []EndpointStat             `json:"endpoints"`
+	UpstreamEndpoints []EndpointStat             `json:"upstream_endpoints"`
+	Quality           *AccountQualityDiagnostics `json:"quality,omitempty"`
 }

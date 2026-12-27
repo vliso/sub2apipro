@@ -49,6 +49,9 @@
         <!-- Row 2: Tokens, Revenue & Performance (4-Col Hairline Kumo Strip) -->
         <VsveMetricStrip :items="tokenPerfMetricItems" :cols="4" />
 
+        <!-- Row 3: Today's Business Analysis (Cashflow vs Consumption vs Est. Margin) -->
+        <BusinessOverviewPanel ref="businessOverviewRef" />
+
         <!-- Quick Actions Strip (Monochrome Kumo LayerCard) -->
         <VsveLayerCard :title="t('admin.dashboard.quickActions')" no-padding>
           <div
@@ -228,6 +231,7 @@ import DateRangePicker from '@/components/common/DateRangePicker.vue'
 import Select from '@/components/common/Select.vue'
 import ModelDistributionChart from '@/components/charts/ModelDistributionChart.vue'
 import TokenUsageTrend from '@/components/charts/TokenUsageTrend.vue'
+import BusinessOverviewPanel from '@/components/admin/dashboard/BusinessOverviewPanel.vue'
 import { useBatchImageAccess } from '@/composables/useBatchImageAccess'
 import { useThemeMode } from '@/composables/useThemeMode'
 import { formatSiteCost } from '@/composables/useSiteCurrency'
@@ -258,6 +262,7 @@ const { t } = useI18n()
 const appStore = useAppStore()
 const router = useRouter()
 const { canUseBatchImage, refreshBatchImageAccess } = useBatchImageAccess()
+const businessOverviewRef = ref<InstanceType<typeof BusinessOverviewPanel> | null>(null)
 const stats = ref<DashboardStats | null>(null)
 const loading = ref(false)
 const chartsLoading = ref(false)
@@ -664,7 +669,8 @@ const loadDashboardStats = async () => {
   await Promise.all([
     loadDashboardSnapshot(true),
     loadUsersTrend(),
-    loadUserSpendingRanking()
+    loadUserSpendingRanking(),
+    businessOverviewRef.value?.loadOverview()
   ])
 }
 

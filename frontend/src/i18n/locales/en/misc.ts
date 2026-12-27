@@ -387,6 +387,7 @@ export default {
       subscriptionSuccess: 'Subscription Successful',
       processing: 'Payment Processing',
       processingHint: 'Payment confirmation is still pending. This page will refresh automatically.',
+      fulfillingHint: 'Payment confirmed. Crediting your account now — this page will refresh automatically.',
       failed: 'Payment Failed',
       backToRecharge: 'Back to Recharge',
       viewOrders: 'View Orders',

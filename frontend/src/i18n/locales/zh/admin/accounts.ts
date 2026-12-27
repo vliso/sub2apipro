@@ -1893,8 +1893,29 @@ export default {
         upstreamErrors: '上游错误',
         totalUpstreamErrors: '30天上游错误',
         usageTrend: '30天费用与请求趋势',
-        noData: '该账号暂无使用数据'
-      }
+        noData: '该账号暂无使用数据',
+        quality: {
+          title: '近期质量诊断（近 {days} 天）',
+          successRate: '近期成功率',
+          successRateSub: '成功 {ok} / 失败 {err}',
+          ttft: '首字延迟 (TTFT)',
+          ttftP95: 'P95: {ms}',
+          cacheReadRatio: '缓存读取占比',
+          cacheReadBasis: '计费口径（cache_read / 总输入）',
+          rateLimitCount: '429 限流次数',
+          rateLimitSub: '近 {days} 天上游限流统计',
+          recentErrors: '最近异常原因（最多 5 条）',
+          noRecentErrors: '近 {days} 天无记录到的异常错误',
+          noSample: '暂无样本'
+        }
+      },
+      testLatencyTtft: '首字延迟',
+      testLatencyTotal: '总耗时',
+      cacheProbeLabel: '启用缓存命中探针（连续 2 次相同前缀调用）',
+      cacheProbeWarning: '提示：将消耗 2 次真实文本请求 Token，用于观察首字延迟对比，点击关闭可随时中止。',
+      cacheProbeRound1: '第 1 轮（冷启动 / 写入）',
+      cacheProbeRound2: '第 2 轮（复测 / 命中对比）',
+      cacheProbeSummary: '探针对比：R1 首字 {r1} → R2 首字 {r2}'
     },
 
     // Scheduled Tests

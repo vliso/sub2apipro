@@ -1307,6 +1307,44 @@ export async function updateAdvancedSettings(config: OpsAdvancedSettings): Promi
   return data
 }
 
+// ==================== Business & Billing Anomalies ====================
+
+export type OpsBusinessAnomalyCode =
+  | 'unpriced_usage'
+  | 'cost_inverted_usage'
+  | 'duplicate_billing'
+  | 'pricing_audit_overdue'
+  | 'cache_hit_drop'
+  | 'pending_fulfillment_backlog'
+
+export interface OpsBusinessAnomaly {
+  code: OpsBusinessAnomalyCode | string
+  severity: 'P0' | 'P1'
+  active: boolean
+  count: number
+  amount_usd?: number | null
+  sample_model?: string
+  detail: string
+  basis_note?: string
+  drilldown_route: string
+  drilldown_query?: Record<string, string>
+}
+
+export interface OpsBusinessAnomaliesResponse {
+  checked_at: string
+  window_hours: number
+  p0_count: number
+  p1_count: number
+  items: OpsBusinessAnomaly[]
+}
+
+async function getBusinessAnomalies(options?: OpsRequestOptions): Promise<OpsBusinessAnomaliesResponse> {
+  const { data } = await apiClient.get<OpsBusinessAnomaliesResponse>('/admin/ops/business-anomalies', {
+    signal: options?.signal
+  })
+  return data
+}
+
 // ==================== Metric Thresholds ====================
 
 async function getMetricThresholds(): Promise<OpsMetricThresholds> {
@@ -1330,6 +1368,7 @@ export const opsAPI = {
   getUserConcurrencyStats,
   getAccountAvailabilityStats,
   getRealtimeTrafficSummary,
+  getBusinessAnomalies,
   subscribeQPS,
 
   // Legacy unified endpoints

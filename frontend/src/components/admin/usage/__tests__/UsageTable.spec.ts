@@ -1128,3 +1128,45 @@ describe('admin UsageTable group badge column', () => {
     expect(wrapper.get('[data-request-id="req-none"]').text()).toBe('-')
   })
 })
+
+describe('admin UsageTable micro-cost display precision', () => {
+  it('shows sub-precision indicator for non-zero micro-costs instead of misleading zero while keeping exact zero and tooltip precision', async () => {
+    const rows = [
+      { ...baseImageRow, request_id: 'cost-zero', actual_cost: 0, total_cost: 0, account_rate_multiplier: 1 },
+      { ...baseImageRow, request_id: 'cost-tiny-1', actual_cost: 0.00000001, total_cost: 0.00000001, account_rate_multiplier: 1 },
+      { ...baseImageRow, request_id: 'cost-tiny-49', actual_cost: 0.00000049, total_cost: 0.00000049, account_rate_multiplier: 1 },
+      { ...baseImageRow, request_id: 'cost-one-micro', actual_cost: 0.000001, total_cost: 0.000001, account_rate_multiplier: 1 },
+      { ...baseImageRow, request_id: 'cost-normal', actual_cost: 1.23456789, total_cost: 1.23456789, account_rate_multiplier: 1 },
+    ]
+
+    const wrapper = mount(UsageTable, {
+      props: {
+        data: rows,
+        loading: false,
+        columns: [{ key: 'cost', label: 'Cost' }],
+      },
+      global: {
+        stubs: {
+          DataTable: DataTableStub,
+          EmptyState: true,
+          Icon: true,
+          Teleport: true,
+        },
+      },
+    })
+
+    expect(wrapper.get('[data-request-id="cost-zero"] [data-testid="usage-actual-cost"]').text()).toBe('$0.000000')
+    expect(wrapper.get('[data-request-id="cost-tiny-1"] [data-testid="usage-actual-cost"]').text()).toBe('< $0.000001')
+    expect(wrapper.get('[data-request-id="cost-tiny-1"] [data-testid="usage-account-cost"]').text()).toBe('A < $0.000001')
+    expect(wrapper.get('[data-request-id="cost-tiny-49"] [data-testid="usage-actual-cost"]').text()).toBe('< $0.000001')
+    expect(wrapper.get('[data-request-id="cost-one-micro"] [data-testid="usage-actual-cost"]').text()).toBe('$0.000001')
+    expect(wrapper.get('[data-request-id="cost-normal"] [data-testid="usage-actual-cost"]').text()).toBe('$1.234568')
+
+    // 悬停详情浮层仍保留 8 位精确原值
+    const tinyTrigger = wrapper.get('[data-request-id="cost-tiny-1"] .group.relative')
+    await tinyTrigger.trigger('mouseenter')
+    await nextTick()
+    expect(wrapper.get('.fixed').text()).toContain('$0.00000001')
+    wrapper.unmount()
+  })
+})

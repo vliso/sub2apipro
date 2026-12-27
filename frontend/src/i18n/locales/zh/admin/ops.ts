@@ -838,6 +838,28 @@ export default {
         resetZoomHint: '重置缩放（若启用）',
         downloadChart: '下载',
         downloadChartHint: '下载图表图片'
+      },
+      businessAnomalies: {
+        title: '商业与计费异常监控',
+        subtitle: '独立于技术告警，实时监测漏计费、成本倒挂、重复扣款、核价逾期与待结算积压（近 24 小时）',
+        allClear: '全部正常',
+        activeCount: '{p0} 条 P0 · {p1} 条 P1',
+        refresh: '刷新',
+        loadError: '加载商业运营异常失败',
+        retry: '重试',
+        statusActive: '异常',
+        statusNormal: '正常',
+        drilldown: '前往排查',
+        basisAccountStats: '按账号统计成本口径估算',
+        basisBillingCache: '按计费缓存读取占比口径（需 ≥50 样本）',
+        items: {
+          unpriced_usage: '未定价模型产生实际用量',
+          cost_inverted_usage: '模型实际收费低于账号统计成本',
+          duplicate_billing: '疑似重复扣款',
+          pricing_audit_overdue: '模型定价超过 7 天未核验',
+          cache_hit_drop: '渠道缓存命中率异常下降',
+          pending_fulfillment_backlog: '待结算订单持续积压'
+        }
       }
     },
 

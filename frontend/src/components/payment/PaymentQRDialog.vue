@@ -116,6 +116,8 @@ const creditedAmountSymbol = currencySymbol('USD')
 
 let pollTimer: ReturnType<typeof setInterval> | null = null
 let countdownTimer: ReturnType<typeof setInterval> | null = null
+let pollInFlight = false
+let pollSession = 0
 let verifyAttempts = 0
 let lastVerifyAt = 0
 
@@ -196,18 +198,31 @@ async function renderQR() {
 }
 
 async function pollStatus() {
-  if (!props.orderId) return
-  let order = await paymentStore.pollOrderStatus(props.orderId)
-  if (!order) return
-  order = await tryRecoverPendingOrder(order)
-  if (order.status === 'COMPLETED' || order.status === 'PAID') {
-    cleanup()
-    paidOrder.value = order
-    success.value = true
-    emit('success')
-  } else if (order.status === 'EXPIRED' || order.status === 'CANCELLED' || order.status === 'FAILED') {
-    cleanup()
-    expired.value = true
+  if (!props.orderId || !props.show || success.value || expired.value || pollInFlight) return
+  const session = pollSession
+  const targetOrderId = props.orderId
+  pollInFlight = true
+  try {
+    let order = await paymentStore.pollOrderStatus(targetOrderId)
+    if (!order || session !== pollSession || targetOrderId !== props.orderId) return
+    order = await tryRecoverPendingOrder(order)
+    if (session !== pollSession || targetOrderId !== props.orderId) return
+    const status = String(order.status || '').trim().toUpperCase()
+    if (status === 'COMPLETED' || status === 'PAID') {
+      cleanup()
+      paidOrder.value = order
+      success.value = true
+      emit('success')
+    } else if (status === 'EXPIRED' || status === 'CANCELLED' || status === 'FAILED') {
+      cleanup()
+      expired.value = true
+    }
+  } catch {
+    // Preserve polling across transient network errors
+  } finally {
+    if (session === pollSession) {
+      pollInFlight = false
+    }
   }
 }
 
@@ -273,11 +288,14 @@ function handleDone() {
 }
 
 function cleanup() {
+  pollSession += 1
+  pollInFlight = false
   if (pollTimer) { clearInterval(pollTimer); pollTimer = null }
   if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = null }
 }
 
 function init() {
+  cleanup()
   // Reset state
   success.value = false
   paidOrder.value = null

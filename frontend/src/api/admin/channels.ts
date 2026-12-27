@@ -208,5 +208,102 @@ export async function syncPricingModels(platform: string): Promise<SyncPricingMo
   return data
 }
 
-const channelsAPI = { list, getById, create, update, remove, getModelDefaultPricing, syncPricingModels }
+export interface PricingPriceChange {
+  model: string
+  old_input_price: number
+  new_input_price: number
+  old_output_price: number
+  new_output_price: number
+  direction: 'increased' | 'decreased'
+}
+
+export interface PricingSyncHealth {
+  last_sync_at?: string | null
+  last_sync_error?: string
+  consecutive_sync_failures: number
+  current_hash?: string
+  model_count: number
+  last_weekly_audit_at?: string | null
+  weekly_audit_due_at?: string | null
+  weekly_audit_overdue: boolean
+  last_rejected_candidate_reason?: string
+  last_audit_price_changes?: PricingPriceChange[]
+}
+
+export interface PricingHealthSummary {
+  discovered_models: number
+  catalog_model_count: number
+  healthy_models: number
+  missing_pricing_models: number
+  price_increased_models: number
+  expired_pricing_models: number
+  cost_inverted_models: number
+  invalid_pricing_models: number
+  disabled_models: number
+}
+
+export type PricingHealthIssueType =
+  | 'missing_pricing'
+  | 'cost_inverted'
+  | 'invalid_pricing'
+  | 'disabled_channel'
+  | 'price_increased'
+
+export interface PricingHealthAnomaly {
+  model: string
+  channel_id?: number
+  channel_name?: string
+  platform?: string
+  issue_type: PricingHealthIssueType
+  severity: 'P0' | 'P1' | 'info'
+  detail: string
+  reference_source?: 'account_stats_rule' | 'catalog_standard' | 'audit_diff' | string
+  channel_input_price?: number | null
+  channel_output_price?: number | null
+  reference_input_price?: number | null
+  reference_output_price?: number | null
+}
+
+export interface PricingHealthResponse {
+  summary: PricingHealthSummary
+  sync_health: PricingSyncHealth
+  anomalies: PricingHealthAnomaly[]
+  price_changes: PricingPriceChange[]
+  checked_at: string
+}
+
+export interface PricingAuditSyncResult {
+  synced: boolean
+  remote_sync_skipped: boolean
+  model_count: number
+  price_increase_count: number
+  price_changes?: PricingPriceChange[]
+}
+
+export interface TriggerPricingAuditSyncResponse {
+  health: PricingHealthResponse
+  audit_result: PricingAuditSyncResult
+}
+
+export async function getPricingHealth(): Promise<PricingHealthResponse> {
+  const { data } = await apiClient.get<PricingHealthResponse>('/admin/channels/pricing/health')
+  return data
+}
+
+export async function triggerPricingAuditSync(): Promise<TriggerPricingAuditSyncResponse> {
+  const { data } = await apiClient.post<TriggerPricingAuditSyncResponse>('/admin/channels/pricing/audit-sync')
+  return data
+}
+
+const channelsAPI = {
+  list,
+  getById,
+  create,
+  update,
+  remove,
+  getModelDefaultPricing,
+  syncPricingModels,
+  getPricingHealth,
+  triggerPricingAuditSync
+}
 export default channelsAPI

@@ -78,7 +78,33 @@ export default {
       groupPricingDesc: 'Configure batch discount and hold ratio',
       systemSettings: 'System Settings',
       configureSystem: 'Configure system settings',
-      failedToLoad: 'Failed to load dashboard statistics'
+      failedToLoad: 'Failed to load dashboard statistics',
+      business: {
+        title: "Today's Business Overview",
+        subtitle: 'Cash recharge inflow, confirmed consumption revenue, and account-stats cost separated cleanly',
+        costBasisBadge: 'Account-stats cost basis',
+        paymentDashboardLink: 'Payment Dashboard',
+        opsAnomaliesLink: 'Ops Anomalies',
+        loadError: 'Failed to load business overview',
+        retry: 'Retry',
+        todayRecharge: "Today's Recharge",
+        todayRechargeSub: '{count} completed order(s) (cash inflow)',
+        todayConsumption: 'Confirmed Consumption',
+        todayConsumptionSub: 'Confirmed balance usage revenue',
+        todayCost: 'Est. Upstream Cost',
+        todayCostSub: 'Account stats cost estimate (not supplier invoice)',
+        todayGrossProfit: 'Est. Gross Profit',
+        grossMarginLabel: 'Margin',
+        grossMarginUnavailable: 'No consumption base',
+        freeSubsidy: 'Free Subsidy Cost',
+        freeSubsidySub: 'Usage {usage} + Bonus {bonus}',
+        leakageRisk: 'Billing Leakage / Inversion',
+        leakageRiskSub: '{count} zero-billed · inverted diff {loss}',
+        pendingSettlement: 'Pending Settlement',
+        pendingSettlementSub: '{count} PAID / RECHARGING order(s)',
+        newPayingUsers: 'New Paying Users',
+        newPayingUsersSub: 'First-time completed payment today'
+      }
     },
 
     backup: {

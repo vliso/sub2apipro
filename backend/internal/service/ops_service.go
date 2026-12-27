@@ -62,6 +62,11 @@ type OpsService struct {
 	ingressRejectAggregator     *OpsIngressRejectAggregator
 	authCacheInvalidationWorker *AuthCacheInvalidationWorker
 	apiKeyService               *APIKeyService
+	pricingService              *PricingService
+
+	businessAnomalyCacheMu sync.Mutex
+	businessAnomalyCache   *OpsBusinessAnomaliesResponse
+	businessAnomalyCacheAt time.Time
 
 	// cleanupReloader 由 wire 在 OpsCleanupService 构造完成后通过 SetCleanupReloader 注入。
 	// 解耦避免 OpsService -> OpsCleanupService 的硬依赖（cleanup 也读 settings，会循环）。

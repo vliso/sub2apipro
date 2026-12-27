@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import PaymentQRDialog from '../PaymentQRDialog.vue'
+import type { PaymentOrder } from '@/types/payment'
+
+enableAutoUnmount(afterEach)
 
 const pollOrderStatus = vi.hoisted(() => vi.fn())
 const cancelOrder = vi.hoisted(() => vi.fn())
@@ -43,7 +46,7 @@ vi.mock('qrcode', () => ({
   },
 }))
 
-const paidOrder = {
+const paidOrder: PaymentOrder = {
   id: 42,
   user_id: 9,
   amount: 100,
@@ -59,7 +62,7 @@ const paidOrder = {
   refund_amount: 0,
 }
 
-describe('PaymentQRDialog currency display', () => {
+describe('PaymentQRDialog currency display & polling guards', () => {
   beforeEach(() => {
     vi.useFakeTimers()
     pollOrderStatus.mockReset().mockResolvedValue(paidOrder)
@@ -70,6 +73,7 @@ describe('PaymentQRDialog currency display', () => {
   })
 
   afterEach(() => {
+    vi.clearAllTimers()
     vi.useRealTimers()
   })
 
@@ -101,5 +105,91 @@ describe('PaymentQRDialog currency display', () => {
     expect(pollOrderStatus).toHaveBeenCalledWith(42)
     expect(wrapper.text()).toContain('$100.00')
     expect(wrapper.text()).toContain('¥108.00')
+  })
+
+  it('prevents concurrent overlapping pollOrderStatus calls when a request takes longer than 3s', async () => {
+    let resolveFirst!: (value: PaymentOrder) => void
+    pollOrderStatus
+      .mockReset()
+      .mockReturnValueOnce(new Promise((resolve) => { resolveFirst = resolve }))
+      .mockResolvedValueOnce(paidOrder)
+
+    const wrapper = mount(PaymentQRDialog, {
+      props: {
+        show: false,
+        orderId: 42,
+        qrCode: '',
+        expiresAt: '2099-01-01T10:30:00Z',
+        paymentType: 'alipay',
+      },
+      global: {
+        stubs: {
+          BaseDialog: {
+            props: ['show'],
+            template: '<div v-if="show"><slot /><slot name="footer" /></div>',
+          },
+          Icon: true,
+        },
+      },
+    })
+
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+
+    // 经过 9 秒（3 个 3s 周期），慢请求未返回时不得并发发起第 2 次请求
+    await vi.advanceTimersByTimeAsync(9000)
+    expect(pollOrderStatus).toHaveBeenCalledTimes(1)
+
+    // 首次返回 PENDING，下一个周期查到 COMPLETED 后停止
+    resolveFirst({ ...paidOrder, status: 'PENDING' })
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(3000)
+    await flushPromises()
+
+    expect(pollOrderStatus).toHaveBeenCalledTimes(2)
+    expect(wrapper.emitted('success')).toHaveLength(1)
+
+    await vi.advanceTimersByTimeAsync(9000)
+    expect(pollOrderStatus).toHaveBeenCalledTimes(2)
+  })
+
+  it('ignores late poll responses after closing the dialog and leaves zero active timers', async () => {
+    let resolveSlow!: (value: PaymentOrder) => void
+    pollOrderStatus
+      .mockReset()
+      .mockReturnValueOnce(new Promise((resolve) => { resolveSlow = resolve }))
+
+    const wrapper = mount(PaymentQRDialog, {
+      props: {
+        show: false,
+        orderId: 42,
+        qrCode: '',
+        expiresAt: '2099-01-01T10:30:00Z',
+        paymentType: 'alipay',
+      },
+      global: {
+        stubs: {
+          BaseDialog: {
+            props: ['show'],
+            template: '<div v-if="show"><slot /><slot name="footer" /></div>',
+          },
+          Icon: true,
+        },
+      },
+    })
+
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(pollOrderStatus).toHaveBeenCalledTimes(1)
+
+    await wrapper.setProps({ show: false })
+    await flushPromises()
+
+    resolveSlow(paidOrder)
+    await flushPromises()
+
+    expect(wrapper.emitted('success')).toBeFalsy()
+    expect(vi.getTimerCount()).toBe(0)
   })
 })

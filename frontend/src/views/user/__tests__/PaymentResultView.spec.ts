@@ -535,4 +535,48 @@ describe('PaymentResultView', () => {
     expect(wrapper.text()).toContain('payment.methods.alipay')
     expect(wrapper.text()).not.toContain('payment.methods.alipay_direct')
   })
+
+  it('shows fulfilling hint for PAID/RECHARGING and refreshes user balance once COMPLETED arrives', async () => {
+    vi.useFakeTimers()
+    routeState.query = {
+      resume_token: 'resume-fulfilling',
+    }
+    resolveOrderPublicByResumeToken
+      .mockResolvedValueOnce({
+        data: orderFactory('PAID'),
+      })
+      .mockResolvedValueOnce({
+        data: orderFactory('RECHARGING'),
+      })
+      .mockResolvedValueOnce({
+        data: orderFactory('COMPLETED'),
+      })
+
+    const wrapper = mount(PaymentResultView, {
+      global: {
+        stubs: {
+          OrderStatusBadge: true,
+        },
+      },
+    })
+
+    await flushPromises()
+    expect(wrapper.text()).toContain('payment.result.success')
+    expect(wrapper.find('[data-testid="payment-fulfilling-hint"]').exists()).toBe(true)
+    expect(refreshUser).not.toHaveBeenCalled()
+
+    await vi.advanceTimersByTimeAsync(2000)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="payment-fulfilling-hint"]').exists()).toBe(true)
+    expect(refreshUser).not.toHaveBeenCalled()
+
+    await vi.advanceTimersByTimeAsync(2000)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="payment-fulfilling-hint"]').exists()).toBe(false)
+    expect(refreshUser).toHaveBeenCalledTimes(1)
+
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(resolveOrderPublicByResumeToken).toHaveBeenCalledTimes(3)
+    expect(refreshUser).toHaveBeenCalledTimes(1)
+  })
 })

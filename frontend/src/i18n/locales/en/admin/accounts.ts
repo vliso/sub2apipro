@@ -1794,8 +1794,29 @@ export default {
         upstreamErrors: 'Upstream Errors',
         totalUpstreamErrors: '30-Day Upstream Errors',
         usageTrend: '30-Day Cost & Request Trend',
-        noData: 'No usage data available for this account'
+        noData: 'No usage data available for this account',
+        quality: {
+          title: 'Recent Quality Diagnostics ({days}d)',
+          successRate: 'Recent Success Rate',
+          successRateSub: '{ok} ok / {err} err',
+          ttft: 'First Token (TTFT)',
+          ttftP95: 'P95: {ms}',
+          cacheReadRatio: 'Cache Read Ratio',
+          cacheReadBasis: 'Billing basis (cache_read / total input)',
+          rateLimitCount: '429 Rate Limits',
+          rateLimitSub: 'Upstream 429s in last {days}d',
+          recentErrors: 'Recent Error Reasons (up to 5)',
+          noRecentErrors: 'No recorded errors in the last {days} days',
+          noSample: 'No samples'
+        }
       },
+      testLatencyTtft: 'TTFT',
+      testLatencyTotal: 'Total',
+      cacheProbeLabel: 'Enable cache-hit probe (2 sequential calls with shared prefix)',
+      cacheProbeWarning: 'Note: sends 2 real text requests consuming a small amount of tokens to compare TTFT; close dialog anytime to abort.',
+      cacheProbeRound1: 'Round 1 (cold / warm-up)',
+      cacheProbeRound2: 'Round 2 (warm / hit comparison)',
+      cacheProbeSummary: 'Probe delta: R1 TTFT {r1} → R2 TTFT {r2}',
       usageWindow: {
         statsTitle: '5-Hour Window Usage Statistics',
         statsTitleDaily: 'Daily Usage Statistics',

@@ -83,7 +83,7 @@
                 <span class="mr-0.5">↳</span>{{ row.response_model }}
               </div>
             </div>
-            <span v-else class="font-medium text-gray-900 dark:text-white">{{ row.model }}</span>
+            <CopyableText v-else :text="row.model || ''" text-class="font-medium text-gray-900 dark:text-white" />
             <div
               v-if="row.upstream_model_mismatch === true && row.upstream_response_model"
               class="break-all pl-3 text-[11px]"
@@ -227,7 +227,7 @@
         <template #cell-cost="{ row }">
           <div class="vsve-mono-num whitespace-nowrap text-xs">
             <div class="flex items-center gap-1.5">
-              <span class="font-medium text-emerald-600 dark:text-emerald-400">{{ formatSiteCost(row.actual_cost || 0, 6) }}</span>
+              <span data-testid="usage-actual-cost" class="font-medium text-emerald-600 dark:text-emerald-400">{{ formatSiteCost(row.actual_cost || 0, 6, { indicateSubPrecision: true }) }}</span>
               <span
                 v-if="row.long_context_billing_applied"
                 data-testid="long-context-billing-marker"
@@ -245,8 +245,8 @@
                 </div>
               </div>
             </div>
-            <div v-if="showAccountBilling && row.account_rate_multiplier != null" class="mt-0.5 text-[11px] text-amber-600 dark:text-amber-400">
-              A {{ formatSiteCost(accountBilled(row), 6) }}
+            <div v-if="showAccountBilling && row.account_rate_multiplier != null" data-testid="usage-account-cost" class="mt-0.5 text-[11px] text-amber-600 dark:text-amber-400">
+              A {{ formatSiteCost(accountBilled(row), 6, { indicateSubPrecision: true }) }}
             </div>
           </div>
         </template>
@@ -617,6 +617,7 @@ function accountBilled(row: { total_cost?: number | null; account_stats_cost?: n
 import DataTable from '@/components/common/DataTable.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import GroupBadge from '@/components/common/GroupBadge.vue'
+import CopyableText from '@/components/common/CopyableText.vue'
 import IpGeoCell from '@/components/common/IpGeoCell.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { fetchBatch, getEntry } from '@/utils/ipGeoLookup'

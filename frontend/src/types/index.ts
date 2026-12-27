@@ -2423,12 +2423,34 @@ export interface AccountUsageSummary {
   } | null
 }
 
+export interface AccountRecentError {
+  created_at: string
+  status_code: number
+  model?: string
+  error_type?: string
+  message: string
+}
+
+export interface AccountQualityDiagnostics {
+  window_days: number
+  success_requests: number
+  error_requests: number
+  rate_limit_count: number
+  success_rate_pct: number | null
+  avg_ttft_ms: number | null
+  p95_ttft_ms: number | null
+  cache_read_ratio_pct: number | null
+  cache_read_basis: string
+  recent_errors: AccountRecentError[]
+}
+
 export interface AccountUsageStatsResponse {
   history: AccountUsageHistory[]
   summary: AccountUsageSummary
   models: ModelStat[]
   endpoints: EndpointStat[]
   upstream_endpoints: EndpointStat[]
+  quality?: AccountQualityDiagnostics
 }
 
 // ==================== User Attribute Types ====================

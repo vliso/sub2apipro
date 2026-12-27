@@ -332,8 +332,36 @@ export async function getBatchApiKeysUsage(
   return data
 }
 
+export interface DashboardBusinessOverview {
+  today_recharge_usd: number
+  today_recharge_orders: number
+  today_actual_consumption_usd: number
+  today_account_stats_cost_usd: number
+  estimated_gross_profit_usd: number
+  estimated_gross_margin_pct: number | null
+  today_free_usage_subsidy_usd: number
+  today_recharge_bonus_usd: number
+  today_free_subsidy_cost_usd: number
+  today_zero_billed_anomaly_count: number
+  today_cost_inverted_loss_usd: number
+  pending_fulfillment_amount_usd: number
+  pending_fulfillment_order_count: number
+  today_new_paying_users: number
+  cost_basis_note: string
+  generated_at: string
+}
+
+/**
+ * Get today's separated cashflow, consumption, estimated gross margin, and billing risk metrics
+ */
+export async function getBusinessOverview(): Promise<DashboardBusinessOverview> {
+  const { data } = await apiClient.get<DashboardBusinessOverview>('/admin/dashboard/business-overview')
+  return data
+}
+
 export const dashboardAPI = {
   getStats,
+  getBusinessOverview,
   getRealtimeMetrics,
   getUsageTrend,
   getModelStats,

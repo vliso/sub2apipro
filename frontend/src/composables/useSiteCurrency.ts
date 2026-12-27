@@ -215,7 +215,7 @@ function resolveDisplayDecimals(absConverted: number, requestedDecimals: number,
 export function formatSiteMoney(
   usdAmount: number | null | undefined,
   decimals = 2,
-  options?: { grouping?: boolean }
+  options?: { grouping?: boolean; indicateSubPrecision?: boolean }
 ): string {
   const option = getActiveSiteCurrencyOption()
   const raw = Number(usdAmount ?? 0)
@@ -224,6 +224,10 @@ export function formatSiteMoney(
   const absVal = Math.abs(converted)
   const d = Math.max(0, Math.min(20, resolveDisplayDecimals(absVal, decimals, option)))
   const roundedZero = Number(absVal.toFixed(d)) === 0
+  if (options?.indicateSubPrecision && safeUsd > 0 && converted > 0 && roundedZero) {
+    const minUnit = (10 ** -d).toFixed(d)
+    return `< ${option.symbol}${minUnit}`
+  }
   const sign = converted < 0 && !roundedZero ? '-' : ''
   const formatted = options?.grouping
     ? absVal.toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d })
@@ -234,8 +238,12 @@ export function formatSiteMoney(
 /**
  * Formats a micro-cost USD amount (e.g., API usage cost, default 4 decimals).
  */
-export function formatSiteCost(usdAmount: number | null | undefined, decimals = 4): string {
-  return formatSiteMoney(usdAmount, decimals)
+export function formatSiteCost(
+  usdAmount: number | null | undefined,
+  decimals = 4,
+  options?: { indicateSubPrecision?: boolean }
+): string {
+  return formatSiteMoney(usdAmount, decimals, options)
 }
 
 /**

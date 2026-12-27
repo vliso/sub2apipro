@@ -279,18 +279,39 @@ async function handleGenericPay() {
 }
 
 let pollTimer: ReturnType<typeof setInterval> | null = null
+let pollInFlight = false
+
+function stopPolling() {
+  if (pollTimer) {
+    clearInterval(pollTimer)
+    pollTimer = null
+  }
+}
 
 function startPolling() {
   const orderId = Number(route.query.order_id)
   if (!orderId || disposed) return
+  stopPolling()
+  pollInFlight = false
   pollTimer = setInterval(async () => {
-    const o = await paymentStore.pollOrderStatus(orderId)
-    if (!o) return
-    if (o.status === 'COMPLETED' || o.status === 'PAID') {
-      if (pollTimer) { clearInterval(pollTimer); pollTimer = null }
-      stripeSuccess.value = true
-      wechatQrUrl.value = ''
-      scheduleClose()
+    if (disposed || pollInFlight || stripeSuccess.value) return
+    pollInFlight = true
+    try {
+      const o = await paymentStore.pollOrderStatus(orderId)
+      if (disposed || !o) return
+      const status = String(o.status || '').trim().toUpperCase()
+      if (status === 'COMPLETED' || status === 'PAID') {
+        stopPolling()
+        stripeSuccess.value = true
+        wechatQrUrl.value = ''
+        scheduleClose()
+      } else if (status === 'EXPIRED' || status === 'CANCELLED' || status === 'FAILED') {
+        stopPolling()
+      }
+    } catch {
+      // Preserve polling across transient network errors
+    } finally {
+      pollInFlight = false
     }
   }, 3000)
 }
@@ -309,6 +330,6 @@ function scheduleClose() {
 onUnmounted(() => {
   disposed = true
   if (redirectTimer) clearTimeout(redirectTimer)
-  if (pollTimer) clearInterval(pollTimer)
+  stopPolling()
 })
 </script>

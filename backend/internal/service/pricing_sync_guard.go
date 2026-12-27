@@ -15,17 +15,37 @@ const (
 	minCatalogCountForDropGuard       = 50
 )
 
+// PricingPriceChange 记录核价同步中检测到的模型价格变动。
+type PricingPriceChange struct {
+	Model          string  `json:"model"`
+	OldInputPrice  float64 `json:"old_input_price"`
+	NewInputPrice  float64 `json:"new_input_price"`
+	OldOutputPrice float64 `json:"old_output_price"`
+	NewOutputPrice float64 `json:"new_output_price"`
+	Direction      string  `json:"direction"` // "increased" | "decreased"
+}
+
+// PricingAuditSyncResult 手动触发核价同步的返回摘要。
+type PricingAuditSyncResult struct {
+	Synced            bool                 `json:"synced"`
+	RemoteSyncSkipped bool                 `json:"remote_sync_skipped"`
+	ModelCount        int                  `json:"model_count"`
+	PriceIncreaseCnt  int                  `json:"price_increase_count"`
+	PriceChanges      []PricingPriceChange `json:"price_changes,omitempty"`
+}
+
 // PricingSyncHealth 记录模型价格目录的持久化同步与每 7 天全量核价健康状态。
 type PricingSyncHealth struct {
-	LastSyncAt                  *time.Time `json:"last_sync_at,omitempty"`
-	LastSyncError               string     `json:"last_sync_error,omitempty"`
-	ConsecutiveSyncFailures     int        `json:"consecutive_sync_failures"`
-	CurrentHash                 string     `json:"current_hash,omitempty"`
-	ModelCount                  int        `json:"model_count"`
-	LastWeeklyAuditAt           *time.Time `json:"last_weekly_audit_at,omitempty"`
-	WeeklyAuditDueAt            *time.Time `json:"weekly_audit_due_at,omitempty"`
-	WeeklyAuditOverdue          bool       `json:"weekly_audit_overdue"`
-	LastRejectedCandidateReason string     `json:"last_rejected_candidate_reason,omitempty"`
+	LastSyncAt                  *time.Time           `json:"last_sync_at,omitempty"`
+	LastSyncError               string               `json:"last_sync_error,omitempty"`
+	ConsecutiveSyncFailures     int                  `json:"consecutive_sync_failures"`
+	CurrentHash                 string               `json:"current_hash,omitempty"`
+	ModelCount                  int                  `json:"model_count"`
+	LastWeeklyAuditAt           *time.Time           `json:"last_weekly_audit_at,omitempty"`
+	WeeklyAuditDueAt            *time.Time           `json:"weekly_audit_due_at,omitempty"`
+	WeeklyAuditOverdue          bool                 `json:"weekly_audit_overdue"`
+	LastRejectedCandidateReason string               `json:"last_rejected_candidate_reason,omitempty"`
+	LastAuditPriceChanges       []PricingPriceChange `json:"last_audit_price_changes,omitempty"`
 }
 
 func (s *PricingService) now() time.Time {
@@ -170,4 +190,96 @@ func (s *PricingService) runWeeklyAuditIfDue(remoteEnabled bool) {
 	s.mu.RUnlock()
 	s.recordSyncSuccess(hash, count, true)
 	logger.LegacyPrintf("service.pricing", "[Pricing] Weekly pricing audit sync completed cleanly (models=%d, hash=%s)", count, hash[:min(8, len(hash))])
+}
+
+// RunManualAuditSync 供管理后台「立即核价」触发：执行一次成对校验同步（或本地重载），
+// 记录价格上涨/下调差异并刷新 7 天核价周期时间戳。
+func (s *PricingService) RunManualAuditSync() (*PricingAuditSyncResult, error) {
+	if s == nil {
+		return nil, fmt.Errorf("pricing service is unavailable")
+	}
+
+	// 快照旧价卡用于核价前后对比
+	type ratePair struct {
+		in, out float64
+	}
+	s.mu.RLock()
+	oldSnapshot := make(map[string]ratePair, len(s.pricingData))
+	for model, p := range s.pricingData {
+		if p != nil {
+			oldSnapshot[model] = ratePair{in: p.InputCostPerToken, out: p.OutputCostPerToken}
+		}
+	}
+	s.mu.RUnlock()
+
+	remoteEnabled := s.cfg != nil && len(s.cfg.Pricing.RemoteURL) > 0
+	remoteSkipped := false
+	if remoteEnabled {
+		if err := s.downloadPricingData(); err != nil {
+			return nil, err
+		}
+	} else {
+		remoteSkipped = true
+		if s.hasCustomPricingFiles() {
+			if err := s.reloadCustomPricingLayers(); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	s.mu.RLock()
+	hash := s.localHash
+	modelCount := len(s.pricingData)
+	changes := make([]PricingPriceChange, 0)
+	increaseCount := 0
+	for model, p := range s.pricingData {
+		if p == nil {
+			continue
+		}
+		prev, existed := oldSnapshot[model]
+		if !existed {
+			continue
+		}
+		const eps = 1e-12
+		inDiff := p.InputCostPerToken - prev.in
+		outDiff := p.OutputCostPerToken - prev.out
+		if inDiff > eps || outDiff > eps {
+			increaseCount++
+			if len(changes) < 50 {
+				changes = append(changes, PricingPriceChange{
+					Model:          model,
+					OldInputPrice:  prev.in,
+					NewInputPrice:  p.InputCostPerToken,
+					OldOutputPrice: prev.out,
+					NewOutputPrice: p.OutputCostPerToken,
+					Direction:      "increased",
+				})
+			}
+		} else if inDiff < -eps || outDiff < -eps {
+			if len(changes) < 50 {
+				changes = append(changes, PricingPriceChange{
+					Model:          model,
+					OldInputPrice:  prev.in,
+					NewInputPrice:  p.InputCostPerToken,
+					OldOutputPrice: prev.out,
+					NewOutputPrice: p.OutputCostPerToken,
+					Direction:      "decreased",
+				})
+			}
+		}
+	}
+	s.mu.RUnlock()
+
+	s.mu.Lock()
+	s.syncHealth.LastAuditPriceChanges = changes
+	s.mu.Unlock()
+	s.recordSyncSuccess(hash, modelCount, true)
+
+	return &PricingAuditSyncResult{
+		Synced:            true,
+		RemoteSyncSkipped: remoteSkipped,
+		ModelCount:        modelCount,
+		PriceIncreaseCnt:  increaseCount,
+		PriceChanges:      changes,
+	}, nil
 }

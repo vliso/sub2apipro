@@ -1,6 +1,10 @@
 <template>
   <AppLayout>
     <TablePageLayout>
+      <template #actions>
+        <PricingHealthPanel ref="pricingHealthRef" @edit-channel="handleEditChannelById" />
+      </template>
+
       <template #filters>
         <div class="flex flex-col justify-between gap-4 lg:flex-row lg:items-start">
           <!-- Left: Search + Filters -->
@@ -700,11 +704,28 @@ import Icon from '@/components/icons/Icon.vue'
 import PlatformIcon from '@/components/common/PlatformIcon.vue'
 import Toggle from '@/components/common/Toggle.vue'
 import PricingEntryCard from '@/components/admin/channel/PricingEntryCard.vue'
+import PricingHealthPanel from '@/components/admin/channel/PricingHealthPanel.vue'
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
+import { useListViewState } from '@/composables/useListViewState'
 import { useKeyedDebouncedSearch } from '@/composables/useKeyedDebouncedSearch'
 
 const { t } = useI18n()
 const appStore = useAppStore()
+const pricingHealthRef = ref<InstanceType<typeof PricingHealthPanel> | null>(null)
+
+async function handleEditChannelById(channelId: number) {
+  const existing = channels.value.find(c => c.id === channelId)
+  if (existing) {
+    await openEditDialog(existing)
+    return
+  }
+  try {
+    const fetched = await adminAPI.channels.getById(channelId)
+    await openEditDialog(fetched)
+  } catch (error: unknown) {
+    appStore.showError(extractApiErrorMessage(error, t('admin.channels.loadError', 'Failed to load channels')))
+  }
+}
 
 // Web Search global enabled state (loaded once on mount)
 // Platforms that support the account-level Web Search emulation toggle
@@ -793,12 +814,18 @@ const codexVideoReadBridgeOptions = computed(() => [
 ])
 
 // ── State ──
+const channelListState = useListViewState({
+  key: 'admin_channels',
+  defaults: { search: '', status: '', page: 1 }
+})
+const restoredListState = channelListState.load()
+
 const channels = ref<Channel[]>([])
 const loading = ref(false)
-const searchQuery = ref('')
-const filters = reactive({ status: '' })
+const searchQuery = ref(restoredListState.search)
+const filters = reactive({ status: restoredListState.status })
 const pagination = reactive({
-  page: 1,
+  page: restoredListState.page > 0 ? restoredListState.page : 1,
   page_size: getPersistedPageSize(),
   total: 0
 })
@@ -1744,6 +1771,7 @@ async function handleSubmit() {
     }
     closeDialog()
     loadChannels()
+    pricingHealthRef.value?.loadHealth()
   } catch (error: unknown) {
     appStore.showError(extractApiErrorMessage(error, editingChannel.value
       ? t('admin.channels.updateError', 'Failed to update channel')
@@ -1785,6 +1813,7 @@ async function confirmDelete() {
     showDeleteDialog.value = false
     deletingChannel.value = null
     loadChannels()
+    pricingHealthRef.value?.loadHealth()
   } catch (error: unknown) {
     appStore.showError(extractApiErrorMessage(error, t('admin.channels.deleteError', 'Failed to delete channel')))
   }
@@ -1799,6 +1828,11 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  channelListState.save({
+    search: searchQuery.value,
+    status: filters.status,
+    page: pagination.page
+  })
   clearTimeout(searchTimeout)
   abortController?.abort()
   document.removeEventListener('click', handleRuleAccountClickOutside)

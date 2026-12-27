@@ -258,4 +258,39 @@ describe('StripePaymentView', () => {
     expect(loadStripe).toHaveBeenCalledWith('pk_test')
     expect(wrapper.text()).toContain(formatPaymentAmount(103, 'HKD', 'zh-CN'))
   })
+
+  it('prevents overlapping pollOrderStatus calls when response exceeds 3s interval and resumes after completion', async () => {
+    vi.useFakeTimers()
+    routeState.query.method = 'wechat_pay'
+    stripeInstance.confirmWechatPayPayment.mockResolvedValueOnce({
+      paymentIntent: {
+        status: 'requires_action',
+        next_action: { wechat_pay_display_qr_code: { image_data_url: 'data:image/png;base64,test' } },
+      },
+    })
+
+    let resolveFirstPoll!: (value: PaymentOrder) => void
+    paymentStore.pollOrderStatus
+      .mockReturnValueOnce(new Promise((resolve) => { resolveFirstPoll = resolve }))
+      .mockResolvedValueOnce(orderFactory({ status: 'COMPLETED' }))
+
+    mountView()
+    await flushPromises()
+    await flushPromises()
+
+    // 经历 3s、6s、9s 多个周期，首次请求 8s 未返回时最多只能有 1 个在途请求
+    await vi.advanceTimersByTimeAsync(9000)
+    expect(paymentStore.pollOrderStatus).toHaveBeenCalledTimes(1)
+
+    // 首次请求返回 PENDING 后，下一个 3s 周期恢复轮询并收到 COMPLETED 停止计时器
+    resolveFirstPoll(orderFactory({ status: 'PENDING' }))
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(3000)
+    await flushPromises()
+
+    expect(paymentStore.pollOrderStatus).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(paymentStore.pollOrderStatus).toHaveBeenCalledTimes(2)
+    expect(routerPush).toHaveBeenCalledTimes(1)
+  })
 })

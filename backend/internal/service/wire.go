@@ -806,6 +806,7 @@ func ProvideOpsService(
 	settingService *SettingService,
 	authCacheInvalidationWorker *AuthCacheInvalidationWorker,
 	apiKeyService *APIKeyService,
+	pricingService *PricingService,
 ) *OpsService {
 	svc := NewOpsService(
 		opsRepo,
@@ -828,6 +829,7 @@ func ProvideOpsService(
 	}
 	svc.authCacheInvalidationWorker = authCacheInvalidationWorker
 	svc.apiKeyService = apiKeyService
+	svc.SetPricingService(pricingService)
 	svc.StartRuntimeSettingsRefresh(context.Background())
 	return svc
 }

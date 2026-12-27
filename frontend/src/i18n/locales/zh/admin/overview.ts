@@ -78,7 +78,33 @@ export default {
       groupPricingDesc: '设置批量折扣和冻结比例',
       systemSettings: '系统设置',
       configureSystem: '配置系统设置',
-      failedToLoad: '加载仪表盘数据失败'
+      failedToLoad: '加载仪表盘数据失败',
+      business: {
+        title: '今日经营分析',
+        subtitle: '资金流入（充值）、已确认消费收入与账号统计成本独立核算',
+        costBasisBadge: '按账号统计成本估算',
+        paymentDashboardLink: '订单看板',
+        opsAnomaliesLink: '异常监控',
+        loadError: '加载经营分析数据失败',
+        retry: '重试',
+        todayRecharge: '今日充值',
+        todayRechargeSub: '{count} 笔已完成订单（资金流入）',
+        todayConsumption: '今日实际消费',
+        todayConsumptionSub: '已确认余额扣费收入',
+        todayCost: '今日采购估算成本',
+        todayCostSub: '账号统计成本口径（非财务对账单）',
+        todayGrossProfit: '今日估算毛利',
+        grossMarginLabel: '毛利率',
+        grossMarginUnavailable: '暂无消费基数',
+        freeSubsidy: '免费补贴成本',
+        freeSubsidySub: '用量 {usage} + 赠金 {bonus}',
+        leakageRisk: '异常漏收 / 倒挂',
+        leakageRiskSub: '{count} 笔零费异常 · 倒挂差额 {loss}',
+        pendingSettlement: '待结算金额',
+        pendingSettlementSub: '{count} 笔 PAID / RECHARGING 订单',
+        newPayingUsers: '新增付费用户',
+        newPayingUsersSub: '今日首次完成充值转化'
+      }
     },
 
     backup: {

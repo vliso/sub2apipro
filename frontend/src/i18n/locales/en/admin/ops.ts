@@ -837,6 +837,28 @@ export default {
         resetZoomHint: 'Reset zoom (if enabled)',
         downloadChart: 'Download',
         downloadChartHint: 'Download chart as image'
+      },
+      businessAnomalies: {
+        title: 'Commercial & Billing Anomalies',
+        subtitle: 'Monitors unpriced usage, cost inversion, duplicate charges, overdue pricing audits, and stuck settlements (24h window)',
+        allClear: 'All Clear',
+        activeCount: '{p0} P0 · {p1} P1',
+        refresh: 'Refresh',
+        loadError: 'Failed to load commercial & billing anomalies',
+        retry: 'Retry',
+        statusActive: 'Active',
+        statusNormal: 'OK',
+        drilldown: 'Inspect',
+        basisAccountStats: 'Estimated using account stats cost basis',
+        basisBillingCache: 'Billing cache-read ratio basis (min 50 samples)',
+        items: {
+          unpriced_usage: 'Unpriced model incurred real usage',
+          cost_inverted_usage: 'Actual charge below account stats cost',
+          duplicate_billing: 'Suspected duplicate billing',
+          pricing_audit_overdue: 'Model pricing audit overdue (>7d)',
+          cache_hit_drop: 'Channel cache hit rate dropped abnormally',
+          pending_fulfillment_backlog: 'Pending settlement orders backlogged'
+        }
       }
     },
 

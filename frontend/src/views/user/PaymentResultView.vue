@@ -34,6 +34,9 @@
           <p v-if="isPending" class="mt-2 text-sm text-gray-500 dark:text-gray-400">
             {{ t('payment.result.processingHint') }}
           </p>
+          <p v-else-if="isAwaitingFulfillment" data-testid="payment-fulfilling-hint" class="mt-2 text-sm text-gray-500 dark:text-gray-400">
+            {{ t('payment.result.fulfillingHint') }}
+          </p>
         </div>
         <!-- Order Info -->
         <div v-if="order" class="rounded-xl bg-white p-5 shadow-sm dark:bg-dark-800">
@@ -145,12 +148,14 @@ interface ReturnInfo {
 const returnInfo = ref<ReturnInfo | null>(null)
 
 const SUCCESS_STATUSES = new Set(['COMPLETED', 'PAID', 'RECHARGING'])
+const AWAITING_FULFILLMENT_STATUSES = new Set(['PAID', 'RECHARGING'])
 const PENDING_STATUSES = new Set(['PENDING', 'CREATED', 'WAITING', 'PROCESSING'])
 const STATUS_REFRESH_INTERVAL_MS = 2000
 const STATUS_REFRESH_MAX_ATTEMPTS = 15
 
 let statusRefreshTimer: ReturnType<typeof setTimeout> | null = null
 let userBalanceRefreshStarted = false
+let disposed = false
 const refreshAttempts = ref(0)
 
 /** 充值金额 = pay_amount / (1 + fee_rate/100)，fee_rate=0 时等于 pay_amount */
@@ -184,6 +189,10 @@ const isSuccess = computed(() => {
 
 const isPending = computed(() => {
   return isPendingStatus(order.value?.status)
+})
+
+const isAwaitingFulfillment = computed(() => {
+  return isAwaitingFulfillmentStatus(order.value?.status)
 })
 
 const statusTitle = computed(() => {
@@ -258,6 +267,14 @@ function isSuccessStatus(status: string | null | undefined): boolean {
 
 function isPendingStatus(status: string | null | undefined): boolean {
   return PENDING_STATUSES.has(normalizeOrderStatus(status))
+}
+
+function isAwaitingFulfillmentStatus(status: string | null | undefined): boolean {
+  return AWAITING_FULFILLMENT_STATUSES.has(normalizeOrderStatus(status))
+}
+
+function shouldContinueStatusRefresh(status: string | null | undefined): boolean {
+  return isPendingStatus(status) || isAwaitingFulfillmentStatus(status)
 }
 
 function readRouteQueryString(key: string): string {
@@ -352,19 +369,21 @@ function clearRecoverySnapshotForTerminalStatus(status: string | null | undefine
 
 function scheduleStatusRefresh(refreshOrder: (() => Promise<ResolvedOrder | null>) | null): void {
   clearStatusRefreshTimer()
-  if (!refreshOrder || !isPending.value || refreshAttempts.value >= STATUS_REFRESH_MAX_ATTEMPTS) {
+  if (disposed || !refreshOrder || !shouldContinueStatusRefresh(order.value?.status) || refreshAttempts.value >= STATUS_REFRESH_MAX_ATTEMPTS) {
     return
   }
 
   statusRefreshTimer = setTimeout(async () => {
+    if (disposed) return
     refreshAttempts.value += 1
     const refreshedOrder = await refreshOrder()
+    if (disposed) return
     if (refreshedOrder) {
       setResolvedOrder(refreshedOrder)
       clearRecoverySnapshotForTerminalStatus(refreshedOrder.status)
     }
 
-    if (isPendingStatus(order.value?.status)) {
+    if (shouldContinueStatusRefresh(order.value?.status)) {
       scheduleStatusRefresh(refreshOrder)
     }
   }, STATUS_REFRESH_INTERVAL_MS)
@@ -462,7 +481,10 @@ onMounted(async () => {
     return null
   }
 
-  if (isPendingStatus(order.value?.status)) {
+  if (shouldContinueStatusRefresh(order.value?.status)) {
+    if (order.value && !isPendingStatus(order.value.status)) {
+      clearRecoverySnapshotForTerminalStatus(order.value.status)
+    }
     scheduleStatusRefresh(refreshOrder)
   } else if (order.value) {
     clearRecoverySnapshotForTerminalStatus(order.value.status)
@@ -473,6 +495,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  disposed = true
   clearStatusRefreshTimer()
 })
 </script>
