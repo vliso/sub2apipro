@@ -164,6 +164,15 @@ type AntigravityGatewayService struct {
 	cache             GatewayCache // 用于模型级限流时清除粘性会话绑定
 	schedulerSnapshot *SchedulerSnapshotService
 	internal500Cache  Internal500CounterCache // INTERNAL 500 渐进惩罚计数器
+	billingAdmission  *BillingAdmissionService
+}
+
+// SetBillingAdmission 注入出站前计费准入守卫（任务 02 B3）。
+func (s *AntigravityGatewayService) SetBillingAdmission(admission *BillingAdmissionService) {
+	if s == nil {
+		return
+	}
+	s.billingAdmission = admission
 }
 
 func (s *AntigravityGatewayService) upstreamErrorBodyReadLimit() int64 {

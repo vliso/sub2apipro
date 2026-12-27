@@ -276,6 +276,9 @@ func (s *AntigravityGatewayService) prepareAntigravityCompatCall(
 	if geminiImageGenerationDenied(c, nil, request.originalModel, mappedModel) {
 		return nil, s.writeAntigravityCompatError(c, http.StatusBadRequest, "invalid_request_error", ImageGenerationPermissionMessage())
 	}
+	if err := s.enforceAntigravityBillingAdmission(ctx, c, mappedModel); err != nil {
+		return nil, err
+	}
 
 	if s.tokenProvider == nil {
 		return nil, s.writeAntigravityCompatError(c, http.StatusBadGateway, "api_error", "Antigravity token provider not configured")

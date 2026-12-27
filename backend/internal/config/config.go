@@ -784,6 +784,10 @@ type PricingConfig struct {
 	UpdateIntervalHours int `mapstructure:"update_interval_hours"`
 	// 哈希校验间隔（分钟）
 	HashCheckIntervalMinutes int `mapstructure:"hash_check_interval_minutes"`
+	// 严格 SHA-256 摘要校验（启用时，HashURL 获取失败或成对重试后仍不匹配将拒绝发布候选并保留旧快照）
+	StrictHashVerify bool `mapstructure:"strict_hash_verify"`
+	// 每周全量核价周期（小时，默认 168 小时 = 7 天）
+	WeeklyAuditIntervalHours int `mapstructure:"weekly_audit_interval_hours"`
 }
 
 type ServerConfig struct {
@@ -2528,6 +2532,8 @@ func setDefaults() {
 	viper.SetDefault("pricing.override_file", "")
 	viper.SetDefault("pricing.update_interval_hours", 24)
 	viper.SetDefault("pricing.hash_check_interval_minutes", 10)
+	viper.SetDefault("pricing.strict_hash_verify", true)
+	viper.SetDefault("pricing.weekly_audit_interval_hours", 168)
 
 	// 本地进程插件。插件必须由管理员手动上传，项目默认不携带任何插件能力。
 	viper.SetDefault("plugins.data_dir", "")

@@ -1544,7 +1544,7 @@ func (s *GatewayService) calculateTokenCost(
 		Resolved:        resolved,
 	})
 	if err != nil {
-		logger.LegacyPrintf("service.gateway", "Calculate cost failed: %v", err)
+		logger.LegacyPrintf("service.gateway", "[Billing][ALERT] Calculate cost failed (reason=%s, model=%s): %v", BillingAdmissionReasonModelNotPriced, billingModel, err)
 		return &CostBreakdown{ActualCost: 0}
 	}
 	return cost

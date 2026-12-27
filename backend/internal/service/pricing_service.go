@@ -335,6 +335,10 @@ type PricingService struct {
 	// 需要从本地目录缓存重建叠加层。
 	customFilesHash string
 
+	// 持久化同步与 7 天全量核价健康状态
+	syncHealth PricingSyncHealth
+	nowFunc    func() time.Time
+
 	// 停止信号
 	stopCh chan struct{}
 	wg     sync.WaitGroup
@@ -357,6 +361,7 @@ func (s *PricingService) Initialize() error {
 	if err := os.MkdirAll(s.cfg.Pricing.DataDir, 0755); err != nil {
 		logger.LegacyPrintf("service.pricing", "[Pricing] Failed to create data directory: %v", err)
 	}
+	s.loadSyncHealthMeta()
 
 	// 首次加载价格数据
 	if err := s.checkAndUpdatePricing(); err != nil {
@@ -365,6 +370,9 @@ func (s *PricingService) Initialize() error {
 			return fmt.Errorf("failed to load pricing data: %w", err)
 		}
 	}
+
+	// 启动时补查漏跑的 7 天全量核价周期（生产默认 WeeklyAuditIntervalHours=168）
+	s.runWeeklyAuditIfDue(strings.TrimSpace(s.cfg.Pricing.RemoteURL) != "" && s.cfg.Pricing.WeeklyAuditIntervalHours > 0)
 
 	// 启动定时更新
 	s.startUpdateScheduler()
@@ -416,6 +424,7 @@ func (s *PricingService) startUpdateScheduler() {
 					if err := s.syncWithRemote(); err != nil {
 						logger.LegacyPrintf("service.pricing", "[Pricing] Sync failed: %v", err)
 					}
+					s.runWeeklyAuditIfDue(remoteEnabled)
 				}
 				if watchCustom {
 					s.reloadIfCustomFilesChanged()
@@ -704,31 +713,71 @@ func (s *PricingService) downloadPricingDataWithHash(remoteHash string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	// 获取远程哈希（用于同步锚点，不作为完整性校验）
+	strictHash := s.cfg.Pricing.StrictHashVerify && strings.TrimSpace(s.cfg.Pricing.HashURL) != ""
+
+	// 获取远程哈希（StrictHashVerify 启用时，哈希拉取失败拒绝发布未校验候选）
 	if remoteHash == "" && strings.TrimSpace(s.cfg.Pricing.HashURL) != "" {
 		remoteHash, err = s.fetchRemoteHash()
 		if err != nil {
+			if strictHash {
+				reason := fmt.Sprintf("fetch remote hash failed under strict verification: %v", err)
+				s.recordSyncFailure(reason, true)
+				return fmt.Errorf("%s", reason)
+			}
 			logger.LegacyPrintf("service.pricing", "[Pricing] Failed to fetch remote hash (continuing): %v", err)
 		}
 	}
 
 	body, err := s.remoteClient.FetchPricingJSON(ctx, remoteURL)
 	if err != nil {
+		s.recordSyncFailure(fmt.Sprintf("download failed: %v", err), false)
 		return fmt.Errorf("download failed: %w", err)
 	}
 
-	// 哈希校验：不匹配时仅告警，不阻止更新
-	// 远程哈希文件可能与数据文件不同步（如维护者更新了数据但未更新哈希文件）
 	dataHash := sha256.Sum256(body)
 	dataHashStr := hex.EncodeToString(dataHash[:])
 	if remoteHash != "" && !strings.EqualFold(remoteHash, dataHashStr) {
-		logger.LegacyPrintf("service.pricing", "[Pricing] Hash mismatch warning: remote=%s data=%s (hash file may be out of sync)",
-			remoteHash[:min(8, len(remoteHash))], dataHashStr[:8])
+		if strictHash {
+			// 任务 03 C2：摘要不符时隔离候选并成对重新拉取 1 次，仍不一致则拒绝发布、保留旧快照。
+			logger.LegacyPrintf("service.pricing", "[Pricing] Hash mismatch detected (remote=%s data=%s), retrying paired fetch...",
+				remoteHash[:min(8, len(remoteHash))], dataHashStr[:8])
+			retryHash, retryHashErr := s.fetchRemoteHash()
+			retryBody, retryBodyErr := s.remoteClient.FetchPricingJSON(ctx, remoteURL)
+			if retryHashErr != nil || retryBodyErr != nil {
+				reason := fmt.Sprintf("paired retry failed after hash mismatch (hash_err=%v, body_err=%v)", retryHashErr, retryBodyErr)
+				s.recordSyncFailure(reason, true)
+				return fmt.Errorf("%s", reason)
+			}
+			retryDataHash := sha256.Sum256(retryBody)
+			retryDataHashStr := hex.EncodeToString(retryDataHash[:])
+			if !strings.EqualFold(retryHash, retryDataHashStr) {
+				reason := fmt.Sprintf("candidate rejected: hash mismatch persisted after paired retry (remote=%s data=%s)",
+					retryHash[:min(8, len(retryHash))], retryDataHashStr[:8])
+				s.recordSyncFailure(reason, true)
+				return fmt.Errorf("%s", reason)
+			}
+			remoteHash = retryHash
+			body = retryBody
+			dataHashStr = retryDataHashStr
+		} else {
+			logger.LegacyPrintf("service.pricing", "[Pricing] Hash mismatch warning: remote=%s data=%s (hash file may be out of sync)",
+				remoteHash[:min(8, len(remoteHash))], dataHashStr[:8])
+		}
 	}
 
 	data, customFilesHash, err := s.buildPricingDataWithStableLayers(body)
 	if err != nil {
+		s.recordSyncFailure(fmt.Sprintf("parse pricing data: %v", err), true)
 		return fmt.Errorf("parse pricing data: %w", err)
+	}
+
+	// 候选合理性校验：拒绝空目录与异常骤降 (>50%)，防止截断目录覆盖有效生产价卡。
+	s.mu.RLock()
+	existingCount := len(s.pricingData)
+	s.mu.RUnlock()
+	if err := validatePricingCandidateCatalog(existingCount, len(data)); err != nil {
+		s.recordSyncFailure(err.Error(), true)
+		return err
 	}
 
 	// 保存到本地文件
@@ -739,6 +788,7 @@ func (s *PricingService) downloadPricingDataWithHash(remoteHash string) error {
 		hasPrices := len(s.pricingData) > 0
 		s.mu.RUnlock()
 		if hasPrices {
+			s.recordSyncFailure(fmt.Sprintf("save pricing catalog: %v", err), false)
 			return fmt.Errorf("save pricing catalog: %w", err)
 		}
 		logger.LegacyPrintf("service.pricing", "[Pricing] Failed to persist initial catalog, using memory only: %v", err)
@@ -750,10 +800,11 @@ func (s *PricingService) downloadPricingDataWithHash(remoteHash string) error {
 	s.mu.Lock()
 	warnDroppedLongContextLadders(s.pricingData, data)
 	s.pricingData = data
-	s.lastUpdated = time.Now()
+	s.lastUpdated = s.now()
 	s.localHash = dataHashStr // 以正文为准，远端文件不同步时下轮继续重试。
 	s.customFilesHash = customFilesHash
 	s.mu.Unlock()
+	s.recordSyncSuccess(dataHashStr, len(data), false)
 
 	logger.LegacyPrintf("service.pricing", "[Pricing] Downloaded %d models successfully", len(data))
 	return nil
@@ -1540,8 +1591,8 @@ func isAntigravityThinkingTierAlias(model string) bool {
 // the published token rate, so this keeps -high/-low/-medium and -tiered
 // requests on the corresponding base model's price card.
 func normalizeGeminiThinkingTierAlias(model string) string {
-	for _, baseModel := range []string{"gemini-3.6-flash", "gemini-3.7-flash", "gemini-3.8-flash", "gemini-4-argon", "gemini-4-carbon"} {
-		for _, tier := range []string{"-high", "-low", "-medium", "-tiered"} {
+	for _, baseModel := range []string{"gemini-3.6-flash", "gemini-3.7-flash", "gemini-3.8-flash", "gemini-4-argon", "gemini-4-carbon", "gemini-4-neon"} {
+		for _, tier := range []string{"-high", "-low", "-medium", "-xhigh", "-tiered"} {
 			if model == baseModel+tier {
 				return baseModel
 			}
