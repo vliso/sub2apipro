@@ -1078,3 +1078,53 @@ describe('admin UsageTable username column', () => {
     expect(wrapper.get('[data-request-id="req-no-user"]').text()).toBe('-')
   })
 })
+
+describe('admin UsageTable group badge column', () => {
+  const DataTableStubWithGroup = {
+    props: ['data'],
+    template: `
+      <div>
+        <div v-for="row in data" :key="row.request_id" :data-request-id="row.request_id">
+          <slot name="cell-group" :row="row" />
+        </div>
+      </div>
+    `,
+  }
+
+  it('renders platform-colored GroupBadge aligned with GroupsView for each group', () => {
+    const wrapper = mount(UsageTable, {
+      props: {
+        data: [
+          { ...baseImageRow, request_id: 'req-ag', group: { id: 1, name: 'gemini反重力', platform: 'antigravity', subscription_type: 'standard' } },
+          { ...baseImageRow, request_id: 'req-ds', group: { id: 2, name: 'DeepSeek路由', platform: 'deepseek', subscription_type: 'standard' } },
+          { ...baseImageRow, request_id: 'req-comp', group: { id: 3, name: '智能路由', platform: 'composite', subscription_type: 'standard' } },
+          { ...baseImageRow, request_id: 'req-none', group: null },
+        ],
+        loading: false,
+        columns: [{ key: 'group', label: 'Group' }],
+      },
+      global: {
+        stubs: {
+          DataTable: DataTableStubWithGroup,
+          EmptyState: true,
+          Icon: true,
+          Teleport: true,
+        },
+      },
+    })
+
+    const agCell = wrapper.get('[data-request-id="req-ag"]')
+    expect(agCell.text()).toContain('gemini反重力')
+    expect(agCell.html()).toContain('bg-purple-100')
+
+    const dsCell = wrapper.get('[data-request-id="req-ds"]')
+    expect(dsCell.text()).toContain('DeepSeek路由')
+    expect(dsCell.html()).toContain('bg-teal-100')
+
+    const compCell = wrapper.get('[data-request-id="req-comp"]')
+    expect(compCell.text()).toContain('智能路由')
+    expect(compCell.html()).toContain('bg-cyan-100')
+
+    expect(wrapper.get('[data-request-id="req-none"]').text()).toBe('-')
+  })
+})

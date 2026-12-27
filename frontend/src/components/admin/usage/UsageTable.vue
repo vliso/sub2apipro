@@ -131,9 +131,14 @@
         </template>
 
         <template #cell-group="{ row }">
-          <span v-if="row.group" class="inline-flex items-center whitespace-nowrap rounded-md border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)] px-2 py-0.5 text-xs font-medium text-gray-700 dark:text-gray-200">
-            {{ row.group.name }}
-          </span>
+          <GroupBadge
+            v-if="row.group"
+            :name="row.group.name"
+            :platform="row.group.platform"
+            :subscription-type="row.group.subscription_type"
+            :show-rate="false"
+            :title="row.group.name"
+          />
           <span v-else class="text-sm text-gray-400 dark:text-gray-500">-</span>
         </template>
 
@@ -611,6 +616,7 @@ function accountBilled(row: { total_cost?: number | null; account_stats_cost?: n
 
 import DataTable from '@/components/common/DataTable.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
+import GroupBadge from '@/components/common/GroupBadge.vue'
 import IpGeoCell from '@/components/common/IpGeoCell.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { fetchBatch, getEntry } from '@/utils/ipGeoLookup'

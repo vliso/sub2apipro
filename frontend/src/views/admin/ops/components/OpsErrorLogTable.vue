@@ -54,13 +54,13 @@
         </template>
 
         <template #cell-group="{ row }">
-          <span
+          <GroupBadge
             v-if="row.group_id"
-            class="inline-flex items-center rounded px-2 py-0.5 text-xs font-medium bg-indigo-100 text-indigo-800 dark:bg-indigo-900 dark:text-indigo-200"
+            :name="row.group_name || '#' + row.group_id"
+            :platform="(row.platform as GroupPlatform) || undefined"
+            :show-rate="false"
             :title="t('admin.ops.errorLog.id') + ' ' + row.group_id"
-          >
-            {{ row.group_name || '#' + row.group_id }}
-          </span>
+          />
           <span v-else class="text-sm text-gray-400 dark:text-gray-500">-</span>
         </template>
 
@@ -183,10 +183,12 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import DataTable from '@/components/common/DataTable.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
+import GroupBadge from '@/components/common/GroupBadge.vue'
 import Pagination from '@/components/common/Pagination.vue'
 import IpGeoCell from '@/components/common/IpGeoCell.vue'
 import IpGeoBatchToolbar from '@/components/common/IpGeoBatchToolbar.vue'
 import type { OpsErrorLog } from '@/api/admin/ops'
+import type { GroupPlatform } from '@/types'
 import type { Column } from '@/components/common/types'
 import { getSeverityClass, formatDateTime } from '../utils/opsFormatters'
 import { mapErrorCategory } from '@/utils/errorCategory'

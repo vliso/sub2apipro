@@ -241,10 +241,12 @@
           <template #header-extra>
             <div class="flex items-center gap-1.5 text-[11px] text-gray-500 dark:text-dark-400">
               <span>{{ isZh ? '低' : 'Low' }}</span>
-              <span class="h-2.5 w-2.5 rounded-[3px] bg-[var(--vsve-kumo-recessed)]" />
-              <span class="h-2.5 w-2.5 rounded-[3px] bg-gray-300 dark:bg-dark-600" />
-              <span class="h-2.5 w-2.5 rounded-[3px] bg-gray-600 dark:bg-dark-400" />
-              <span class="h-2.5 w-2.5 rounded-[3px] bg-gray-950 dark:bg-white" />
+              <span
+                v-for="(levelClass, idx) in HEATMAP_LEVEL_CLASSES"
+                :key="idx"
+                class="h-2.5 w-2.5 rounded-[3px]"
+                :class="levelClass"
+              />
               <span>{{ isZh ? '高' : 'High' }}</span>
             </div>
           </template>
@@ -516,14 +518,24 @@ const heatmapMax = computed(() => {
   return max
 })
 
+// GitHub contribution graph 5-step green palette (light & dark)
+const HEATMAP_LEVEL_CLASSES = [
+  'bg-[#ebedf0] ring-1 ring-inset ring-black/[0.04] dark:bg-[#161b22] dark:ring-white/[0.05]',
+  'bg-[#9be9a8] ring-1 ring-inset ring-black/[0.05] dark:bg-[#0e4429] dark:ring-white/[0.06]',
+  'bg-[#40c463] ring-1 ring-inset ring-black/[0.05] dark:bg-[#006d32] dark:ring-white/[0.06]',
+  'bg-[#30a14e] ring-1 ring-inset ring-black/[0.05] dark:bg-[#26a641] dark:ring-white/[0.06]',
+  'bg-[#216e39] ring-1 ring-inset ring-black/[0.06] dark:bg-[#39d353] dark:ring-white/[0.08]',
+] as const
+
 function heatmapCellClass(count: number): string {
   if (count <= 0 || heatmapMax.value <= 0) {
-    return 'bg-[var(--vsve-kumo-recessed)]'
+    return HEATMAP_LEVEL_CLASSES[0]
   }
   const ratio = count / heatmapMax.value
-  if (ratio < 0.34) return 'bg-gray-300 dark:bg-dark-600'
-  if (ratio < 0.68) return 'bg-gray-600 dark:bg-dark-400'
-  return 'bg-gray-950 dark:bg-white'
+  if (ratio <= 0.25) return HEATMAP_LEVEL_CLASSES[1]
+  if (ratio <= 0.5) return HEATMAP_LEVEL_CLASSES[2]
+  if (ratio <= 0.75) return HEATMAP_LEVEL_CLASSES[3]
+  return HEATMAP_LEVEL_CLASSES[4]
 }
 
 const loadStats = async () => {
