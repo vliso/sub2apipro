@@ -228,7 +228,7 @@
             <td>
               <span class="badge" :class="issueBadgeClass(item)">
                 <span class="font-mono">{{ item.severity }}</span>
-                <span>{{ t('admin.channels.health.issueTypes.' + item.issue_type) }}</span>
+                <span>{{ formatIssueType(item.issue_type) }}</span>
               </span>
             </td>
             <td class="max-w-xs text-xs text-gray-600 dark:text-dark-300">{{ item.detail }}</td>
@@ -251,7 +251,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api/admin'
 import type { PricingHealthAnomaly, PricingHealthResponse } from '@/api/admin/channels'
@@ -323,7 +323,8 @@ interface PricingMetricCell {
 const metricCells = computed<PricingMetricCell[]>(() => {
   const s = health.value?.summary
   if (!s) return []
-  const missingTotal = s.missing_pricing_models + s.invalid_pricing_models
+  const missingTotal = s.missing_pricing_models + s.invalid_pricing_models + (s.unverified_models ?? 0)
+  const referenceWarnings = s.cost_inverted_models + (s.below_catalog_models ?? 0)
   return [
     {
       key: 'discovered',
@@ -364,10 +365,10 @@ const metricCells = computed<PricingMetricCell[]>(() => {
     {
       key: 'inverted',
       label: t('admin.channels.health.costInverted'),
-      value: s.cost_inverted_models,
-      toneClass: s.cost_inverted_models > 0 ? 'text-red-600 dark:text-red-400' : 'text-gray-950 dark:text-white',
-      dot: s.cost_inverted_models > 0 ? 'bg-red-500' : undefined,
-      onClick: s.cost_inverted_models > 0 ? () => { showAnomalyDialog.value = true } : undefined
+      value: referenceWarnings,
+      toneClass: referenceWarnings > 0 ? 'text-red-600 dark:text-red-400' : 'text-gray-950 dark:text-white',
+      dot: referenceWarnings > 0 ? 'bg-red-500' : undefined,
+      onClick: referenceWarnings > 0 ? () => { showAnomalyDialog.value = true } : undefined
     },
     {
       key: 'disabled',
@@ -384,11 +385,20 @@ function issueBadgeClass(item: PricingHealthAnomaly): string {
   return 'badge-gray'
 }
 
+function formatIssueType(issueType: string): string {
+  const key = `admin.channels.health.issueTypes.${issueType}`
+  const translated = t(key)
+  return translated === key ? issueType : translated
+}
+
 function formatDateShort(iso?: string | null): string {
   if (!iso) return t('admin.channels.health.neverSynced')
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return iso
-  return d.toISOString().slice(0, 10)
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
 }
 
 function formatPerMillion(perToken: number): string {
@@ -397,24 +407,38 @@ function formatPerMillion(perToken: number): string {
   return `$${perM < 0.01 ? perM.toFixed(4) : perM.toFixed(2)}`
 }
 
+let healthSeq = 0
+
 async function loadHealth() {
+  const seq = ++healthSeq
   loading.value = true
   loadError.value = ''
   try {
-    health.value = await adminAPI.channels.getPricingHealth()
+    const res = await adminAPI.channels.getPricingHealth()
+    if (seq === healthSeq) {
+      health.value = res
+    }
   } catch (error: unknown) {
-    loadError.value = extractApiErrorMessage(error, t('admin.channels.health.loadError'))
+    if (seq === healthSeq) {
+      loadError.value = extractApiErrorMessage(error, t('admin.channels.health.loadError'))
+    }
   } finally {
-    loading.value = false
+    if (seq === healthSeq) {
+      loading.value = false
+    }
   }
 }
 
 async function handleAuditNow() {
   if (auditing.value) return
+  const seq = ++healthSeq
   auditing.value = true
   try {
     const res = await adminAPI.channels.triggerPricingAuditSync()
-    health.value = res.health
+    if (seq === healthSeq) {
+      health.value = res.health
+      loadError.value = ''
+    }
     if (res.audit_result.remote_sync_skipped) {
       appStore.showSuccess(t('admin.channels.health.auditRemoteSkipped'))
     } else if (res.audit_result.price_increase_count > 0) {
@@ -446,5 +470,9 @@ defineExpose({ loadHealth })
 
 onMounted(() => {
   loadHealth()
+})
+
+onUnmounted(() => {
+  healthSeq += 1
 })
 </script>

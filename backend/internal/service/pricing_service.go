@@ -336,8 +336,9 @@ type PricingService struct {
 	customFilesHash string
 
 	// 持久化同步与 7 天全量核价健康状态
-	syncHealth PricingSyncHealth
-	nowFunc    func() time.Time
+	syncHealth    PricingSyncHealth
+	metaPersistMu sync.Mutex // 串行化元数据落盘，避免在计费读锁/写锁内执行磁盘 I/O
+	nowFunc       func() time.Time
 
 	// 停止信号
 	stopCh chan struct{}

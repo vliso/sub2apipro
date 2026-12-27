@@ -2,45 +2,18 @@ import { reactive, ref } from 'vue'
 import { consumeSSE, throwResponseError } from '@/utils/playgroundStream'
 import type { ModelVendorId } from '@/components/modelPlaza/catalogUtils'
 
-export type PlaygroundMode = 'chat' | 'video'
 export type PlaygroundStyle = 'strict' | 'balanced' | 'creative'
-export type VideoProtocol = 'auto' | 'grok' | 'seedance'
-export type VideoAspectRatio = '16:9' | '9:16' | '1:1'
-export type VideoResolution = '480p' | '720p' | '1080p'
 
 export interface GeneratedMedia {
   url: string
   alt?: string
 }
 
-export interface GeneratedVideo {
-  url: string
-  mimeType?: string
-  requestId?: string
-  protocol?: 'grok' | 'seedance'
-  duration?: number
-  resolution?: string
-  aspectRatio?: string
-  isBlobUrl?: boolean
-}
-
-export interface VideoTaskProgress {
-  requestId?: string
-  protocol: 'grok' | 'seedance'
-  status: string
-  progress?: number | null
-  startedAt: number
-}
-
 export interface ChatMessage {
   id: string
   role: 'user' | 'assistant'
-  mode?: PlaygroundMode
   content: string
   images?: GeneratedMedia[]
-  videos?: GeneratedVideo[]
-  videoTask?: VideoTaskProgress | null
-  referenceImagePreview?: string
   model?: string
   vendor?: ModelVendorId
   ttftMs?: number
@@ -57,24 +30,16 @@ export interface PlaygroundChatParams {
   stream: boolean
 }
 
-export interface PlaygroundVideoParams {
-  protocol: VideoProtocol
-  duration: number
-  aspectRatio: VideoAspectRatio
-  resolution: VideoResolution
-  generateAudio: boolean
-}
-
 interface PersistedPlaygroundState {
   version: 1
-  mode: PlaygroundMode
+  lastActivityAt?: number
   selectedKeyId: number | null
   selectedModelName: string
+  isCustomModel?: boolean
   systemPrompt: string
   inputText: string
   activeStyle: PlaygroundStyle
   params: PlaygroundChatParams
-  videoParams: PlaygroundVideoParams
   showSystemPrompt: boolean
   showParamsDrawer: boolean
   showAdvanced: boolean
@@ -85,33 +50,31 @@ interface PersistedPlaygroundState {
 const STORAGE_KEY_PREFIX = 'vsve_playground_session:v1:'
 const MAX_PERSISTED_MESSAGES = 40
 const MAX_INLINE_DATA_URL_CHARS = 256 * 1024 // 256 KB cap per persisted inline image
-const VIDEO_POLL_INTERVAL_MS = 3000
-const VIDEO_POLL_MAX_MS = 180_000
+const MAX_SNAPSHOT_UTF8_BYTES = 2 * 1024 * 1024 // 2 MB UTF-8 budget for sessionStorage
+const IDLE_EXPIRY_MS = 24 * 60 * 60 * 1000 // 24 hours idle expiry
 
-const trackedBlobUrls = new Set<string>()
-let activeUserScope = ''
 let hydratedScope: string | null = null
 let activeAbortController: AbortController | null = null
 let activeTaskSeq = 0
+let msgSeq = 0
 let persistTimer: ReturnType<typeof setTimeout> | null = null
+let idleExpiryTimer: ReturnType<typeof setTimeout> | null = null
+let lastActivityAt: number | null = null
 
 export interface PlaygroundSessionState {
-  mode: PlaygroundMode
   selectedKeyId: number | null
   selectedModelName: string
+  isCustomModel: boolean
   systemPrompt: string
   inputText: string
   activeStyle: PlaygroundStyle
   params: PlaygroundChatParams
-  videoParams: PlaygroundVideoParams
   showSystemPrompt: boolean
   showParamsDrawer: boolean
   showAdvanced: boolean
   scrollTop: number
   messages: ChatMessage[]
   isStreaming: boolean
-  referenceImageDataUrl: string
-  referenceImageName: string
 }
 
 function createDefaultChatParams(): PlaygroundChatParams {
@@ -123,36 +86,35 @@ function createDefaultChatParams(): PlaygroundChatParams {
   }
 }
 
-function createDefaultVideoParams(): PlaygroundVideoParams {
-  return {
-    protocol: 'auto',
-    duration: 6,
-    aspectRatio: '16:9',
-    resolution: '720p',
-    generateAudio: true,
-  }
-}
-
 const state = reactive<PlaygroundSessionState>({
-  mode: 'chat',
   selectedKeyId: null,
   selectedModelName: '',
+  isCustomModel: false,
   systemPrompt: '',
   inputText: '',
   activeStyle: 'balanced',
   params: createDefaultChatParams(),
-  videoParams: createDefaultVideoParams(),
   showSystemPrompt: false,
   showParamsDrawer: false,
   showAdvanced: true,
   scrollTop: 0,
   messages: [],
   isStreaming: false,
-  referenceImageDataUrl: '',
-  referenceImageName: '',
 })
 
 const sessionUpdateTick = ref(0)
+
+function nextMessageId(prefix: 'u' | 'a'): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}-${crypto.randomUUID()}`
+  }
+  return `${prefix}-${Date.now()}-${++msgSeq}`
+}
+
+function clampNumber(val: unknown, min: number, max: number, fallback: number): number {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return fallback
+  return Math.min(max, Math.max(min, val))
+}
 
 function getSessionStorage(): Storage | null {
   if (typeof window === 'undefined') return null
@@ -163,29 +125,19 @@ function getSessionStorage(): Storage | null {
   }
 }
 
+function scopeForUserId(userId: number | string | null | undefined): string {
+  return userId != null && String(userId).trim() !== '' ? `u_${userId}` : 'anon'
+}
+
 function storageKeyForScope(scope: string): string {
   return `${STORAGE_KEY_PREFIX}${scope || 'anon'}`
 }
 
-export function isVideoModelName(modelName: string): boolean {
-  const lower = modelName.trim().toLowerCase()
-  if (!lower) return false
-  return (
-    lower.includes('video') ||
-    lower.includes('seedance') ||
-    lower.includes('sora') ||
-    lower.includes('veo') ||
-    lower.includes('kling')
-  )
-}
-
-export function resolveVideoProtocol(modelName: string, preference: VideoProtocol): 'grok' | 'seedance' {
-  if (preference === 'grok' || preference === 'seedance') return preference
-  const lower = modelName.trim().toLowerCase()
-  if (lower.includes('seedance') || lower.includes('doubao') || lower.startsWith('ep-')) {
-    return 'seedance'
+function utf8ByteLength(text: string): number {
+  if (typeof TextEncoder !== 'undefined') {
+    return new TextEncoder().encode(text).length
   }
-  return 'grok'
+  return text.length * 2
 }
 
 export function isSafeMediaUrl(url: string): boolean {
@@ -197,26 +149,6 @@ export function isSafeMediaUrl(url: string): boolean {
   )
 }
 
-export function isSafeVideoUrl(url: string): boolean {
-  const trimmed = url.trim()
-  return (
-    /^https?:\/\//i.test(trimmed) ||
-    /^blob:/i.test(trimmed) ||
-    /^data:video\/(?:mp4|webm|quicktime|ogg);base64,/i.test(trimmed)
-  )
-}
-
-function revokeTrackedBlobs() {
-  for (const url of trackedBlobUrls) {
-    try {
-      URL.revokeObjectURL(url)
-    } catch {
-      // ignore
-    }
-  }
-  trackedBlobUrls.clear()
-}
-
 function sanitizeMessageForStorage(msg: ChatMessage): ChatMessage {
   const images = msg.images
     ?.filter((img) => {
@@ -226,68 +158,172 @@ function sanitizeMessageForStorage(msg: ChatMessage): ChatMessage {
     })
     .map((img) => ({ url: img.url, alt: img.alt }))
 
-  const videos = msg.videos
-    ?.filter((vid) => {
-      if (!vid?.url || vid.url.startsWith('blob:') || vid.isBlobUrl) return false
-      if (vid.url.startsWith('data:')) return false
-      return isSafeVideoUrl(vid.url)
-    })
-    .map((vid) => ({
-      url: vid.url,
-      mimeType: vid.mimeType,
-      requestId: vid.requestId,
-      protocol: vid.protocol,
-      duration: vid.duration,
-      resolution: vid.resolution,
-      aspectRatio: vid.aspectRatio,
-    }))
-
   return {
     id: msg.id,
     role: msg.role,
-    mode: msg.mode,
-    content: msg.content,
+    content: typeof msg.content === 'string' ? msg.content : '',
     images: images && images.length > 0 ? images : undefined,
-    videos: videos && videos.length > 0 ? videos : undefined,
-    videoTask: msg.streaming ? null : msg.videoTask ?? null,
-    model: msg.model,
+    model: typeof msg.model === 'string' ? msg.model : undefined,
     vendor: msg.vendor,
-    ttftMs: msg.ttftMs,
-    latencyMs: msg.latencyMs,
-    totalTokens: msg.totalTokens,
+    ttftMs: typeof msg.ttftMs === 'number' && Number.isFinite(msg.ttftMs) ? msg.ttftMs : undefined,
+    latencyMs:
+      typeof msg.latencyMs === 'number' && Number.isFinite(msg.latencyMs)
+        ? msg.latencyMs
+        : undefined,
+    totalTokens:
+      typeof msg.totalTokens === 'number' && Number.isFinite(msg.totalTokens)
+        ? msg.totalTokens
+        : undefined,
     // On a full page reload, an in-flight stream can no longer be resumed.
     streaming: false,
-    error: msg.error,
+    error: Boolean(msg.error) || undefined,
   }
 }
 
-export function persistPlaygroundSessionNow() {
+function clearIdleExpiryTimer() {
+  if (idleExpiryTimer !== null) {
+    clearTimeout(idleExpiryTimer)
+    idleExpiryTimer = null
+  }
+}
+
+function clearPersistTimer() {
   if (persistTimer !== null) {
     clearTimeout(persistTimer)
     persistTimer = null
   }
+}
+
+function removeStoredScope(scope: string | null) {
+  if (!scope) return
   const store = getSessionStorage()
-  if (!store || !hydratedScope) return
+  if (!store) return
   try {
+    store.removeItem(storageKeyForScope(scope))
+  } catch {
+    // ignore
+  }
+}
+
+function expireIdleContent() {
+  clearIdleExpiryTimer()
+  clearPersistTimer()
+  lastActivityAt = null
+  state.messages.splice(0, state.messages.length)
+  state.inputText = ''
+  state.systemPrompt = ''
+  state.scrollTop = 0
+  removeStoredScope(hydratedScope)
+  sessionUpdateTick.value += 1
+}
+
+function isIdleExpired(now = Date.now()): boolean {
+  return lastActivityAt !== null && now - lastActivityAt >= IDLE_EXPIRY_MS
+}
+
+function scheduleIdleExpiryTimer() {
+  clearIdleExpiryTimer()
+  if (lastActivityAt === null || state.isStreaming) return
+  const remaining = Math.max(0, lastActivityAt + IDLE_EXPIRY_MS - Date.now())
+  idleExpiryTimer = setTimeout(() => {
+    idleExpiryTimer = null
+    checkPlaygroundIdleExpiry()
+  }, remaining)
+}
+
+export function checkPlaygroundIdleExpiry(): boolean {
+  if (state.isStreaming) return false
+  if (isIdleExpired()) {
+    expireIdleContent()
+    return true
+  }
+  scheduleIdleExpiryTimer()
+  return false
+}
+
+export function recordPlaygroundActivity() {
+  if (isIdleExpired() && !state.isStreaming) {
+    expireIdleContent()
+  }
+  lastActivityAt = Date.now()
+  scheduleIdleExpiryTimer()
+  schedulePersistPlaygroundSession()
+}
+
+function buildBoundedSerializedPayload(): { serialized: string; bytes: number } {
+  const sanitizedMessages = state.messages
+    .slice(-MAX_PERSISTED_MESSAGES)
+    .map(sanitizeMessageForStorage)
+
+  const encodeFrom = (start: number): { serialized: string; bytes: number } => {
     const payload: PersistedPlaygroundState = {
       version: 1,
-      mode: state.mode,
+      lastActivityAt: lastActivityAt ?? Date.now(),
       selectedKeyId: state.selectedKeyId,
       selectedModelName: state.selectedModelName,
+      isCustomModel: state.isCustomModel || undefined,
       systemPrompt: state.systemPrompt,
       inputText: state.inputText,
       activeStyle: state.activeStyle,
       params: { ...state.params },
-      videoParams: { ...state.videoParams },
       showSystemPrompt: state.showSystemPrompt,
       showParamsDrawer: state.showParamsDrawer,
       showAdvanced: state.showAdvanced,
       scrollTop: state.scrollTop,
-      messages: state.messages.slice(-MAX_PERSISTED_MESSAGES).map(sanitizeMessageForStorage),
+      messages: sanitizedMessages.slice(start),
     }
-    store.setItem(storageKeyForScope(hydratedScope), JSON.stringify(payload))
+    const serialized = JSON.stringify(payload)
+    return { serialized, bytes: utf8ByteLength(serialized) }
+  }
+
+  const full = encodeFrom(0)
+  if (full.bytes <= MAX_SNAPSHOT_UTF8_BYTES || sanitizedMessages.length === 0) {
+    return full
+  }
+
+  let lo = 1
+  let hi = sanitizedMessages.length
+  let best = encodeFrom(sanitizedMessages.length)
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1
+    const candidate = encodeFrom(mid)
+    if (candidate.bytes <= MAX_SNAPSHOT_UTF8_BYTES) {
+      best = candidate
+      hi = mid - 1
+    } else {
+      lo = mid + 1
+    }
+  }
+  return best
+}
+
+export function persistPlaygroundSessionNow() {
+  clearPersistTimer()
+  const store = getSessionStorage()
+  if (!store || !hydratedScope) return
+  if (!state.isStreaming && isIdleExpired()) {
+    expireIdleContent()
+    return
+  }
+  // Do not let passive reactive watchers resurrect a snapshot after idle expiry
+  if (!state.isStreaming && lastActivityAt === null) {
+    return
+  }
+  const key = storageKeyForScope(hydratedScope)
+  try {
+    const { serialized, bytes } = buildBoundedSerializedPayload()
+    if (bytes > MAX_SNAPSHOT_UTF8_BYTES) {
+      store.removeItem(key)
+      return
+    }
+    store.setItem(key, serialized)
   } catch {
-    // QuotaExceededError or private mode: degrade gracefully without breaking in-memory state
+    // QuotaExceededError or private mode: remove stale snapshot so old drafts do not resurrect
+    try {
+      store.removeItem(key)
+    } catch {
+      // ignore
+    }
   }
 }
 
@@ -309,72 +345,68 @@ export function stopPlaygroundGeneration() {
   for (const msg of state.messages) {
     if (msg.streaming) {
       msg.streaming = false
-      if (msg.videoTask) {
-        msg.videoTask = { ...msg.videoTask, status: 'cancelled' }
-      }
     }
+  }
+  if (lastActivityAt !== null) {
+    scheduleIdleExpiryTimer()
   }
   persistPlaygroundSessionNow()
 }
 
 export function clearPlaygroundConversation() {
   stopPlaygroundGeneration()
-  revokeTrackedBlobs()
   state.messages.splice(0, state.messages.length)
   state.scrollTop = 0
   sessionUpdateTick.value += 1
   persistPlaygroundSessionNow()
 }
 
-export function clearReferenceImage() {
-  state.referenceImageDataUrl = ''
-  state.referenceImageName = ''
-}
-
-export function resetPlaygroundSession(options?: { clearStorage?: boolean }) {
-  stopPlaygroundGeneration()
-  revokeTrackedBlobs()
+export function resetPlaygroundSession(options?: {
+  clearStorage?: boolean
+  userId?: number | string | null
+}) {
+  clearIdleExpiryTimer()
+  clearPersistTimer()
+  activeTaskSeq += 1
+  if (activeAbortController) {
+    activeAbortController.abort()
+    activeAbortController = null
+  }
   const prevScope = hydratedScope
-  state.mode = 'chat'
   state.selectedKeyId = null
   state.selectedModelName = ''
+  state.isCustomModel = false
   state.systemPrompt = ''
   state.inputText = ''
   state.activeStyle = 'balanced'
   Object.assign(state.params, createDefaultChatParams())
-  Object.assign(state.videoParams, createDefaultVideoParams())
   state.showSystemPrompt = false
   state.showParamsDrawer = false
   state.showAdvanced = true
   state.scrollTop = 0
   state.messages.splice(0, state.messages.length)
   state.isStreaming = false
-  state.referenceImageDataUrl = ''
-  state.referenceImageName = ''
-  activeUserScope = ''
+  lastActivityAt = null
   hydratedScope = null
+
   if (options?.clearStorage !== false) {
-    const store = getSessionStorage()
-    if (store && prevScope) {
-      try {
-        store.removeItem(storageKeyForScope(prevScope))
-      } catch {
-        // ignore
-      }
+    if (options?.userId !== undefined && options.userId !== null && String(options.userId).trim() !== '') {
+      removeStoredScope(scopeForUserId(options.userId))
     }
+    removeStoredScope(prevScope)
   }
 }
 
 export function hydratePlaygroundSessionForUser(userId: number | string | null | undefined) {
-  const nextScope = userId != null && String(userId).trim() !== '' ? `u_${userId}` : 'anon'
+  const nextScope = scopeForUserId(userId)
 
   // Switching to a different user: abort active tasks & clear previous user's in-memory session
   if (hydratedScope !== null && hydratedScope !== nextScope) {
     resetPlaygroundSession({ clearStorage: false })
   }
 
-  activeUserScope = nextScope
   if (hydratedScope === nextScope) {
+    checkPlaygroundIdleExpiry()
     return
   }
   hydratedScope = nextScope
@@ -383,47 +415,52 @@ export function hydratePlaygroundSessionForUser(userId: number | string | null |
   if (!store) return
   try {
     const raw = store.getItem(storageKeyForScope(nextScope))
-    if (!raw) return
+    if (!raw) {
+      lastActivityAt = Date.now()
+      scheduleIdleExpiryTimer()
+      return
+    }
     const parsed = JSON.parse(raw) as Partial<PersistedPlaygroundState>
     if (!parsed || parsed.version !== 1) return
 
-    if (parsed.mode === 'chat' || parsed.mode === 'video') state.mode = parsed.mode
+    const now = Date.now()
+    let migratedLegacyTimestamp = false
+    if (typeof parsed.lastActivityAt === 'number' && Number.isFinite(parsed.lastActivityAt)) {
+      if (now - parsed.lastActivityAt >= IDLE_EXPIRY_MS) {
+        removeStoredScope(nextScope)
+        lastActivityAt = null
+        clearIdleExpiryTimer()
+        return
+      }
+      lastActivityAt = parsed.lastActivityAt
+    } else {
+      // Legacy snapshot without lastActivityAt: migrate once without dropping conversation
+      lastActivityAt = now
+      migratedLegacyTimestamp = true
+    }
+
     if (typeof parsed.selectedKeyId === 'number' && Number.isSafeInteger(parsed.selectedKeyId)) {
       state.selectedKeyId = parsed.selectedKeyId
     }
     if (typeof parsed.selectedModelName === 'string') {
       state.selectedModelName = parsed.selectedModelName
     }
+    state.isCustomModel = Boolean(parsed.isCustomModel)
     if (typeof parsed.systemPrompt === 'string') state.systemPrompt = parsed.systemPrompt
     if (typeof parsed.inputText === 'string') state.inputText = parsed.inputText
     if (parsed.activeStyle === 'strict' || parsed.activeStyle === 'balanced' || parsed.activeStyle === 'creative') {
       state.activeStyle = parsed.activeStyle
     }
     if (parsed.params && typeof parsed.params === 'object') {
-      if (typeof parsed.params.temperature === 'number') state.params.temperature = parsed.params.temperature
-      if (typeof parsed.params.topP === 'number') state.params.topP = parsed.params.topP
-      if (typeof parsed.params.maxTokens === 'number') state.params.maxTokens = parsed.params.maxTokens
+      state.params.temperature = clampNumber(parsed.params.temperature, 0, 2, 0.7)
+      state.params.topP = clampNumber(parsed.params.topP, 0, 1, 1.0)
+      state.params.maxTokens = Math.round(clampNumber(parsed.params.maxTokens, 128, 8192, 2048))
       if (typeof parsed.params.stream === 'boolean') state.params.stream = parsed.params.stream
-    }
-    if (parsed.videoParams && typeof parsed.videoParams === 'object') {
-      if (parsed.videoParams.protocol === 'auto' || parsed.videoParams.protocol === 'grok' || parsed.videoParams.protocol === 'seedance') {
-        state.videoParams.protocol = parsed.videoParams.protocol
-      }
-      if (typeof parsed.videoParams.duration === 'number') state.videoParams.duration = parsed.videoParams.duration
-      if (parsed.videoParams.aspectRatio === '16:9' || parsed.videoParams.aspectRatio === '9:16' || parsed.videoParams.aspectRatio === '1:1') {
-        state.videoParams.aspectRatio = parsed.videoParams.aspectRatio
-      }
-      if (parsed.videoParams.resolution === '480p' || parsed.videoParams.resolution === '720p' || parsed.videoParams.resolution === '1080p') {
-        state.videoParams.resolution = parsed.videoParams.resolution
-      }
-      if (typeof parsed.videoParams.generateAudio === 'boolean') {
-        state.videoParams.generateAudio = parsed.videoParams.generateAudio
-      }
     }
     if (typeof parsed.showSystemPrompt === 'boolean') state.showSystemPrompt = parsed.showSystemPrompt
     if (typeof parsed.showParamsDrawer === 'boolean') state.showParamsDrawer = parsed.showParamsDrawer
     if (typeof parsed.showAdvanced === 'boolean') state.showAdvanced = parsed.showAdvanced
-    if (typeof parsed.scrollTop === 'number' && parsed.scrollTop >= 0) state.scrollTop = parsed.scrollTop
+    state.scrollTop = clampNumber(parsed.scrollTop, 0, 1_000_000, 0)
     if (Array.isArray(parsed.messages)) {
       state.messages.splice(
         0,
@@ -431,8 +468,13 @@ export function hydratePlaygroundSessionForUser(userId: number | string | null |
         ...parsed.messages
           .filter((m): m is ChatMessage => Boolean(m && typeof m.id === 'string' && (m.role === 'user' || m.role === 'assistant')))
           .slice(-MAX_PERSISTED_MESSAGES)
-          .map((m) => reactive({ ...m, streaming: false }))
+          .map((m) => reactive(sanitizeMessageForStorage(m)))
       )
+    }
+
+    scheduleIdleExpiryTimer()
+    if (migratedLegacyTimestamp) {
+      persistPlaygroundSessionNow()
     }
   } catch {
     // Corrupt JSON: ignore cleanly
@@ -527,66 +569,6 @@ async function parseErrorMessage(res: Response): Promise<string> {
   return message
 }
 
-function abortableDelay(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal.aborted) {
-      reject(new DOMException('Aborted', 'AbortError'))
-      return
-    }
-    const timer = setTimeout(() => {
-      signal.removeEventListener('abort', onAbort)
-      resolve()
-    }, ms)
-    const onAbort = () => {
-      clearTimeout(timer)
-      reject(new DOMException('Aborted', 'AbortError'))
-    }
-    signal.addEventListener('abort', onAbort, { once: true })
-  })
-}
-
-function firstNonEmptyString(...values: unknown[]): string {
-  for (const val of values) {
-    if (typeof val === 'string' && val.trim()) return val.trim()
-  }
-  return ''
-}
-
-function extractSeedanceVideoUrl(payload: Record<string, unknown>): string {
-  const content = payload.content
-  if (content && typeof content === 'object' && !Array.isArray(content)) {
-    const rec = content as Record<string, unknown>
-    const found = firstNonEmptyString(rec.video_url, rec.url, rec.download_url)
-    if (found) return found
-  }
-  if (Array.isArray(content)) {
-    for (const part of content) {
-      if (part && typeof part === 'object') {
-        const rec = part as Record<string, unknown>
-        const found = firstNonEmptyString(rec.video_url, rec.url)
-        if (found) return found
-      }
-    }
-  }
-  const output = payload.output as Record<string, unknown> | undefined
-  return firstNonEmptyString(
-    payload.video_url,
-    payload.url,
-    output?.video_url,
-    output?.url
-  )
-}
-
-function extractGrokVideoUrl(payload: Record<string, unknown>): string {
-  const video = payload.video as Record<string, unknown> | undefined
-  return firstNonEmptyString(
-    video?.url,
-    payload.url,
-    payload.video_url,
-    payload.download_url
-  )
-}
-
 export interface SendChatOptions {
   apiKey: string
   model: string
@@ -594,7 +576,6 @@ export interface SendChatOptions {
   prompt: string
   requestFailedLabel: string
   skipAppendUserMessage?: boolean
-  onProgress?: () => void
 }
 
 export async function runPlaygroundChat(options: SendChatOptions): Promise<void> {
@@ -603,28 +584,29 @@ export async function runPlaygroundChat(options: SendChatOptions): Promise<void>
   const prompt = options.prompt.trim()
   if (!prompt || !options.apiKey || !options.model) return
 
+  lastActivityAt = Date.now()
+  clearIdleExpiryTimer()
+
   if (!options.skipAppendUserMessage) {
     state.messages.push(
       reactive<ChatMessage>({
-        id: `u-${Date.now()}`,
+        id: nextMessageId('u'),
         role: 'user',
-        mode: 'chat',
         content: prompt,
       })
     )
   }
 
   const assistantMsg = reactive<ChatMessage>({
-    id: `a-${Date.now() + 1}`,
+    id: nextMessageId('a'),
     role: 'assistant',
-    mode: 'chat',
     content: '',
     model: options.model,
     vendor: options.vendor,
     streaming: true,
   })
   state.messages.push(assistantMsg)
-  options.onProgress?.()
+  sessionUpdateTick.value += 1
   schedulePersistPlaygroundSession()
 
   const requestMessages: Array<{ role: string; content: string }> = []
@@ -632,7 +614,7 @@ export async function runPlaygroundChat(options: SendChatOptions): Promise<void>
     requestMessages.push({ role: 'system', content: state.systemPrompt.trim() })
   }
   for (const m of state.messages.slice(0, -1)) {
-    if (!m.error && m.mode !== 'video' && m.content) {
+    if (!m.error && m.content) {
       requestMessages.push({ role: m.role, content: m.content })
     }
   }
@@ -673,22 +655,43 @@ export async function runPlaygroundChat(options: SendChatOptions): Promise<void>
     const mime = res.headers?.get('content-type')?.split(';')[0].trim().toLowerCase()
     const isSSE = mime === 'text/event-stream' || (stream && mime !== 'application/json')
     if (isSSE && res.body) {
-      await consumeSSE(res.body, (chunk) => {
-        if (controller.signal.aborted || taskSeq !== activeTaskSeq) return
-        const deltaObj = chunk?.choices?.[0]?.delta
-        const textDelta = extractMultimodalContent(deltaObj?.content, assistantMsg)
-        if (textDelta) {
-          if (!firstChunkCaptured) {
-            firstChunkCaptured = true
-            assistantMsg.ttftMs = Math.round(performance.now() - startedAt)
-          }
-          assistantMsg.content += textDelta
+      let pendingText = ''
+      let flushQueued = false
+      const flushPending = () => {
+        flushQueued = false
+        if (!pendingText || controller.signal.aborted || taskSeq !== activeTaskSeq) {
+          pendingText = ''
+          return
         }
-        if (deltaObj?.images) extractImagesArray(deltaObj.images, assistantMsg)
-        if (chunk?.usage?.total_tokens != null) assistantMsg.totalTokens = chunk.usage.total_tokens
+        assistantMsg.content += pendingText
+        pendingText = ''
         sessionUpdateTick.value += 1
-        options.onProgress?.()
-      })
+      }
+      try {
+        await consumeSSE(res.body, (chunk) => {
+          if (controller.signal.aborted || taskSeq !== activeTaskSeq) return
+          const deltaObj = chunk?.choices?.[0]?.delta
+          const textDelta = extractMultimodalContent(deltaObj?.content, assistantMsg)
+          if (textDelta) {
+            if (!firstChunkCaptured) {
+              firstChunkCaptured = true
+              assistantMsg.ttftMs = Math.round(performance.now() - startedAt)
+            }
+            pendingText += textDelta
+            if (!flushQueued) {
+              flushQueued = true
+              queueMicrotask(flushPending)
+            }
+          }
+          if (deltaObj?.images) {
+            extractImagesArray(deltaObj.images, assistantMsg)
+            sessionUpdateTick.value += 1
+          }
+          if (chunk?.usage?.total_tokens != null) assistantMsg.totalTokens = chunk.usage.total_tokens
+        })
+      } finally {
+        flushPending()
+      }
     } else {
       const json = await res.json()
       throwResponseError(json)
@@ -719,298 +722,12 @@ export async function runPlaygroundChat(options: SendChatOptions): Promise<void>
       state.isStreaming = false
       activeAbortController = null
     }
-    sessionUpdateTick.value += 1
-    options.onProgress?.()
-    persistPlaygroundSessionNow()
-  }
-}
-
-export interface SendVideoOptions {
-  apiKey: string
-  model: string
-  vendor: ModelVendorId
-  prompt: string
-  referenceImageDataUrl?: string
-  requestFailedLabel: string
-  videoTimeoutLabel: string
-  pollIntervalMs?: number
-  maxWaitMs?: number
-  onProgress?: () => void
-}
-
-export async function runPlaygroundVideo(options: SendVideoOptions): Promise<void> {
-  if (state.isStreaming) return
-
-  const prompt = options.prompt.trim()
-  if (!prompt || !options.apiKey || !options.model) return
-
-  const protocol = resolveVideoProtocol(options.model, state.videoParams.protocol)
-  const duration = state.videoParams.duration
-  const aspectRatio = state.videoParams.aspectRatio
-  const resolution = state.videoParams.resolution
-  const generateAudio = state.videoParams.generateAudio
-
-  state.messages.push(
-    reactive<ChatMessage>({
-      id: `u-${Date.now()}`,
-      role: 'user',
-      mode: 'video',
-      content: prompt,
-      referenceImagePreview: options.referenceImageDataUrl || undefined,
-    })
-  )
-
-  const startedAt = performance.now()
-  const assistantMsg = reactive<ChatMessage>({
-    id: `a-${Date.now() + 1}`,
-    role: 'assistant',
-    mode: 'video',
-    content: '',
-    model: options.model,
-    vendor: options.vendor,
-    streaming: true,
-    videoTask: {
-      protocol,
-      status: 'submitting',
-      progress: null,
-      startedAt: Date.now(),
-    },
-  })
-  state.messages.push(assistantMsg)
-  options.onProgress?.()
-  schedulePersistPlaygroundSession()
-
-  state.isStreaming = true
-  const controller = new AbortController()
-  const taskSeq = ++activeTaskSeq
-  activeAbortController = controller
-  const pollIntervalMs = options.pollIntervalMs ?? VIDEO_POLL_INTERVAL_MS
-  const maxWaitMs = options.maxWaitMs ?? VIDEO_POLL_MAX_MS
-
-  try {
-    // 1. Submit video generation task
-    const submitUrl =
-      protocol === 'seedance'
-        ? '/api/v3/contents/generations/tasks'
-        : '/v1/videos/generations'
-
-    let submitBody: Record<string, unknown>
-    if (protocol === 'seedance') {
-      const contentItems: Array<Record<string, unknown>> = [{ type: 'text', text: prompt }]
-      if (options.referenceImageDataUrl) {
-        contentItems.push({
-          type: 'image_url',
-          image_url: { url: options.referenceImageDataUrl },
-        })
-      }
-      submitBody = {
-        model: options.model,
-        content: contentItems,
-        duration,
-        resolution,
-        ratio: aspectRatio,
-        generate_audio: generateAudio,
-      }
-    } else {
-      submitBody = {
-        model: options.model,
-        prompt,
-        duration,
-        aspect_ratio: aspectRatio,
-        resolution,
-      }
-      if (options.referenceImageDataUrl) {
-        submitBody.image = { url: options.referenceImageDataUrl }
-      }
-    }
-
-    const createRes = await fetch(submitUrl, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${options.apiKey}`,
-      },
-      body: JSON.stringify(submitBody),
-      signal: controller.signal,
-    })
-
-    if (!createRes.ok) {
-      const message = await parseErrorMessage(createRes)
-      assistantMsg.content = `${options.requestFailedLabel}: ${message}`
-      assistantMsg.error = true
-      assistantMsg.videoTask = null
-      return
-    }
-
-    const createJson = (await createRes.json()) as Record<string, unknown>
-    const requestId = firstNonEmptyString(createJson.request_id, createJson.id)
-    if (!requestId) {
-      // Some gateways return immediate video URL synchronously
-      const immediateUrl =
-        protocol === 'seedance'
-          ? extractSeedanceVideoUrl(createJson)
-          : extractGrokVideoUrl(createJson)
-      if (immediateUrl && isSafeVideoUrl(immediateUrl)) {
-        assistantMsg.videos = [
-          {
-            url: immediateUrl,
-            mimeType: 'video/mp4',
-            protocol,
-            duration,
-            resolution,
-            aspectRatio,
-          },
-        ]
-        assistantMsg.videoTask = null
-        return
-      }
-      assistantMsg.content = `${options.requestFailedLabel}: missing task id in response`
-      assistantMsg.error = true
-      assistantMsg.videoTask = null
-      return
-    }
-
-    assistantMsg.videoTask = {
-      requestId,
-      protocol,
-      status: 'queued',
-      progress: 0,
-      startedAt: Date.now(),
-    }
-    sessionUpdateTick.value += 1
-    options.onProgress?.()
-
-    // 2. Poll task status until terminal state
-    const statusUrl =
-      protocol === 'seedance'
-        ? `/api/v3/contents/generations/tasks/${encodeURIComponent(requestId)}`
-        : `/v1/videos/generations/${encodeURIComponent(requestId)}`
-
-    const deadline = Date.now() + maxWaitMs
-    while (Date.now() < deadline) {
-      if (controller.signal.aborted || taskSeq !== activeTaskSeq) return
-      await abortableDelay(pollIntervalMs, controller.signal)
-      if (controller.signal.aborted || taskSeq !== activeTaskSeq) return
-
-      const statusRes = await fetch(statusUrl, {
-        method: 'GET',
-        headers: {
-          Authorization: `Bearer ${options.apiKey}`,
-        },
-        signal: controller.signal,
-      })
-
-      if (!statusRes.ok) {
-        const message = await parseErrorMessage(statusRes)
-        assistantMsg.content = `${options.requestFailedLabel}: ${message}`
-        assistantMsg.error = true
-        assistantMsg.videoTask = null
-        return
-      }
-
-      const statusJson = (await statusRes.json()) as Record<string, unknown>
-      const rawStatus = firstNonEmptyString(statusJson.status, 'processing').toLowerCase()
-      const progressNum =
-        typeof statusJson.progress === 'number' && Number.isFinite(statusJson.progress)
-          ? statusJson.progress
-          : null
-
-      assistantMsg.videoTask = {
-        requestId,
-        protocol,
-        status: rawStatus,
-        progress: progressNum,
-        startedAt: assistantMsg.videoTask?.startedAt ?? Date.now(),
-      }
+    if (taskSeq === activeTaskSeq && hydratedScope !== null) {
+      lastActivityAt = Date.now()
+      scheduleIdleExpiryTimer()
       sessionUpdateTick.value += 1
-
-      if (rawStatus === 'done' || rawStatus === 'completed' || rawStatus === 'succeeded' || rawStatus === 'success') {
-        const usage = statusJson.usage as Record<string, unknown> | undefined
-        const tokens =
-          typeof usage?.total_tokens === 'number'
-            ? usage.total_tokens
-            : typeof usage?.completion_tokens === 'number'
-              ? usage.completion_tokens
-              : undefined
-        if (tokens != null) assistantMsg.totalTokens = tokens
-
-        let finalVideoUrl =
-          protocol === 'seedance'
-            ? extractSeedanceVideoUrl(statusJson)
-            : extractGrokVideoUrl(statusJson)
-        let isBlobUrl = false
-
-        // Grok video may require Bearer-authenticated /content proxy download
-        if (!finalVideoUrl && protocol === 'grok') {
-          const contentRes = await fetch(
-            `/v1/videos/generations/${encodeURIComponent(requestId)}/content`,
-            {
-              method: 'GET',
-              headers: {
-                Authorization: `Bearer ${options.apiKey}`,
-              },
-              signal: controller.signal,
-            }
-          )
-          if (contentRes.ok) {
-            const blob = await contentRes.blob()
-            finalVideoUrl = URL.createObjectURL(blob)
-            trackedBlobUrls.add(finalVideoUrl)
-            isBlobUrl = true
-          }
-        }
-
-        if (finalVideoUrl && isSafeVideoUrl(finalVideoUrl)) {
-          assistantMsg.videos = [
-            {
-              url: finalVideoUrl,
-              mimeType: 'video/mp4',
-              requestId,
-              protocol,
-              duration,
-              resolution,
-              aspectRatio,
-              isBlobUrl,
-            },
-          ]
-          assistantMsg.videoTask = null
-        } else {
-          assistantMsg.content = `${options.requestFailedLabel}: video finished but no playable URL returned (task ${requestId})`
-          assistantMsg.error = true
-          assistantMsg.videoTask = null
-        }
-        return
-      }
-
-      if (rawStatus === 'failed' || rawStatus === 'error' || rawStatus === 'cancelled' || rawStatus === 'canceled' || rawStatus === 'expired') {
-        const errObj = statusJson.error as Record<string, unknown> | undefined
-        const reason = firstNonEmptyString(errObj?.message, statusJson.message, rawStatus)
-        assistantMsg.content = `${options.requestFailedLabel}: ${reason}`
-        assistantMsg.error = true
-        assistantMsg.videoTask = null
-        return
-      }
+      persistPlaygroundSessionNow()
     }
-
-    assistantMsg.content = `${options.videoTimeoutLabel} (ID: ${requestId})`
-    assistantMsg.error = true
-    assistantMsg.videoTask = null
-  } catch (err: unknown) {
-    if (!controller.signal.aborted && (err as { name?: string })?.name !== 'AbortError') {
-      assistantMsg.content = `${options.requestFailedLabel}: ${(err as Error)?.message || 'Network error'}`
-      assistantMsg.error = true
-      assistantMsg.videoTask = null
-    }
-  } finally {
-    assistantMsg.streaming = false
-    assistantMsg.latencyMs = Math.round(performance.now() - startedAt)
-    if (activeAbortController === controller) {
-      state.isStreaming = false
-      activeAbortController = null
-    }
-    sessionUpdateTick.value += 1
-    options.onProgress?.()
-    persistPlaygroundSessionNow()
   }
 }
 
@@ -1018,15 +735,15 @@ export function usePlaygroundSession() {
   return {
     state,
     sessionUpdateTick,
-    activeUserScope: () => activeUserScope,
+    activeUserScope: () => hydratedScope ?? '',
     hydrateForUser: hydratePlaygroundSessionForUser,
     persistNow: persistPlaygroundSessionNow,
     schedulePersist: schedulePersistPlaygroundSession,
+    recordActivity: recordPlaygroundActivity,
+    checkIdleExpiry: checkPlaygroundIdleExpiry,
     stopGeneration: stopPlaygroundGeneration,
     clearConversation: clearPlaygroundConversation,
-    clearReferenceImage,
     resetSession: resetPlaygroundSession,
     runChat: runPlaygroundChat,
-    runVideo: runPlaygroundVideo,
   }
 }

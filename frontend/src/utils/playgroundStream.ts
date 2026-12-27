@@ -21,16 +21,26 @@ export async function consumeSSE(body: ReadableStream<Uint8Array>, onChunk: (chu
   let lineSize = 0
   let previousCR = false
   let data: string[] = []
+  let eventName = ''
   let eventSize = 0
   let finished = false
   const dispatch = () => {
     const payload = data.join('\n')
+    const currentEvent = eventName
     data = []
+    eventName = ''
     eventSize = 0
     if (!payload) return
     if (payload.trim() === '[DONE]') { finished = true; return }
     let chunk: CompletionChunk
-    try { chunk = JSON.parse(payload) } catch { return } // Ignore non-JSON keepalives.
+    try {
+      chunk = JSON.parse(payload)
+    } catch {
+      if (currentEvent === 'error') {
+        throw new Error(payload.trim().slice(0, 240) || 'Stream error')
+      }
+      return // Ignore non-JSON keepalives.
+    }
     throwResponseError(chunk)
     onChunk(chunk)
   }
@@ -38,7 +48,8 @@ export async function consumeSSE(body: ReadableStream<Uint8Array>, onChunk: (chu
     if (!value) { dispatch(); return }
     eventSize += value.length
     if (eventSize > MAX_EVENT_CHARS) throw new Error('SSE event is too large')
-    if (value.startsWith('data:')) data.push(value.slice(5).replace(/^ /, ''))
+    if (value.startsWith('event:')) eventName = value.slice(6).trim().toLowerCase()
+    else if (value.startsWith('data:')) data.push(value.slice(5).replace(/^ /, ''))
   }
   try {
     while (!finished) {

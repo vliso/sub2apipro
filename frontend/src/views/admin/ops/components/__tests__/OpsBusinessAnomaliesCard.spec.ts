@@ -79,6 +79,21 @@ describe('OpsBusinessAnomaliesCard', () => {
     })
   })
 
+  it('ignores a stale refresh even when the old request ignores cancellation', async () => {
+    let finish!: (result: unknown) => void
+    getBusinessAnomaliesMock.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+      .mockRejectedValueOnce(new Error('latest error'))
+    const wrapper = mount(OpsBusinessAnomaliesCard, { global: { stubs: { Icon: true } } })
+    await wrapper.setProps({ refreshToken: 2 })
+    await flushPromises()
+    expect(wrapper.text()).toContain('latest error')
+    finish({ p0_count: 1, p1_count: 0, items: [{ code: 'old', active: true, severity: 'P0', detail: 'stale result' }] })
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('stale result')
+    expect(wrapper.text()).toContain('latest error')
+    wrapper.unmount()
+  })
+
   it('shows error state and retries successfully', async () => {
     getBusinessAnomaliesMock.mockRejectedValueOnce(new Error('db timeout'))
 

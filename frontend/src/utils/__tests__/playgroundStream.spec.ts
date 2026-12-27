@@ -42,4 +42,10 @@ describe('Playground SSE', () => {
   it('bounds an unterminated event', async () => {
     await expect(consumeSSE(stream('data: ' + 'x'.repeat(8 * 1024 * 1024)), vi.fn())).rejects.toThrow('SSE event is too large')
   })
+
+  it('throws on non-JSON event: error payloads instead of silently dropping them', async () => {
+    const body = stream('event: error\ndata: upstream gateway timeout\n\n')
+    await expect(consumeSSE(body, vi.fn())).rejects.toThrow('upstream gateway timeout')
+    expect(body.locked).toBe(false)
+  })
 })

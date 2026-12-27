@@ -550,6 +550,30 @@ describe('API Client', () => {
       expect(localStorage.getItem('auth_user')).toBe(JSON.stringify({ id: 8 }))
       expect(window.location.pathname).toBe('/')
     })
+
+    it('401 清除登录态时同步清理 Playground 会话且不把公开门户页用户强踢去登录页', async () => {
+      window.history.replaceState({}, '', '/pricing')
+      localStorage.setItem('auth_token', 'expired-token')
+      localStorage.setItem('auth_user', JSON.stringify({ id: 42 }))
+      sessionStorage.setItem('vsve_playground_session:v1:u_42', '{"version":1}')
+
+      apiClient.defaults.adapter = vi.fn().mockRejectedValueOnce({
+        response: {
+          status: 401,
+          data: { code: 'TOKEN_EXPIRED', message: 'Token expired' },
+        },
+        config: {
+          url: '/auth/me',
+          headers: { Authorization: 'Bearer expired-token' },
+        },
+        code: 'ERR_BAD_REQUEST',
+      })
+
+      await expect(apiClient.get('/auth/me')).rejects.toMatchObject({ status: 401 })
+      expect(localStorage.getItem('auth_token')).toBeNull()
+      expect(sessionStorage.getItem('vsve_playground_session:v1:u_42')).toBeNull()
+      expect(window.location.pathname).toBe('/pricing')
+    })
   })
 
   // --- 网络错误 ---

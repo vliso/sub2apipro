@@ -40,9 +40,14 @@
 - **API 密钥与 CC Switch 导入**：`backend/migrations/258_api_key_notes.sql`、`frontend/src/views/user/KeysView.vue`、`frontend/src/components/keys/ApiKeyFormModal.vue`、`frontend/src/components/keys/ApiKeyGroupPicker.vue`、`frontend/src/components/keys/ModelCombobox.vue`、`frontend/src/components/keys/CcSwitchImportModal.vue`、`frontend/src/utils/ccswitchImport.ts`
   - API Key 支持 Ent 原生 `notes` 备注字段、创建/编辑分层表单（非 USD 编辑采用脏标记保留精确 USD 限额）、`keysAPI.createWithPayload` 具名入参与 `...` 悬浮操作菜单（分组下拉滚轮仅在外部滚动/点击外部/Esc 时关闭）
   - CC Switch 导入接入模型广场分组真实模型（可搜索下拉 + Claude Haiku/Sonnet/Opus 分层模型 + 多端点切换），内置精简版用量脚本以控制深度链接长度低于 Windows `ShellExecute` 2,048 字符上限，采用纯 `%20` 编码与同步 `<a>` 标签跨平台唤起，拦截 Claude Desktop 代理卡片误带 `enabled=true`，并在弹窗顶部常驻展示目标标签页引导与复制兜底
-- **Playground（在线对话实验室）**：`frontend/src/views/user/PlaygroundView.vue`
-  - 参数抽屉默认收起（`showParamsDrawer = ref(false)`）
-  - 按所选 API Key 实时调用 `GET /v1/models` 加载可用模型；请求直连 `/v1/chat/completions`，支持流式 SSE / 非流式 JSON 多模态图片解析、灯箱预览与本地一键下载；**后端仅内存透传，不落盘存储生成图片/文件**
+- **Playground（在线对话实验室）**：`frontend/src/views/user/PlaygroundView.vue`、`frontend/src/composables/usePlaygroundSession.ts`
+  - 仅用于端到端实验对话与生图预览/下载（不提供生视频切换与文件上传）；参数抽屉默认收起（`showParamsDrawer: false`），跨页面切换自动保持对话、已选模型、草稿与滚动位置且后台 SSE 流不中断
+  - 会话按用户作用域暂存于浏览器 `sessionStorage`（最多 40 条消息、2 MB UTF-8 预算、24 小时闲置自动过期、绝不持久化 API Key 明文），退出登录或切换账号时经 `stores/auth.ts` 自动中止并清空；按所选 API Key 实时调用 `GET /v1/models` 加载可用模型（切 Key 期间禁用发送，尊重空列表），请求直连 `/v1/chat/completions`，**后端仅内存透传，不落盘存储生成图片/文件**
+- **管理后台经营概览、定价健康与运维异常**：
+  - 经营分析面板：`frontend/src/components/admin/dashboard/BusinessOverviewPanel.vue` + `backend/internal/service/dashboard_business_overview.go` + `backend/internal/repository/usage_log_repo_business_overview.go`（独立区分今日充值现金流、已确认消费、账号统计成本、估算毛利、免费补贴、异常漏收与待结算订单）
+  - 渠道定价健康检查：`frontend/src/components/admin/channel/PricingHealthPanel.vue` + `backend/internal/handler/admin/channel_pricing_health.go` + `ModelPricingResolver.ResolveChannelTokenRates`（按渠道实际 token 阶梯价卡与全局价卡离线核验缺价、倒挂、低于目录价、未核验通配符及 7 天全量核价周期，支持手动核价、差异对比与下钻编辑）
+  - 商业运维异常：`frontend/src/views/admin/ops/components/OpsBusinessAnomaliesCard.vue` + `backend/internal/service/ops_business_anomalies.go` + `backend/internal/repository/ops_repo_business_anomalies.go`（聚合 P0/P1 未定价流量、成本倒挂、疑似重复扣款、核价逾期、计费口径缓存命中下降与待发货积压，点击可直达对应页面）
+  - 账号质量诊断与连通性探测：`AccountStatsModal.vue`（只读 30 天质量诊断）+ `AccountTestModal.vue`（可选二次请求缓存命中探测）+ 通用组件 `CopyableText.vue`、`InlineErrorRetry.vue`、`useListViewState.ts`
 - **钱包管理与支付网关**：`frontend/src/views/user/WalletView.vue` + `frontend/src/views/user/PaymentView.vue` + `frontend/src/components/payment/` + `backend/internal/payment/provider/easypay_v2.go` + `backend/migrations/260_payment_provider_retirement.sql`
   - 启用 `compact-top` 首屏单视口构图，集成余额走势图、充值、账单记录、兑换码、邀请好友四标签页；充值页采用首行「快捷金额 + 订单摘要」底部对齐、次行整宽支付方式卡（最多 3 列，纯按服务商排序展示，不显示服务商名称）
   - 同时支持易支付 V1（MD5）、易支付 V2（`easypay_v2`，SHA256WithRSA）、支付宝/微信官方、Stripe 与 Airwallex 多服务商并存，详见 [支付配置指南](./docs/PAYMENT_CN.md)

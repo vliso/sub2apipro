@@ -253,10 +253,10 @@ export default {
         subtitle: '聚合各渠道价卡、映射目标与 7 天全量核价周期',
         discovered: '已发现模型',
         healthy: '正常定价',
-        missing: '缺少定价',
+        missing: '待核价',
         priceIncreased: '价格上涨',
         expired: '价格过期',
-        costInverted: '成本倒挂',
+        costInverted: '低于参考价',
         disabled: '暂停调用',
         lastAudit: '上次成功核价',
         nextAudit: '下次计划更新',
@@ -291,7 +291,9 @@ export default {
         editChannel: '编辑渠道',
         issueTypes: {
           missing_pricing: '缺少定价',
-          cost_inverted: '成本倒挂',
+          cost_inverted: '低于账号统计成本',
+          below_catalog_price: '低于目录价',
+          unverified_pricing: '通配规则待核价',
           invalid_pricing: '无效/零价',
           disabled_channel: '暂停调用',
           price_increased: '价格上涨'

@@ -1,6 +1,11 @@
 <template>
   <AppLayout hide-page-header full-bleed>
-    <div class="flex min-h-0 flex-1 flex-col bg-[var(--vsve-kumo-canvas)]">
+    <div
+      class="flex min-h-0 flex-1 flex-col bg-[var(--vsve-kumo-canvas)]"
+      @pointerdown.capture="session.recordActivity"
+      @keydown.capture="session.recordActivity"
+      @input.capture="session.recordActivity"
+    >
       <!-- Top Header Bar -->
       <div
         class="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] px-4 py-3 sm:px-6"
@@ -23,19 +28,11 @@
         </div>
       </div>
 
-      <!-- Secondary Toolbar: Mode Tabs + Model Picker + API Key + Panel Toggles -->
+      <!-- Secondary Toolbar: Model Picker + API Key + Panel Toggles -->
       <div
         class="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-b border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)]/65 px-4 py-2 sm:px-6"
       >
         <div class="flex flex-wrap items-center gap-2">
-          <!-- Chat / Video Mode Segmented Switch -->
-          <VsveSegmentedTabs
-            v-model="mode"
-            :options="modeOptions"
-            size="sm"
-            data-test="playground-mode-tabs"
-          />
-
           <!-- Model Selector Pill -->
           <button
             type="button"
@@ -47,12 +44,6 @@
             <ModelVendorIcon :vendor="currentVendor" size="xs" />
             <span class="max-w-[200px] truncate font-mono text-xs font-semibold">
               {{ selectedModelName || t('playground.selectModel') }}
-            </span>
-            <span
-              v-if="isVideoModelName(selectedModelName)"
-              class="rounded bg-[var(--vsve-kumo-recessed)] px-1 py-0.5 text-[10px] font-medium leading-none text-gray-600 dark:text-dark-300"
-            >
-              {{ t('playground.videoBadge') }}
             </span>
             <Icon name="chevronDown" size="xs" class="text-gray-400" />
           </button>
@@ -129,7 +120,6 @@
           </button>
 
           <button
-            v-if="mode === 'chat'"
             type="button"
             class="inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors"
             :class="
@@ -163,10 +153,10 @@
       <div class="relative flex min-h-0 flex-1 overflow-hidden">
         <!-- Main Chat Column -->
         <div class="flex min-w-0 flex-1 flex-col overflow-hidden">
-          <!-- Collapsible System Prompt Box (Chat Mode) -->
+          <!-- Collapsible System Prompt Box -->
           <Transition name="vsve-collapse">
             <div
-              v-if="mode === 'chat' && showSystemPrompt"
+              v-if="showSystemPrompt"
               class="shrink-0 border-b border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] px-4 py-3 sm:px-6"
             >
               <div class="mx-auto max-w-3xl">
@@ -213,27 +203,17 @@
                 </div>
 
                 <h2 class="mt-4 text-lg font-semibold tracking-tight text-gray-950 dark:text-white sm:text-2xl">
-                  {{
-                    mode === 'video'
-                      ? t('playground.videoEmptyHeading', { model: selectedModelName || 'VSVE Video' })
-                      : t('playground.emptyHeading', { model: selectedModelName || 'VSVE AI' })
-                  }}
+                  {{ t('playground.emptyHeading', { model: selectedModelName || 'VSVE AI' }) }}
                 </h2>
                 <p class="mt-1.5 text-xs text-gray-500 dark:text-dark-400">
-                  {{
-                    modelPickerDisabled
-                      ? t('playground.catalogDisabled')
-                      : mode === 'video'
-                        ? t('playground.videoEmptySubheading')
-                        : t('playground.emptySubheading')
-                  }}
+                  {{ modelPickerDisabled ? t('playground.catalogDisabled') : t('playground.emptySubheading') }}
                 </p>
 
                 <!-- Starter Prompt Chips -->
                 <div class="mt-5 flex flex-wrap items-center justify-center gap-2">
                   <button
-                    v-for="(prompt, idx) in activeStarterPrompts"
-                    :key="`${mode}-${idx}`"
+                    v-for="(prompt, idx) in starterPrompts"
+                    :key="idx"
                     type="button"
                     class="rounded-full border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] px-3.5 py-1.5 text-xs text-gray-700 transition-colors hover:border-gray-400 hover:text-gray-950 dark:text-dark-200 dark:hover:border-dark-500 dark:hover:text-white"
                     @click="applyStarterPrompt(prompt)"
@@ -271,104 +251,11 @@
                   "
                 >
                   <!-- User Bubble -->
-                  <div v-if="msg.role === 'user'" class="space-y-2">
-                    <img
-                      v-if="msg.referenceImagePreview"
-                      :src="msg.referenceImagePreview"
-                      :alt="t('playground.videoReferenceImage')"
-                      class="max-h-36 rounded-lg border border-white/15 object-cover"
-                    />
-                    <div class="whitespace-pre-wrap">{{ msg.content }}</div>
-                  </div>
+                  <div v-if="msg.role === 'user'" class="whitespace-pre-wrap">{{ msg.content }}</div>
 
                   <!-- Assistant Bubble -->
                   <div v-else class="playground-prose">
                     <PlaygroundMarkdown v-if="msg.content" :content="msg.content" @click="handleProseClick" />
-
-                    <!-- Video Generation Progress Card -->
-                    <div
-                      v-if="msg.videoTask && msg.streaming"
-                      class="min-w-[260px] space-y-2.5 rounded-xl border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)]/70 p-3.5"
-                      data-test="playground-video-progress"
-                    >
-                      <div class="flex items-center justify-between gap-3">
-                        <span class="inline-flex items-center gap-2 text-xs font-medium text-gray-900 dark:text-white">
-                          <Icon name="refresh" size="xs" class="animate-spin text-gray-500 dark:text-dark-300" />
-                          <span>{{ formatVideoTaskStatus(msg.videoTask.status) }}</span>
-                        </span>
-                        <span class="badge badge-gray font-mono text-[10px] uppercase">
-                          {{ msg.videoTask.protocol === 'seedance' ? 'Seedance' : 'Grok' }}
-                        </span>
-                      </div>
-
-                      <div class="h-1.5 w-full overflow-hidden rounded-full bg-[var(--vsve-kumo-recessed)]">
-                        <div
-                          v-if="msg.videoTask.progress != null && msg.videoTask.progress > 0"
-                          class="h-full rounded-full bg-gray-950 transition-all duration-300 dark:bg-white"
-                          :style="{ width: `${Math.min(100, Math.max(5, msg.videoTask.progress))}%` }"
-                        />
-                        <div
-                          v-else
-                          class="h-full w-1/3 animate-pulse rounded-full bg-gray-950/70 dark:bg-white/70"
-                        />
-                      </div>
-
-                      <div class="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-gray-500 dark:text-dark-400">
-                        <span v-if="msg.videoTask.requestId" class="truncate">
-                          ID: {{ msg.videoTask.requestId }}
-                        </span>
-                        <span v-if="msg.videoTask.progress != null">
-                          {{ Math.round(msg.videoTask.progress) }}%
-                        </span>
-                      </div>
-                    </div>
-
-                    <!-- Generated Video Player Cards -->
-                    <div
-                      v-if="msg.videos && msg.videos.length > 0"
-                      class="mt-2 space-y-2.5"
-                      data-test="playground-video-output"
-                    >
-                      <div
-                        v-for="(vid, vidIdx) in msg.videos"
-                        :key="`${msg.id}-vid-${vidIdx}`"
-                        class="overflow-hidden rounded-xl border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)]"
-                      >
-                        <video
-                          :src="vid.url"
-                          controls
-                          playsinline
-                          preload="metadata"
-                          class="max-h-[420px] w-full bg-black object-contain"
-                        />
-                        <div class="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] px-3 py-2 text-xs">
-                          <div class="vsve-mono-num flex flex-wrap items-center gap-2 font-mono text-[11px] text-gray-500 dark:text-dark-400">
-                            <span v-if="vid.resolution">{{ vid.resolution }}</span>
-                            <span v-if="vid.aspectRatio">{{ vid.aspectRatio }}</span>
-                            <span v-if="vid.duration">{{ vid.duration }}s</span>
-                          </div>
-                          <div class="flex items-center gap-1.5">
-                            <a
-                              v-if="!vid.isBlobUrl && /^https?:\/\//i.test(vid.url)"
-                              :href="vid.url"
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              class="btn btn-ghost btn-xs"
-                            >
-                              {{ t('playground.videoOpenNewTab') }}
-                            </a>
-                            <button
-                              type="button"
-                              class="btn btn-secondary btn-xs"
-                              @click="downloadGeneratedVideo(vid.url, vidIdx)"
-                            >
-                              <Icon name="download" size="xs" />
-                              <span>{{ t('playground.videoDownload') }}</span>
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
 
                     <!-- Structured Multimodal Image Outputs -->
                     <div
@@ -385,6 +272,7 @@
                           :src="img.url"
                           :alt="img.alt || 'Generated image'"
                           loading="lazy"
+                          referrerpolicy="no-referrer"
                           class="max-h-96 w-full cursor-zoom-in object-contain"
                           @click="lightboxImage = img.url"
                         />
@@ -411,9 +299,9 @@
                       </div>
                     </div>
 
-                    <!-- Streaming Typing Dots (Chat) -->
+                    <!-- Streaming Typing Dots -->
                     <div
-                      v-else-if="!msg.content && !msg.videoTask && (!msg.videos || msg.videos.length === 0) && msg.streaming"
+                      v-else-if="!msg.content && msg.streaming"
                       class="flex items-center gap-1.5 py-1 text-xs text-gray-400"
                     >
                       <span class="h-1.5 w-1.5 animate-bounce rounded-full bg-current" />
@@ -435,7 +323,7 @@
                     </div>
                     <div class="flex items-center gap-2.5">
                       <button
-                        v-if="msgIdx === messages.length - 1 && msg.mode !== 'video' && !isStreaming"
+                        v-if="msgIdx === messages.length - 1 && !isStreaming"
                         type="button"
                         class="inline-flex items-center gap-1 text-gray-400 transition-colors hover:text-gray-900 dark:hover:text-white"
                         @click="handleRegenerateLast"
@@ -462,63 +350,15 @@
           <!-- Bottom Composer -->
           <div class="shrink-0 border-t border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] px-4 py-3 sm:px-6">
             <div class="mx-auto max-w-3xl">
-              <!-- Reference Image Preview Pill (Video Mode) -->
-              <div
-                v-if="mode === 'video' && referenceImageDataUrl"
-                class="mb-2 flex items-center gap-2.5 rounded-xl border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)]/70 px-3 py-2 text-xs"
-              >
-                <img
-                  :src="referenceImageDataUrl"
-                  :alt="referenceImageName || t('playground.videoReferenceImage')"
-                  class="h-10 w-10 rounded-lg border border-[var(--vsve-kumo-hairline)] object-cover"
-                />
-                <div class="min-w-0 flex-1">
-                  <div class="truncate font-medium text-gray-900 dark:text-white">
-                    {{ referenceImageName || t('playground.videoReferenceImage') }}
-                  </div>
-                  <div class="text-[11px] text-gray-500 dark:text-dark-400">
-                    {{ t('playground.videoReferenceImage') }}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  class="btn btn-ghost btn-xs"
-                  :title="t('playground.videoRemoveReferenceImage')"
-                  @click="clearReferenceImage"
-                >
-                  <Icon name="x" size="xs" />
-                </button>
-              </div>
-
               <div
                 class="flex items-end gap-2 rounded-2xl border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)]/60 p-2 transition-colors focus-within:border-gray-950 dark:focus-within:border-white"
               >
-                <!-- Optional Reference Image Picker (Video Mode) -->
-                <template v-if="mode === 'video'">
-                  <input
-                    ref="refImageInputRef"
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    class="hidden"
-                    @change="handleReferenceImageUpload"
-                  />
-                  <button
-                    type="button"
-                    class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] text-gray-600 transition-colors hover:border-gray-400 hover:text-gray-950 dark:text-dark-300 dark:hover:text-white"
-                    :title="t('playground.videoReferenceImage')"
-                    :disabled="isStreaming"
-                    @click="refImageInputRef?.click()"
-                  >
-                    <Icon name="plus" size="sm" />
-                  </button>
-                </template>
-
                 <textarea
                   ref="composerRef"
                   v-model="inputText"
                   rows="2"
                   class="max-h-40 min-h-[44px] flex-1 resize-none bg-transparent px-2.5 py-1.5 text-sm text-gray-900 placeholder-gray-400 focus:outline-none dark:text-white dark:placeholder-dark-500"
-                  :placeholder="mode === 'video' ? t('playground.videoInputPlaceholder') : t('playground.inputPlaceholder')"
+                  :placeholder="t('playground.inputPlaceholder')"
                   @keydown.enter.exact.prevent="handleSend"
                 />
 
@@ -543,7 +383,7 @@
                 </button>
               </div>
               <p class="mt-1.5 text-center text-[11px] text-gray-400 dark:text-dark-500">
-                {{ mode === 'video' ? t('playground.videoComposerHint') : t('playground.composerHint') }}
+                {{ t('playground.composerHint') }}
               </p>
             </div>
           </div>
@@ -601,233 +441,122 @@
                 </div>
               </div>
 
-              <!-- VIDEO MODE PARAMETERS -->
-              <template v-if="mode === 'video'">
-                <!-- Video Protocol -->
-                <div class="space-y-2">
-                  <span class="block font-semibold text-gray-800 dark:text-dark-200">
-                    {{ t('playground.videoProtocolLabel') }}
-                  </span>
-                  <div class="grid grid-cols-3 gap-1 rounded-lg border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)] p-1">
-                    <button
-                      v-for="opt in videoProtocolOptions"
-                      :key="opt.value"
-                      type="button"
-                      class="rounded-md py-1.5 text-center text-[11px] font-medium transition-colors"
-                      :class="
-                        videoParams.protocol === opt.value
-                          ? 'bg-[var(--vsve-kumo-base)] text-gray-950 shadow-2xs dark:text-white'
-                          : 'text-gray-500 hover:text-gray-900 dark:text-dark-400 dark:hover:text-white'
-                      "
-                      @click="videoParams.protocol = opt.value"
-                    >
-                      {{ opt.label }}
-                    </button>
-                  </div>
+              <!-- Answer Style 3-Way Segmented Presets -->
+              <div class="space-y-2">
+                <span class="block font-semibold text-gray-800 dark:text-dark-200">
+                  {{ t('playground.styleLabel') }}
+                </span>
+                <div class="grid grid-cols-3 gap-1 rounded-lg border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)] p-1">
+                  <button
+                    v-for="preset in stylePresets"
+                    :key="preset.key"
+                    type="button"
+                    class="rounded-md py-1.5 text-center text-[11px] font-medium transition-colors"
+                    :class="
+                      activeStyle === preset.key
+                        ? 'bg-[var(--vsve-kumo-base)] text-gray-950 shadow-2xs dark:text-white'
+                        : 'text-gray-500 hover:text-gray-900 dark:text-dark-400 dark:hover:text-white'
+                    "
+                    @click="applyStylePreset(preset.key)"
+                  >
+                    {{ preset.label }}
+                  </button>
                 </div>
+                <p class="text-[11px] text-gray-400 dark:text-dark-500">
+                  {{ currentStyleDescription }}
+                </p>
+              </div>
 
-                <!-- Aspect Ratio -->
-                <div class="space-y-2">
-                  <span class="block font-semibold text-gray-800 dark:text-dark-200">
-                    {{ t('playground.videoAspectRatio') }}
-                  </span>
-                  <div class="grid grid-cols-3 gap-1 rounded-lg border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)] p-1">
-                    <button
-                      v-for="ratio in videoAspectRatios"
-                      :key="ratio"
-                      type="button"
-                      class="vsve-mono-num rounded-md py-1.5 text-center font-mono text-[11px] font-medium transition-colors"
-                      :class="
-                        videoParams.aspectRatio === ratio
-                          ? 'bg-[var(--vsve-kumo-base)] text-gray-950 shadow-2xs dark:text-white'
-                          : 'text-gray-500 hover:text-gray-900 dark:text-dark-400 dark:hover:text-white'
-                      "
-                      @click="videoParams.aspectRatio = ratio"
-                    >
-                      {{ ratio }}
-                    </button>
-                  </div>
-                </div>
-
-                <!-- Resolution -->
-                <div class="space-y-2">
-                  <span class="block font-semibold text-gray-800 dark:text-dark-200">
-                    {{ t('playground.videoResolution') }}
-                  </span>
-                  <div class="grid grid-cols-3 gap-1 rounded-lg border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)] p-1">
-                    <button
-                      v-for="res in videoResolutions"
-                      :key="res"
-                      type="button"
-                      class="vsve-mono-num rounded-md py-1.5 text-center font-mono text-[11px] font-medium transition-colors"
-                      :class="
-                        videoParams.resolution === res
-                          ? 'bg-[var(--vsve-kumo-base)] text-gray-950 shadow-2xs dark:text-white'
-                          : 'text-gray-500 hover:text-gray-900 dark:text-dark-400 dark:hover:text-white'
-                      "
-                      @click="videoParams.resolution = res"
-                    >
-                      {{ res }}
-                    </button>
-                  </div>
-                </div>
-
-                <!-- Duration -->
-                <div>
-                  <div class="mb-1 flex items-center justify-between">
-                    <span class="font-semibold text-gray-800 dark:text-dark-200">{{ t('playground.videoDuration') }}</span>
-                    <span class="vsve-mono-num rounded bg-[var(--vsve-kumo-elevated)] px-1.5 py-0.5 font-mono text-[11px] text-gray-900 dark:text-white">
-                      {{ videoParams.duration }}s
-                    </span>
-                  </div>
-                  <input
-                    v-model.number="videoParams.duration"
-                    type="range"
-                    min="4"
-                    max="12"
-                    step="1"
-                    class="w-full accent-gray-950 dark:accent-white"
+              <!-- Collapsible Advanced Settings -->
+              <div class="border-t border-[var(--vsve-kumo-hairline)] pt-4">
+                <button
+                  type="button"
+                  class="flex w-full items-center justify-between font-semibold text-gray-800 dark:text-dark-200"
+                  @click="showAdvanced = !showAdvanced"
+                >
+                  <span>{{ t('playground.advancedSettings') }}</span>
+                  <Icon
+                    name="chevronDown"
+                    size="xs"
+                    class="text-gray-400 transition-transform"
+                    :class="showAdvanced ? 'rotate-180' : ''"
                   />
-                </div>
+                </button>
 
-                <!-- Generate Audio (Seedance) -->
-                <div class="flex items-center justify-between border-t border-[var(--vsve-kumo-hairline)] pt-3">
+                <div v-show="showAdvanced" class="mt-3.5 space-y-4">
+                  <!-- Temperature -->
                   <div>
-                    <div class="font-medium text-gray-800 dark:text-dark-200">{{ t('playground.videoGenerateAudio') }}</div>
-                    <div class="text-[11px] text-gray-400 dark:text-dark-500">{{ t('playground.videoGenerateAudioHint') }}</div>
+                    <div class="mb-1 flex items-center justify-between">
+                      <span class="text-gray-600 dark:text-dark-300">Temperature</span>
+                      <span class="vsve-mono-num rounded bg-[var(--vsve-kumo-elevated)] px-1.5 py-0.5 font-mono text-[11px] text-gray-900 dark:text-white">
+                        {{ params.temperature.toFixed(2) }}
+                      </span>
+                    </div>
+                    <input
+                      v-model.number="params.temperature"
+                      type="range"
+                      min="0"
+                      max="2"
+                      step="0.05"
+                      class="w-full accent-gray-950 dark:accent-white"
+                    />
                   </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    :aria-checked="videoParams.generateAudio"
-                    class="switch shrink-0"
-                    :class="{ 'switch-active': videoParams.generateAudio }"
-                    @click="videoParams.generateAudio = !videoParams.generateAudio"
-                  >
-                    <span class="switch-thumb" />
-                  </button>
-                </div>
-              </template>
 
-              <!-- CHAT MODE PARAMETERS -->
-              <template v-else>
-                <!-- Answer Style 3-Way Segmented Presets -->
-                <div class="space-y-2">
-                  <span class="block font-semibold text-gray-800 dark:text-dark-200">
-                    {{ t('playground.styleLabel') }}
-                  </span>
-                  <div class="grid grid-cols-3 gap-1 rounded-lg border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)] p-1">
+                  <!-- Top P -->
+                  <div>
+                    <div class="mb-1 flex items-center justify-between">
+                      <span class="text-gray-600 dark:text-dark-300">Top P</span>
+                      <span class="vsve-mono-num rounded bg-[var(--vsve-kumo-elevated)] px-1.5 py-0.5 font-mono text-[11px] text-gray-900 dark:text-white">
+                        {{ params.topP.toFixed(2) }}
+                      </span>
+                    </div>
+                    <input
+                      v-model.number="params.topP"
+                      type="range"
+                      min="0"
+                      max="1"
+                      step="0.05"
+                      class="w-full accent-gray-950 dark:accent-white"
+                    />
+                  </div>
+
+                  <!-- Max Tokens -->
+                  <div>
+                    <div class="mb-1 flex items-center justify-between">
+                      <span class="text-gray-600 dark:text-dark-300">{{ t('playground.maxTokens') }}</span>
+                      <span class="vsve-mono-num rounded bg-[var(--vsve-kumo-elevated)] px-1.5 py-0.5 font-mono text-[11px] text-gray-900 dark:text-white">
+                        {{ params.maxTokens }}
+                      </span>
+                    </div>
+                    <input
+                      v-model.number="params.maxTokens"
+                      type="range"
+                      min="128"
+                      max="8192"
+                      step="128"
+                      class="w-full accent-gray-950 dark:accent-white"
+                    />
+                  </div>
+
+                  <!-- Stream SSE Switch -->
+                  <div class="flex items-center justify-between border-t border-[var(--vsve-kumo-hairline)] pt-3">
+                    <div>
+                      <div class="font-medium text-gray-800 dark:text-dark-200">{{ t('playground.streamResponse') }}</div>
+                      <div class="text-[11px] text-gray-400 dark:text-dark-500">SSE Token Stream</div>
+                    </div>
                     <button
-                      v-for="preset in stylePresets"
-                      :key="preset.key"
                       type="button"
-                      class="rounded-md py-1.5 text-center text-[11px] font-medium transition-colors"
-                      :class="
-                        activeStyle === preset.key
-                          ? 'bg-[var(--vsve-kumo-base)] text-gray-950 shadow-2xs dark:text-white'
-                          : 'text-gray-500 hover:text-gray-900 dark:text-dark-400 dark:hover:text-white'
-                      "
-                      @click="applyStylePreset(preset.key)"
+                      role="switch"
+                      :aria-checked="params.stream"
+                      class="switch shrink-0"
+                      :class="{ 'switch-active': params.stream }"
+                      @click="params.stream = !params.stream"
                     >
-                      {{ preset.label }}
+                      <span class="switch-thumb" />
                     </button>
                   </div>
-                  <p class="text-[11px] text-gray-400 dark:text-dark-500">
-                    {{ currentStyleDescription }}
-                  </p>
                 </div>
-
-                <!-- Collapsible Advanced Settings -->
-                <div class="border-t border-[var(--vsve-kumo-hairline)] pt-4">
-                  <button
-                    type="button"
-                    class="flex w-full items-center justify-between font-semibold text-gray-800 dark:text-dark-200"
-                    @click="showAdvanced = !showAdvanced"
-                  >
-                    <span>{{ t('playground.advancedSettings') }}</span>
-                    <Icon
-                      name="chevronDown"
-                      size="xs"
-                      class="text-gray-400 transition-transform"
-                      :class="showAdvanced ? 'rotate-180' : ''"
-                    />
-                  </button>
-
-                  <div v-show="showAdvanced" class="mt-3.5 space-y-4">
-                    <!-- Temperature -->
-                    <div>
-                      <div class="mb-1 flex items-center justify-between">
-                        <span class="text-gray-600 dark:text-dark-300">Temperature</span>
-                        <span class="vsve-mono-num rounded bg-[var(--vsve-kumo-elevated)] px-1.5 py-0.5 font-mono text-[11px] text-gray-900 dark:text-white">
-                          {{ params.temperature.toFixed(2) }}
-                        </span>
-                      </div>
-                      <input
-                        v-model.number="params.temperature"
-                        type="range"
-                        min="0"
-                        max="2"
-                        step="0.05"
-                        class="w-full accent-gray-950 dark:accent-white"
-                      />
-                    </div>
-
-                    <!-- Top P -->
-                    <div>
-                      <div class="mb-1 flex items-center justify-between">
-                        <span class="text-gray-600 dark:text-dark-300">Top P</span>
-                        <span class="vsve-mono-num rounded bg-[var(--vsve-kumo-elevated)] px-1.5 py-0.5 font-mono text-[11px] text-gray-900 dark:text-white">
-                          {{ params.topP.toFixed(2) }}
-                        </span>
-                      </div>
-                      <input
-                        v-model.number="params.topP"
-                        type="range"
-                        min="0"
-                        max="1"
-                        step="0.05"
-                        class="w-full accent-gray-950 dark:accent-white"
-                      />
-                    </div>
-
-                    <!-- Max Tokens -->
-                    <div>
-                      <div class="mb-1 flex items-center justify-between">
-                        <span class="text-gray-600 dark:text-dark-300">{{ t('playground.maxTokens') }}</span>
-                        <span class="vsve-mono-num rounded bg-[var(--vsve-kumo-elevated)] px-1.5 py-0.5 font-mono text-[11px] text-gray-900 dark:text-white">
-                          {{ params.maxTokens }}
-                        </span>
-                      </div>
-                      <input
-                        v-model.number="params.maxTokens"
-                        type="range"
-                        min="128"
-                        max="8192"
-                        step="128"
-                        class="w-full accent-gray-950 dark:accent-white"
-                      />
-                    </div>
-
-                    <!-- Stream SSE Switch -->
-                    <div class="flex items-center justify-between border-t border-[var(--vsve-kumo-hairline)] pt-3">
-                      <div>
-                        <div class="font-medium text-gray-800 dark:text-dark-200">{{ t('playground.streamResponse') }}</div>
-                        <div class="text-[11px] text-gray-400 dark:text-dark-500">SSE Token Stream</div>
-                      </div>
-                      <button
-                        type="button"
-                        role="switch"
-                        :aria-checked="params.stream"
-                        class="switch shrink-0"
-                        :class="{ 'switch-active': params.stream }"
-                        @click="params.stream = !params.stream"
-                      >
-                        <span class="switch-thumb" />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </template>
+              </div>
             </div>
           </aside>
         </Transition>
@@ -872,7 +601,7 @@
                   type="button"
                   data-test="playground-use-custom-model"
                   class="inline-flex items-center gap-1.5 rounded-lg border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)] px-3 py-1.5 font-mono text-xs font-medium text-gray-900 transition-colors hover:border-gray-400 dark:text-white"
-                  @click="chooseModel(modelSearch.trim())"
+                  @click="chooseModel(modelSearch.trim(), true)"
                 >
                   {{ t('playground.useCustomModel', { model: modelSearch.trim() }) }}
                 </button>
@@ -896,17 +625,6 @@
                   <span class="flex min-w-0 items-center gap-2.5">
                     <ModelVendorIcon :vendor="m.vendor" size="sm" :branded="selectedModelName !== m.name" />
                     <span class="truncate font-mono font-medium">{{ m.name }}</span>
-                    <span
-                      v-if="isVideoModelName(m.name)"
-                      class="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium leading-none"
-                      :class="
-                        selectedModelName === m.name
-                          ? 'bg-white/20 text-white dark:bg-black/20 dark:text-gray-950'
-                          : 'bg-[var(--vsve-kumo-recessed)] text-gray-600 dark:text-dark-300'
-                      "
-                    >
-                      {{ t('playground.videoBadge') }}
-                    </span>
                   </span>
                   <span
                     v-if="m.effectiveRate != null"
@@ -947,6 +665,7 @@
             <img
               :src="lightboxImage"
               alt="Preview"
+              referrerpolicy="no-referrer"
               class="max-h-[82vh] max-w-full rounded-2xl border border-white/15 bg-black/40 object-contain shadow-2xl"
             />
             <div class="flex items-center gap-2">
@@ -983,7 +702,6 @@ import { useAuthStore } from '@/stores/auth'
 import { useI18n } from 'vue-i18n'
 import PlaygroundMarkdown from '@/components/playground/PlaygroundMarkdown.vue'
 import AppLayout from '@/components/layout/AppLayout.vue'
-import VsveSegmentedTabs from '@/components/console/VsveSegmentedTabs.vue'
 import Icon from '@/components/icons/Icon.vue'
 import ModelVendorIcon from '@/components/icons/ModelVendorIcon.vue'
 import { keysAPI } from '@/api'
@@ -1000,11 +718,7 @@ import {
 } from '@/components/modelPlaza/catalogUtils'
 import {
   isSafeMediaUrl,
-  isVideoModelName,
   usePlaygroundSession,
-  type VideoAspectRatio,
-  type VideoProtocol,
-  type VideoResolution,
 } from '@/composables/usePlaygroundSession'
 
 interface PlaygroundModelItem {
@@ -1021,8 +735,8 @@ const catalogDisabled = computed(() => appStore.cachedPublicSettings?.model_plaz
 const { t } = useI18n()
 
 const session = usePlaygroundSession()
-const mode = toRef(session.state, 'mode')
 const selectedModelName = toRef(session.state, 'selectedModelName')
+const isCustomModel = toRef(session.state, 'isCustomModel')
 const selectedKeyId = toRef(session.state, 'selectedKeyId')
 const showSystemPrompt = toRef(session.state, 'showSystemPrompt')
 const showParamsDrawer = toRef(session.state, 'showParamsDrawer')
@@ -1033,13 +747,12 @@ const messages = toRef(session.state, 'messages')
 const isStreaming = toRef(session.state, 'isStreaming')
 const activeStyle = toRef(session.state, 'activeStyle')
 const params = session.state.params
-const videoParams = session.state.videoParams
-const referenceImageDataUrl = toRef(session.state, 'referenceImageDataUrl')
-const referenceImageName = toRef(session.state, 'referenceImageName')
 
 const loadingInit = ref(true)
 const plazaModels = ref<AggregatedModelItem[]>([])
-const liveKeyModelIds = ref<string[]>([])
+// null means live discovery failed. An empty list is an authoritative response.
+const liveKeyModelIds = ref<string[] | null>(null)
+const modelsLoading = ref(false)
 const activeKeys = ref<ApiKey[]>([])
 
 const modelModalOpen = ref(false)
@@ -1049,26 +762,12 @@ const modelSearch = ref('')
 const modelSearchInputRef = ref<HTMLInputElement | null>(null)
 const messagesContainerRef = ref<HTMLElement | null>(null)
 const composerRef = ref<HTMLTextAreaElement | null>(null)
-const refImageInputRef = ref<HTMLInputElement | null>(null)
 const copiedMsgId = ref<string | null>(null)
 const lightboxImage = ref<string | null>(null)
 
 let modelsAbortController: AbortController | null = null
+let copyResetTimer: ReturnType<typeof setTimeout> | null = null
 let userScrolledUp = false
-
-const modeOptions = computed(() => [
-  { value: 'chat', label: t('playground.modeChat') },
-  { value: 'video', label: t('playground.modeVideo') },
-])
-
-const videoProtocolOptions = computed<Array<{ value: VideoProtocol; label: string }>>(() => [
-  { value: 'auto', label: t('playground.videoProtocolAuto') },
-  { value: 'grok', label: t('playground.videoProtocolGrok') },
-  { value: 'seedance', label: t('playground.videoProtocolSeedance') },
-])
-
-const videoAspectRatios: VideoAspectRatio[] = ['16:9', '9:16', '1:1']
-const videoResolutions: VideoResolution[] = ['480p', '720p', '1080p']
 
 const stylePresets = computed(() => [
   { key: 'strict' as const, label: t('playground.styles.strict') },
@@ -1078,21 +777,12 @@ const stylePresets = computed(() => [
 
 const currentStyleDescription = computed(() => t(`playground.styles.${activeStyle.value}Desc`))
 
-const activeStarterPrompts = computed(() =>
-  mode.value === 'video'
-    ? [
-        t('playground.videoStarters.v1'),
-        t('playground.videoStarters.v2'),
-        t('playground.videoStarters.v3'),
-        t('playground.videoStarters.v4'),
-      ]
-    : [
-        t('playground.starters.p1'),
-        t('playground.starters.p2'),
-        t('playground.starters.p3'),
-        t('playground.starters.p4'),
-      ]
-)
+const starterPrompts = computed(() => [
+  t('playground.starters.p1'),
+  t('playground.starters.p2'),
+  t('playground.starters.p3'),
+  t('playground.starters.p4'),
+])
 
 const selectedApiKey = computed<ApiKey | null>(
   () => activeKeys.value.find((k) => k.id === selectedKeyId.value) ?? null
@@ -1112,7 +802,7 @@ const availableModels = computed<PlaygroundModelItem[]>(() => {
   const keyGroupId = key?.group_id ?? null
   const keyGroupRate = key?.group?.rate_multiplier ?? null
 
-  if (liveKeyModelIds.value.length > 0) {
+  if (liveKeyModelIds.value !== null) {
     return liveKeyModelIds.value.map((id) => {
       const plazaItem = plazaModelByName.value.get(id)
       const matchedOffer =
@@ -1138,7 +828,7 @@ const availableModels = computed<PlaygroundModelItem[]>(() => {
     keyGroupId != null
       ? plazaModels.value.filter((m) => m.offers?.some((o) => o.groupId === keyGroupId))
       : []
-  const source = fallbackList.length > 0 ? fallbackList : plazaModels.value
+  const source = keyGroupId != null ? fallbackList : plazaModels.value
   return source.map((item) => {
     const matchedOffer =
       keyGroupId != null && item.offers
@@ -1178,37 +868,44 @@ const selectedApiKeyLabel = computed(() => {
 
 function syncSelectedModelWithAvailable(options?: { allowReplaceNonEmpty?: boolean }) {
   const list = availableModels.value
-  if (list.length === 0) return
+  if (list.length === 0) {
+    if (options?.allowReplaceNonEmpty && !isCustomModel.value) selectedModelName.value = ''
+    return
+  }
   const queryModel = typeof route.query.model === 'string' ? route.query.model.trim() : ''
   if (queryModel && list.some((m) => m.name === queryModel)) {
     selectedModelName.value = queryModel
-    if (isVideoModelName(queryModel)) {
-      mode.value = 'video'
-    }
+    isCustomModel.value = false
     return
   }
   if (selectedModelName.value && list.some((m) => m.name === selectedModelName.value)) {
+    isCustomModel.value = false
+    return
+  }
+  if (isCustomModel.value && selectedModelName.value) {
     return
   }
   if (!selectedModelName.value || options?.allowReplaceNonEmpty) {
     selectedModelName.value = list[0].name
+    isCustomModel.value = false
   }
 }
 
 async function loadModelsForSelectedKey() {
-  if (modelsAbortController) {
-    modelsAbortController.abort()
-    modelsAbortController = null
-  }
+  modelsAbortController?.abort()
+  modelsAbortController = null
+  modelsLoading.value = false
+  liveKeyModelIds.value = null
   const key = selectedApiKey.value
   if (!key?.key || typeof fetch !== 'function') {
-    liveKeyModelIds.value = []
     syncSelectedModelWithAvailable()
     return
   }
 
   const controller = new AbortController()
   modelsAbortController = controller
+  modelsLoading.value = true
+  liveKeyModelIds.value = []
   try {
     const res = await fetch('/v1/models', {
       method: 'GET',
@@ -1217,25 +914,18 @@ async function loadModelsForSelectedKey() {
       },
       signal: controller.signal,
     })
-    if (controller.signal.aborted || !res?.ok) {
-      if (!controller.signal.aborted) {
-        liveKeyModelIds.value = []
-        syncSelectedModelWithAvailable()
-      }
-      return
-    }
-    const contentType = res.headers?.get('content-type')?.toLowerCase() ?? ''
-    if (contentType && !contentType.includes('application/json')) {
-      return
-    }
-    const reader = typeof res.clone === 'function' ? res.clone() : res
-    if (typeof reader.json !== 'function') return
-    const payload = (await reader.json()) as { data?: Array<{ id?: string }> }
     if (controller.signal.aborted) return
+    if (!res.ok) {
+      // A rejected key must not inherit models from the public catalog.
+      if (res.status >= 500) liveKeyModelIds.value = null
+      return
+    }
+    const payload = (await res.json()) as { data?: Array<{ id?: string }> }
+    if (controller.signal.aborted || !Array.isArray(payload?.data)) return
 
     const seen = new Set<string>()
     const ids: string[] = []
-    for (const entry of Array.isArray(payload?.data) ? payload.data : []) {
+    for (const entry of payload.data) {
       const id = typeof entry?.id === 'string' ? entry.id.trim() : ''
       if (id && !seen.has(id)) {
         seen.add(id)
@@ -1243,15 +933,13 @@ async function loadModelsForSelectedKey() {
       }
     }
     liveKeyModelIds.value = ids
-    syncSelectedModelWithAvailable({ allowReplaceNonEmpty: ids.length > 0 })
   } catch {
-    if (!controller.signal.aborted) {
-      liveKeyModelIds.value = []
-      syncSelectedModelWithAvailable()
-    }
+    if (!controller.signal.aborted) liveKeyModelIds.value = null
   } finally {
     if (modelsAbortController === controller) {
       modelsAbortController = null
+      modelsLoading.value = false
+      if (!controller.signal.aborted) syncSelectedModelWithAvailable({ allowReplaceNonEmpty: true })
     }
   }
 }
@@ -1265,9 +953,9 @@ watch(
 
 watch(
   [
-    mode,
     selectedKeyId,
     selectedModelName,
+    isCustomModel,
     systemPrompt,
     inputText,
     activeStyle,
@@ -1278,11 +966,6 @@ watch(
     () => params.topP,
     () => params.maxTokens,
     () => params.stream,
-    () => videoParams.protocol,
-    () => videoParams.duration,
-    () => videoParams.aspectRatio,
-    () => videoParams.resolution,
-    () => videoParams.generateAudio,
   ],
   () => {
     session.schedulePersist()
@@ -1300,6 +983,9 @@ if (authStore) {
 }
 
 function selectApiKey(id: number) {
+  if (selectedKeyId.value !== id) {
+    isCustomModel.value = false
+  }
   selectedKeyId.value = id
   keyDropdownOpen.value = false
 }
@@ -1310,12 +996,17 @@ function handleDocumentClick(e: MouseEvent) {
   }
 }
 
-const canSend = computed(
-  () =>
-    !isStreaming.value &&
-    inputText.value.trim().length > 0 &&
-    Boolean(selectedModelName.value) &&
-    Boolean(selectedApiKey.value?.key)
+const modelReady = computed(() =>
+  !loadingInit.value &&
+  !modelsLoading.value &&
+  Boolean(selectedApiKey.value?.key) &&
+  Boolean(
+    currentModelItem.value ||
+    (isCustomModel.value && selectedModelName.value.trim().length > 0)
+  )
+)
+const canSend = computed(() =>
+  !isStreaming.value && inputText.value.trim().length > 0 && modelReady.value
 )
 
 const groupedModalModels = computed(() => {
@@ -1360,50 +1051,17 @@ async function openModelModal() {
   modelSearchInputRef.value?.focus()
 }
 
-function chooseModel(name: string) {
-  selectedModelName.value = name
-  if (isVideoModelName(name)) {
-    mode.value = 'video'
-  }
+function chooseModel(name: string, custom = false) {
+  const trimmed = name.trim()
+  if (!trimmed) return
+  selectedModelName.value = trimmed
+  isCustomModel.value = custom && !availableModels.value.some((m) => m.name === trimmed)
   modelModalOpen.value = false
 }
 
 function applyStarterPrompt(prompt: string) {
   inputText.value = prompt
   composerRef.value?.focus()
-}
-
-function clearReferenceImage() {
-  session.clearReferenceImage()
-  if (refImageInputRef.value) {
-    refImageInputRef.value.value = ''
-  }
-}
-
-function handleReferenceImageUpload(event: Event) {
-  const input = event.target as HTMLInputElement | null
-  const file = input?.files?.[0]
-  if (!file) return
-  if (file.size > 10 * 1024 * 1024) {
-    appStore.showError?.(t('playground.videoReferenceImageTooLarge'))
-    if (input) input.value = ''
-    return
-  }
-  const reader = new FileReader()
-  reader.onload = () => {
-    if (typeof reader.result === 'string') {
-      referenceImageDataUrl.value = reader.result
-      referenceImageName.value = file.name
-    }
-  }
-  reader.readAsDataURL(file)
-}
-
-function formatVideoTaskStatus(status: string): string {
-  const s = status.toLowerCase()
-  if (s === 'submitting') return t('playground.videoStatusSubmitting')
-  if (s === 'queued' || s === 'pending' || s === 'created') return t('playground.videoStatusQueued')
-  return t('playground.videoStatusProcessing')
 }
 
 function handleProseClick(e: MouseEvent) {
@@ -1416,52 +1074,34 @@ function handleProseClick(e: MouseEvent) {
   }
 }
 
-async function downloadGeneratedImage(url: string, index: number) {
-  const filename = `vsve-generated-${Date.now()}-${index + 1}.png`
-  if (url.startsWith('data:image/')) {
-    const extMatch = /^data:image\/([a-z0-9+.-]+);/i.exec(url)
-    const ext = extMatch?.[1]?.replace('jpeg', 'jpg') || 'png'
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `vsve-generated-${Date.now()}-${index + 1}.${ext}`
-    a.click()
-    return
-  }
-
-  try {
-    const res = await fetch(url)
-    const blob = await res.blob()
-    const objectUrl = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = objectUrl
-    a.download = filename
-    a.click()
-    setTimeout(() => URL.revokeObjectURL(objectUrl), 1500)
-  } catch {
-    window.open(url, '_blank', 'noopener,noreferrer')
-  }
+function downloadGeneratedImage(url: string, index: number) {
+  const ext = /^data:image\/([a-z0-9+.-]+);/i.exec(url)?.[1]?.replace('jpeg', 'jpg') || 'png'
+  return downloadMedia(url, `vsve-generated-${Date.now()}-${index + 1}.${ext}`)
 }
 
-async function downloadGeneratedVideo(url: string, index: number) {
-  const filename = `vsve-video-${Date.now()}-${index + 1}.mp4`
-  if (url.startsWith('blob:') || url.startsWith('data:video/')) {
-    const a = document.createElement('a')
-    a.href = url
-    a.download = filename
-    a.click()
+async function downloadMedia(url: string, filename: string) {
+  if (!isSafeMediaUrl(url)) return
+  const link = document.createElement('a')
+  link.download = filename
+  if (url.startsWith('blob:') || url.startsWith('data:')) {
+    link.href = url
+    link.click()
     return
   }
   try {
-    const res = await fetch(url)
-    const blob = await res.blob()
-    const objectUrl = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = objectUrl
-    a.download = filename
-    a.click()
+    const res = await fetch(url, { credentials: 'omit' })
+    if (!res.ok) {
+      appStore.showError?.(t('playground.requestFailed'))
+      return
+    }
+    const objectUrl = URL.createObjectURL(await res.blob())
     setTimeout(() => URL.revokeObjectURL(objectUrl), 1500)
+    link.href = objectUrl
+    link.click()
   } catch {
-    window.open(url, '_blank', 'noopener,noreferrer')
+    if (/^https?:\/\//i.test(url)) {
+      window.open(url, '_blank', 'noopener,noreferrer')
+    }
   }
 }
 
@@ -1487,11 +1127,14 @@ function handleMessagesScroll() {
   userScrolledUp = distanceFromBottom > 80
 }
 
+watch(() => messages.value.length, (count) => {
+  if (count === 0) lightboxImage.value = null
+})
+
 watch(
-  () => session.sessionUpdateTick.value,
-  () => {
-    scrollToBottom()
-  }
+  session.sessionUpdateTick,
+  () => scrollToBottom(),
+  { flush: 'post' }
 )
 
 function stopGeneration() {
@@ -1507,8 +1150,10 @@ async function copyMessage(id: string, text: string) {
   try {
     await navigator.clipboard.writeText(text)
     copiedMsgId.value = id
-    setTimeout(() => {
+    if (copyResetTimer !== null) clearTimeout(copyResetTimer)
+    copyResetTimer = setTimeout(() => {
       copiedMsgId.value = null
+      copyResetTimer = null
     }, 1600)
   } catch {
     // ignore
@@ -1522,38 +1167,21 @@ async function handleSend() {
   inputText.value = ''
   userScrolledUp = false
 
-  if (mode.value === 'video') {
-    const refImg = referenceImageDataUrl.value || undefined
-    clearReferenceImage()
-    await session.runVideo({
-      apiKey: selectedApiKey.value.key,
-      model: selectedModelName.value,
-      vendor: currentVendor.value,
-      prompt,
-      referenceImageDataUrl: refImg,
-      requestFailedLabel: t('playground.requestFailed'),
-      videoTimeoutLabel: t('playground.videoTimeout'),
-      onProgress: () => scrollToBottom(),
-    })
-    return
-  }
-
   await session.runChat({
     apiKey: selectedApiKey.value.key,
     model: selectedModelName.value,
     vendor: currentVendor.value,
     prompt,
     requestFailedLabel: t('playground.requestFailed'),
-    onProgress: () => scrollToBottom(),
   })
 }
 
 async function handleRegenerateLast() {
-  if (isStreaming.value || !selectedApiKey.value || !selectedModelName.value) return
+  if (isStreaming.value || !selectedApiKey.value || !modelReady.value) return
   if (messages.value.length === 0) return
 
   const lastMsg = messages.value[messages.value.length - 1]
-  if (lastMsg.role !== 'assistant' || lastMsg.mode === 'video') return
+  if (lastMsg.role !== 'assistant') return
 
   // Find the preceding user prompt
   let lastUserPrompt = ''
@@ -1563,7 +1191,8 @@ async function handleRegenerateLast() {
       break
     }
   }
-  if (!lastUserPrompt) return
+  const prompt = lastUserPrompt.trim()
+  if (!prompt || !selectedApiKey.value.key) return
 
   messages.value.pop()
   userScrolledUp = false
@@ -1571,15 +1200,18 @@ async function handleRegenerateLast() {
     apiKey: selectedApiKey.value.key,
     model: selectedModelName.value,
     vendor: currentVendor.value,
-    prompt: lastUserPrompt,
+    prompt,
     requestFailedLabel: t('playground.requestFailed'),
     skipAppendUserMessage: true,
-    onProgress: () => scrollToBottom(),
   })
 }
 
+let disposed = false
 onMounted(async () => {
   document.addEventListener('click', handleDocumentClick)
+  document.addEventListener('visibilitychange', session.checkIdleExpiry)
+  window.addEventListener('pageshow', session.checkIdleExpiry)
+  window.addEventListener('pagehide', session.persistNow)
   session.hydrateForUser(authStore?.user?.id ?? null)
 
   // Restore saved scroll offset when returning from another page
@@ -1587,6 +1219,7 @@ onMounted(async () => {
     await nextTick()
     if (messagesContainerRef.value) {
       messagesContainerRef.value.scrollTop = session.state.scrollTop
+      handleMessagesScroll()
     }
   }
 
@@ -1596,25 +1229,29 @@ onMounted(async () => {
       keysAPI.list(1, 50, { status: 'active' }),
     ])
 
+    if (disposed) return
     if (plazaRes.status === 'fulfilled' && plazaRes.value) {
       plazaModels.value = buildAggregatedCatalog(plazaRes.value.groups ?? [])
       syncSelectedModelWithAvailable()
+    }
+
+    const requested = route.query.keyId
+    if (requested !== undefined) {
+      // Clear stale hydrated key before populating activeKeys so we never fire a premature /v1/models request
+      selectedKeyId.value = null
+      isCustomModel.value = false
     }
 
     if (keysRes.status === 'fulfilled' && keysRes.value?.items) {
       activeKeys.value = keysRes.value.items.filter((k) => k.status === 'active')
     }
 
-    const requested = route.query.keyId
     if (requested === undefined) {
       // Preserve previously selected active key across route navigation
       const preservedKey =
         selectedKeyId.value != null && activeKeys.value.some((k) => k.id === selectedKeyId.value)
       if (!preservedKey) {
         selectedKeyId.value = activeKeys.value[0]?.id ?? null
-      } else {
-        // Selected key id unchanged (watcher won't fire), refresh live models explicitly
-        void loadModelsForSelectedKey()
       }
     } else if (
       typeof requested === 'string' &&
@@ -1625,17 +1262,14 @@ onMounted(async () => {
       // A deep link may refer to a key beyond the first page. Never bill a different key silently.
       if (!activeKeys.value.some((k) => k.id === id)) {
         const key = await keysAPI.getById(id).catch(() => null)
+        if (disposed) return
         if (key?.id !== id || key.status !== 'active') {
           selectedKeyId.value = null
           return
         }
         activeKeys.value.push(key)
       }
-      const prevId = selectedKeyId.value
       selectedKeyId.value = id
-      if (prevId === id) {
-        void loadModelsForSelectedKey()
-      }
     } else {
       selectedKeyId.value = null
     }
@@ -1645,12 +1279,20 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
-  // Intentionally do NOT abort active generation/video polling here so switching
-  // pages keeps in-flight chat streams and async video tasks running in background.
+  disposed = true
+  // Intentionally do NOT abort active generation here so switching pages
+  // keeps in-flight SSE streams running in background.
   if (scrollFrame !== null) cancelAnimationFrame(scrollFrame)
+  if (copyResetTimer !== null) {
+    clearTimeout(copyResetTimer)
+    copyResetTimer = null
+  }
   if (modelsAbortController) modelsAbortController.abort()
   session.persistNow()
   document.removeEventListener('click', handleDocumentClick)
+  document.removeEventListener('visibilitychange', session.checkIdleExpiry)
+  window.removeEventListener('pageshow', session.checkIdleExpiry)
+  window.removeEventListener('pagehide', session.persistNow)
 })
 </script>
 

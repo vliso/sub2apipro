@@ -4,11 +4,12 @@
     <iframe
       v-if="isHomeContentUrl"
       :src="homeContent.trim()"
+      sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+      referrerpolicy="no-referrer"
       class="h-screen w-full border-0"
       allowfullscreen
     />
-    <!-- SECURITY: homeContent is an admin-controlled setting -->
-    <div v-else v-html="homeContent" />
+    <div v-else v-html="sanitizedHomeContent" />
   </div>
 
   <!-- Standard VSVE Minimalist Architectural Home Page -->
@@ -559,6 +560,7 @@
 <script setup lang="ts">
 import PortalCode from '@/components/portal/PortalCode.vue'
 import { computed, onMounted, ref } from 'vue'
+import DOMPurify from 'dompurify'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import PortalLayout from '@/components/layout/PortalLayout.vue'
@@ -610,6 +612,9 @@ const isAuthenticated = computed(() => authStore.isAuthenticated)
 const homeContent = computed(() => appStore.cachedPublicSettings?.home_content || '')
 const hasHomeContent = computed(() => Boolean(homeContent.value.trim()))
 const isHomeContentUrl = computed(() => /^https?:\/\//i.test(homeContent.value.trim()))
+const sanitizedHomeContent = computed(() =>
+  hasHomeContent.value && !isHomeContentUrl.value ? DOMPurify.sanitize(homeContent.value) : ''
+)
 
 const modelPlazaEnabled = computed(
   () => appStore.cachedPublicSettings?.model_plaza_enabled !== false

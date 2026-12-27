@@ -86,6 +86,19 @@ describe('PricingHealthPanel', () => {
     getPricingHealthMock.mockResolvedValue(sampleHealth)
   })
 
+  it('counts unverified rules and catalog discounts separately from healthy pricing', async () => {
+    getPricingHealthMock.mockResolvedValueOnce({
+      ...sampleHealth,
+      summary: { ...sampleHealth.summary, unverified_models: 2, below_catalog_models: 3, healthy_models: 4 }
+    })
+    const wrapper = mount(PricingHealthPanel, { global: { stubs: { Icon: true, BaseDialog: true } } })
+    await flushPromises()
+    const cells = wrapper.findAll('button').map(button => button.text())
+    expect(cells).toContain('admin.channels.health.missing3')
+    expect(cells).toContain('admin.channels.health.costInverted4')
+    wrapper.unmount()
+  })
+
   it('loads pricing health metrics and triggers manual audit sync', async () => {
     triggerPricingAuditSyncMock.mockResolvedValue({
       health: sampleHealth,
@@ -169,5 +182,71 @@ describe('PricingHealthPanel', () => {
 
     expect(getPricingHealthMock).toHaveBeenCalledTimes(2)
     expect(wrapper.text()).toContain('2026-12-27')
+  })
+
+  it('ignores stale slow loadHealth response that resolves after a newer loadHealth refresh', async () => {
+    const wrapper = mount(PricingHealthPanel, {
+      global: { stubs: { Icon: true, BaseDialog: true } }
+    })
+    await flushPromises()
+
+    let resolveSlowRefresh!: (value: typeof sampleHealth) => void
+    getPricingHealthMock.mockReturnValueOnce(new Promise((resolve) => { resolveSlowRefresh = resolve }))
+    const slowRefresh = (wrapper.vm as unknown as { loadHealth: () => Promise<void> }).loadHealth()
+    await flushPromises()
+
+    const newerHealth = {
+      ...sampleHealth,
+      summary: { ...sampleHealth.summary, discovered_models: 88, healthy_models: 88 }
+    }
+    getPricingHealthMock.mockResolvedValueOnce(newerHealth)
+    await (wrapper.vm as unknown as { loadHealth: () => Promise<void> }).loadHealth()
+    await flushPromises()
+    expect(wrapper.text()).toContain('88')
+
+    // Now the older slowRefresh resolves with discovered_models: 12 and MUST be ignored
+    resolveSlowRefresh(sampleHealth)
+    await slowRefresh
+    await flushPromises()
+    expect(wrapper.text()).toContain('admin.channels.health.discovered88')
+    expect(wrapper.text()).not.toContain('admin.channels.health.discovered12')
+    wrapper.unmount()
+  })
+
+  it('falls back to raw issue_type when an unknown anomaly code arrives from backend', async () => {
+    getPricingHealthMock.mockResolvedValueOnce({
+      ...sampleHealth,
+      anomalies: [
+        {
+          model: 'future-model',
+          channel_id: 9,
+          channel_name: 'Beta',
+          platform: 'openai',
+          issue_type: 'future_unmapped_issue',
+          severity: 'P1',
+          detail: 'future check'
+        }
+      ]
+    })
+
+    const wrapper = mount(PricingHealthPanel, {
+      global: {
+        stubs: {
+          Icon: true,
+          BaseDialog: {
+            props: ['show', 'title'],
+            template: '<div v-if="show" class="mock-dialog"><slot /></div>'
+          }
+        }
+      }
+    })
+
+    await flushPromises()
+    await wrapper.find('[data-testid="pricing-health-anomalies-btn"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('future_unmapped_issue')
+    expect(wrapper.text()).not.toContain('admin.channels.health.issueTypes.future_unmapped_issue')
+    wrapper.unmount()
   })
 })

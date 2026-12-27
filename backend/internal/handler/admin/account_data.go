@@ -489,19 +489,24 @@ func (h *AccountHandler) importData(ctx context.Context, req DataImportRequest) 
 }
 
 func (h *AccountHandler) listAllProxies(ctx context.Context) ([]service.Proxy, error) {
-	page := 1
+	const maxPages = 500
 	pageSize := dataPageCap
 	var out []service.Proxy
-	for {
+	for page := 1; page <= maxPages; page++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		items, total, err := h.adminService.ListProxies(ctx, page, pageSize, "", "", "", "created_at", "desc")
 		if err != nil {
 			return nil, err
 		}
+		if out == nil && total > 0 {
+			out = make([]service.Proxy, 0, min(int(total), maxPages*pageSize))
+		}
 		out = append(out, items...)
-		if len(out) >= int(total) || len(items) == 0 {
+		if len(out) >= int(total) || len(items) < pageSize {
 			break
 		}
-		page++
 	}
 	return out, nil
 }

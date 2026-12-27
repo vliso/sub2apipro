@@ -29,14 +29,16 @@ export const apiClient: AxiosInstance = axios.create({
 
 // ==================== Request Interceptor ====================
 
-// Get user's timezone
-const getUserTimezone = (): string => {
+// Cache user's timezone once per page load to avoid instantiating Intl.DateTimeFormat on every GET
+const USER_TIMEZONE: string = (() => {
   try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
   } catch {
     return 'UTC'
   }
-}
+})()
+
+const getUserTimezone = (): string => USER_TIMEZONE
 
 const safeStorageGet = (key: string): string | null => {
   try {
@@ -44,6 +46,54 @@ const safeStorageGet = (key: string): string | null => {
   } catch {
     return null
   }
+}
+
+const safeStorageRemove = (key: string): void => {
+  try {
+    localStorage.removeItem(key)
+  } catch {
+    // ignore storage errors in private/restricted contexts
+  }
+}
+
+const safeSessionSet = (key: string, value: string): void => {
+  try {
+    sessionStorage.setItem(key, value)
+  } catch {
+    // ignore storage errors in private/restricted contexts
+  }
+}
+
+const safeSessionRemove = (key: string): void => {
+  try {
+    sessionStorage.removeItem(key)
+  } catch {
+    // ignore storage errors
+  }
+}
+
+const PUBLIC_PORTAL_PATHS = ['/', '/pricing', '/model-plaza', '/quickstart', '/docs', '/status', '/login', '/register']
+
+const isPublicPortalPath = (pathname: string): boolean => {
+  return PUBLIC_PORTAL_PATHS.some((p) => pathname === p || (p !== '/' && pathname.startsWith(`${p}/`)))
+}
+
+const clearAuthClientStorage = (): void => {
+  const rawUser = safeStorageGet('auth_user')
+  if (rawUser) {
+    try {
+      const uid = JSON.parse(rawUser)?.id
+      if (uid !== undefined && uid !== null && String(uid).trim() !== '') {
+        safeSessionRemove(`vsve_playground_session:v1:u_${uid}`)
+      }
+    } catch {
+      // ignore malformed user JSON
+    }
+  }
+  safeStorageRemove('auth_token')
+  safeStorageRemove('refresh_token')
+  safeStorageRemove('auth_user')
+  safeStorageRemove('token_expires_at')
 }
 
 apiClient.interceptors.request.use(
@@ -257,8 +307,8 @@ apiClient.interceptors.response.use(
             // A stale request must never destroy a session that was logged out or replaced while
             // its refresh was in flight (for example, when another tab signs in as another user).
             const sessionChanged =
-              localStorage.getItem('refresh_token') !== refreshToken ||
-              localStorage.getItem('auth_user') !== refreshSessionUser
+              safeStorageGet('refresh_token') !== refreshToken ||
+              safeStorageGet('auth_user') !== refreshSessionUser
             if (sessionChanged) {
               return Promise.reject({
                 status: 401,
@@ -278,14 +328,11 @@ apiClient.interceptors.response.use(
               }
             }
 
-            // Clear tokens and redirect to login
-            localStorage.removeItem('auth_token')
-            localStorage.removeItem('refresh_token')
-            localStorage.removeItem('auth_user')
-            localStorage.removeItem('token_expires_at')
-            sessionStorage.setItem('auth_expired', '1')
+            // Clear tokens, scoped session snapshots, and redirect to login when on a protected page
+            clearAuthClientStorage()
+            safeSessionSet('auth_expired', '1')
 
-            if (!window.location.pathname.includes('/login')) {
+            if (!isPublicPortalPath(window.location.pathname)) {
               window.location.href = '/login'
             }
 
@@ -298,7 +345,7 @@ apiClient.interceptors.response.use(
         }
 
         // No refresh token or is auth endpoint - clear auth and redirect
-        const hasToken = !!localStorage.getItem('auth_token')
+        const hasToken = !!safeStorageGet('auth_token')
         const headers = error.config?.headers as Record<string, unknown> | undefined
         const authHeader = headers?.Authorization ?? headers?.authorization
         const sentAuth =
@@ -308,15 +355,12 @@ apiClient.interceptors.response.use(
               ? authHeader.length > 0
               : !!authHeader
 
-        localStorage.removeItem('auth_token')
-        localStorage.removeItem('refresh_token')
-        localStorage.removeItem('auth_user')
-        localStorage.removeItem('token_expires_at')
+        clearAuthClientStorage()
         if ((hasToken || sentAuth) && !isAuthEndpoint) {
-          sessionStorage.setItem('auth_expired', '1')
+          safeSessionSet('auth_expired', '1')
         }
-        // A failed login must keep the modal mounted to display its error.
-        if (!isAuthEndpoint && !window.location.pathname.includes('/login')) {
+        // A failed login or public portal view must not force-navigate away to /login.
+        if (!isAuthEndpoint && !isPublicPortalPath(window.location.pathname)) {
           window.location.href = '/login'
         }
       }

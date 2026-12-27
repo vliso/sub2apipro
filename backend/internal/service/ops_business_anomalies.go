@@ -82,32 +82,47 @@ func (s *OpsService) GetBusinessAnomalies(ctx context.Context) (*OpsBusinessAnom
 	}
 	s.businessAnomalyCacheMu.Unlock()
 
-	stats := &OpsBusinessAnomalyStats{}
-	if querier, ok := s.opsRepo.(OpsBusinessAnomalyQuerier); ok && querier != nil {
-		var err error
-		stats, err = querier.GetBusinessAnomalyStats(ctx, now)
-		if err != nil {
-			return nil, fmt.Errorf("query business anomaly stats: %w", err)
+	val, err, _ := s.businessAnomalySF.Do("business_anomalies", func() (any, error) {
+		now := time.Now().UTC()
+		s.businessAnomalyCacheMu.Lock()
+		if s.businessAnomalyCache != nil && now.Sub(s.businessAnomalyCacheAt) < opsBusinessAnomalyCacheTTL {
+			cached := s.businessAnomalyCache
+			s.businessAnomalyCacheMu.Unlock()
+			return cached, nil
 		}
-		if stats == nil {
-			stats = &OpsBusinessAnomalyStats{}
+		s.businessAnomalyCacheMu.Unlock()
+
+		stats := &OpsBusinessAnomalyStats{}
+		if querier, ok := s.opsRepo.(OpsBusinessAnomalyQuerier); ok && querier != nil {
+			var qErr error
+			stats, qErr = querier.GetBusinessAnomalyStats(ctx, now)
+			if qErr != nil {
+				return nil, fmt.Errorf("query business anomaly stats: %w", qErr)
+			}
+			if stats == nil {
+				stats = &OpsBusinessAnomalyStats{}
+			}
 		}
+
+		var syncHealth *PricingSyncHealth
+		if s.pricingService != nil {
+			h := s.pricingService.GetSyncHealth()
+			syncHealth = &h
+		}
+
+		resp := buildBusinessAnomaliesResponse(now, stats, syncHealth)
+
+		s.businessAnomalyCacheMu.Lock()
+		s.businessAnomalyCache = resp
+		s.businessAnomalyCacheAt = now
+		s.businessAnomalyCacheMu.Unlock()
+
+		return resp, nil
+	})
+	if err != nil {
+		return nil, err
 	}
-
-	var syncHealth *PricingSyncHealth
-	if s.pricingService != nil {
-		h := s.pricingService.GetSyncHealth()
-		syncHealth = &h
-	}
-
-	resp := buildBusinessAnomaliesResponse(now, stats, syncHealth)
-
-	s.businessAnomalyCacheMu.Lock()
-	s.businessAnomalyCache = resp
-	s.businessAnomalyCacheAt = now
-	s.businessAnomalyCacheMu.Unlock()
-
-	return resp, nil
+	return val.(*OpsBusinessAnomaliesResponse), nil
 }
 
 func buildBusinessAnomaliesResponse(

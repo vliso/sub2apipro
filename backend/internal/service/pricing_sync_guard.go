@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"sort"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
@@ -84,14 +86,25 @@ func (s *PricingService) loadSyncHealthMeta() {
 	s.mu.Unlock()
 }
 
-func (s *PricingService) persistSyncHealthMetaLocked() {
+func cloneSyncHealth(src PricingSyncHealth) PricingSyncHealth {
+	dst := src
+	dst.LastSyncAt = cloneTimePtr(src.LastSyncAt)
+	dst.LastWeeklyAuditAt = cloneTimePtr(src.LastWeeklyAuditAt)
+	dst.WeeklyAuditDueAt = cloneTimePtr(src.WeeklyAuditDueAt)
+	dst.LastAuditPriceChanges = slices.Clone(src.LastAuditPriceChanges)
+	return dst
+}
+
+func (s *PricingService) persistSyncHealthSnapshot(snapshot PricingSyncHealth) {
 	if s == nil || s.cfg == nil || s.cfg.Pricing.DataDir == "" {
 		return
 	}
-	raw, err := json.MarshalIndent(s.syncHealth, "", "  ")
+	raw, err := json.MarshalIndent(snapshot, "", "  ")
 	if err != nil {
 		return
 	}
+	s.metaPersistMu.Lock()
+	defer s.metaPersistMu.Unlock()
 	if err := replacePricingFile(s.getMetaFilePath(), raw); err != nil {
 		logger.LegacyPrintf("service.pricing", "[Pricing] Failed to persist pricing meta: %v", err)
 	}
@@ -106,7 +119,7 @@ func (s *PricingService) GetSyncHealth() PricingSyncHealth {
 	interval := s.weeklyAuditInterval()
 
 	s.mu.RLock()
-	h := s.syncHealth
+	h := cloneSyncHealth(s.syncHealth)
 	h.ModelCount = len(s.pricingData)
 	if h.CurrentHash == "" {
 		h.CurrentHash = s.localHash
@@ -138,8 +151,10 @@ func (s *PricingService) recordSyncSuccess(hash string, modelCount int, markWeek
 		s.syncHealth.WeeklyAuditDueAt = &due
 		s.syncHealth.WeeklyAuditOverdue = false
 	}
-	s.persistSyncHealthMetaLocked()
+	snapshot := cloneSyncHealth(s.syncHealth)
 	s.mu.Unlock()
+
+	s.persistSyncHealthSnapshot(snapshot)
 }
 
 func (s *PricingService) recordSyncFailure(reason string, rejectedCandidate bool) {
@@ -150,8 +165,10 @@ func (s *PricingService) recordSyncFailure(reason string, rejectedCandidate bool
 		s.syncHealth.LastRejectedCandidateReason = reason
 	}
 	failures := s.syncHealth.ConsecutiveSyncFailures
-	s.persistSyncHealthMetaLocked()
+	snapshot := cloneSyncHealth(s.syncHealth)
 	s.mu.Unlock()
+
+	s.persistSyncHealthSnapshot(snapshot)
 
 	if failures >= 2 || rejectedCandidate {
 		logger.LegacyPrintf("service.pricing", "[Pricing][ALERT] Sync/candidate guard triggered (consecutive_failures=%d, rejected=%t): %s", failures, rejectedCandidate, reason)
@@ -214,6 +231,7 @@ func (s *PricingService) RunManualAuditSync() (*PricingAuditSyncResult, error) {
 
 	remoteEnabled := s.cfg != nil && len(s.cfg.Pricing.RemoteURL) > 0
 	remoteSkipped := false
+	reloadedCustom := false
 	if remoteEnabled {
 		if err := s.downloadPricingData(); err != nil {
 			return nil, err
@@ -224,14 +242,15 @@ func (s *PricingService) RunManualAuditSync() (*PricingAuditSyncResult, error) {
 			if err := s.reloadCustomPricingLayers(); err != nil {
 				return nil, err
 			}
+			reloadedCustom = true
 		}
 	}
 
 	s.mu.RLock()
 	hash := s.localHash
 	modelCount := len(s.pricingData)
-	changes := make([]PricingPriceChange, 0)
-	increaseCount := 0
+	increased := make([]PricingPriceChange, 0)
+	decreased := make([]PricingPriceChange, 0)
 	for model, p := range s.pricingData {
 		if p == nil {
 			continue
@@ -244,36 +263,46 @@ func (s *PricingService) RunManualAuditSync() (*PricingAuditSyncResult, error) {
 		inDiff := p.InputCostPerToken - prev.in
 		outDiff := p.OutputCostPerToken - prev.out
 		if inDiff > eps || outDiff > eps {
-			increaseCount++
-			if len(changes) < 50 {
-				changes = append(changes, PricingPriceChange{
-					Model:          model,
-					OldInputPrice:  prev.in,
-					NewInputPrice:  p.InputCostPerToken,
-					OldOutputPrice: prev.out,
-					NewOutputPrice: p.OutputCostPerToken,
-					Direction:      "increased",
-				})
-			}
+			increased = append(increased, PricingPriceChange{
+				Model:          model,
+				OldInputPrice:  prev.in,
+				NewInputPrice:  p.InputCostPerToken,
+				OldOutputPrice: prev.out,
+				NewOutputPrice: p.OutputCostPerToken,
+				Direction:      "increased",
+			})
 		} else if inDiff < -eps || outDiff < -eps {
-			if len(changes) < 50 {
-				changes = append(changes, PricingPriceChange{
-					Model:          model,
-					OldInputPrice:  prev.in,
-					NewInputPrice:  p.InputCostPerToken,
-					OldOutputPrice: prev.out,
-					NewOutputPrice: p.OutputCostPerToken,
-					Direction:      "decreased",
-				})
-			}
+			decreased = append(decreased, PricingPriceChange{
+				Model:          model,
+				OldInputPrice:  prev.in,
+				NewInputPrice:  p.InputCostPerToken,
+				OldOutputPrice: prev.out,
+				NewOutputPrice: p.OutputCostPerToken,
+				Direction:      "decreased",
+			})
 		}
 	}
 	s.mu.RUnlock()
 
+	sort.Slice(increased, func(i, j int) bool { return increased[i].Model < increased[j].Model })
+	sort.Slice(decreased, func(i, j int) bool { return decreased[i].Model < decreased[j].Model })
+	increaseCount := len(increased)
+
+	// 涨价模型全量保留，避免被降价模型挤出 50 条展示上限导致漏报
+	changes := make([]PricingPriceChange, 0, len(increased)+min(len(decreased), 50))
+	changes = append(changes, increased...)
+	if remain := 50 - len(changes); remain > 0 {
+		if len(decreased) > remain {
+			decreased = decreased[:remain]
+		}
+		changes = append(changes, decreased...)
+	}
+
 	s.mu.Lock()
-	s.syncHealth.LastAuditPriceChanges = changes
+	s.syncHealth.LastAuditPriceChanges = slices.Clone(changes)
 	s.mu.Unlock()
-	s.recordSyncSuccess(hash, modelCount, true)
+	markWeeklyAudit := !remoteSkipped || reloadedCustom
+	s.recordSyncSuccess(hash, modelCount, markWeeklyAudit)
 
 	return &PricingAuditSyncResult{
 		Synced:            true,

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -22,7 +23,7 @@ type PricingHealthAnomaly struct {
 	ChannelID            int64    `json:"channel_id,omitempty"`
 	ChannelName          string   `json:"channel_name,omitempty"`
 	Platform             string   `json:"platform,omitempty"`
-	IssueType            string   `json:"issue_type"` // missing_pricing | cost_inverted | invalid_pricing | disabled_channel | price_increased
+	IssueType            string   `json:"issue_type"` // missing_pricing | unverified_pricing | below_catalog_price | cost_inverted | invalid_pricing | disabled_channel | price_increased
 	Severity             string   `json:"severity"`   // P0 | P1 | info
 	Detail               string   `json:"detail"`
 	ReferenceSource      string   `json:"reference_source,omitempty"` // account_stats_rule | catalog_standard | audit_diff
@@ -41,6 +42,8 @@ type PricingHealthSummary struct {
 	PriceIncreasedModels int `json:"price_increased_models"`
 	ExpiredPricingModels int `json:"expired_pricing_models"`
 	CostInvertedModels   int `json:"cost_inverted_models"`
+	BelowCatalogModels   int `json:"below_catalog_models"`
+	UnverifiedModels     int `json:"unverified_models"`
 	InvalidPricingModels int `json:"invalid_pricing_models"`
 	DisabledModels       int `json:"disabled_models"`
 }
@@ -73,9 +76,17 @@ func (h *ChannelHandler) TriggerPricingAuditSync(c *gin.Context) {
 		return
 	}
 
+	if !h.auditSyncRunning.CompareAndSwap(false, true) {
+		response.ErrorFrom(c, infraerrors.TooManyRequests(
+			"PRICING_AUDIT_IN_PROGRESS",
+			"pricing audit sync is already running",
+		))
+		return
+	}
+	defer h.auditSyncRunning.Store(false)
+
 	nowNano := time.Now().UnixNano()
-	lastNano := h.auditSyncLastAt.Load()
-	if lastNano > 0 && time.Duration(nowNano-lastNano) < pricingAuditSyncCooldown {
+	if lastNano := h.auditSyncLastAt.Load(); lastNano > 0 && time.Duration(nowNano-lastNano) < pricingAuditSyncCooldown {
 		remain := (pricingAuditSyncCooldown - time.Duration(nowNano-lastNano)).Round(time.Second)
 		if remain < time.Second {
 			remain = time.Second
@@ -86,21 +97,13 @@ func (h *ChannelHandler) TriggerPricingAuditSync(c *gin.Context) {
 		))
 		return
 	}
-	if !h.auditSyncLastAt.CompareAndSwap(lastNano, nowNano) {
-		response.ErrorFrom(c, infraerrors.TooManyRequests(
-			"PRICING_AUDIT_IN_PROGRESS",
-			"pricing audit sync is already running",
-		))
-		return
-	}
 
 	auditResult, err := h.pricingService.RunManualAuditSync()
 	if err != nil {
-		// 同步失败时允许管理员稍后重试，重置冷却窗口避免卡死
-		h.auditSyncLastAt.Store(0)
 		response.ErrorFrom(c, infraerrors.ServiceUnavailable("PRICING_AUDIT_SYNC_FAILED", fmt.Sprintf("pricing audit sync failed: %v", err)))
 		return
 	}
+	h.auditSyncLastAt.Store(time.Now().UnixNano())
 
 	health, err := h.buildPricingHealth(c.Request.Context())
 	if err != nil {
@@ -134,9 +137,23 @@ func (h *ChannelHandler) buildPricingHealth(ctx context.Context) (*PricingHealth
 	}
 	anomalies := make([]PricingHealthAnomaly, 0)
 
+	catalogCache := make(map[string]*service.ModelPricing)
+	lookupCatalog := func(model string) *service.ModelPricing {
+		if h.billingService == nil {
+			return nil
+		}
+		norm := strings.ToLower(strings.TrimSpace(model))
+		if cached, ok := catalogCache[norm]; ok {
+			return cached
+		}
+		p, _ := h.billingService.GetModelPricing(model)
+		catalogCache[norm] = p
+		return p
+	}
+
 	for i := range channels {
 		ch := &channels[i]
-		inspectChannelPricingHealth(ch, h.billingService, &summary, &anomalies)
+		inspectChannelPricingHealthWithLookup(ch, h.billingService != nil, lookupCatalog, &summary, &anomalies)
 	}
 
 	// 汇总最近一次核价记录到的价格变动
@@ -162,7 +179,7 @@ func (h *ChannelHandler) buildPricingHealth(ctx context.Context) (*PricingHealth
 	}
 
 	// 若未配置渠道模型，仍以目录模型数作为已发现基数；否则已发现模型 = 渠道覆盖模型数
-	activeEvaluated := summary.HealthyModels + summary.MissingPricingModels + summary.CostInvertedModels + summary.InvalidPricingModels
+	activeEvaluated := summary.DiscoveredModels - summary.DisabledModels
 	if summary.DiscoveredModels == 0 && syncHealth.ModelCount > 0 {
 		summary.DiscoveredModels = syncHealth.ModelCount
 		summary.HealthyModels = syncHealth.ModelCount
@@ -203,6 +220,23 @@ func inspectChannelPricingHealth(
 	summary *PricingHealthSummary,
 	anomalies *[]PricingHealthAnomaly,
 ) {
+	lookupCatalog := func(model string) *service.ModelPricing {
+		if billingService == nil {
+			return nil
+		}
+		p, _ := billingService.GetModelPricing(model)
+		return p
+	}
+	inspectChannelPricingHealthWithLookup(ch, billingService != nil, lookupCatalog, summary, anomalies)
+}
+
+func inspectChannelPricingHealthWithLookup(
+	ch *service.Channel,
+	hasBillingService bool,
+	lookupCatalog func(model string) *service.ModelPricing,
+	summary *PricingHealthSummary,
+	anomalies *[]PricingHealthAnomaly,
+) {
 	if ch == nil {
 		return
 	}
@@ -210,11 +244,6 @@ func inspectChannelPricingHealth(
 	seen := make(map[string]struct{})
 	wildcardPrefixes := make(map[string][]string) // platform -> lowercase prefixes
 
-	// 收集渠道自定义的账号统计成本规则，用于识别真实采购倒挂
-	type costRef struct {
-		in  *float64
-		out *float64
-	}
 	accountCostRules := make(map[string]costRef)
 	for _, rule := range ch.AccountStatsPricingRules {
 		for _, p := range rule.Pricing {
@@ -224,7 +253,10 @@ func inspectChannelPricingHealth(
 				if norm == "" || strings.HasSuffix(norm, "*") {
 					continue
 				}
-				accountCostRules[platform+"::"+norm] = costRef{in: p.InputPrice, out: p.OutputPrice}
+				key := platform + "::" + norm
+				if _, exists := accountCostRules[key]; !exists && (p.InputPrice != nil || p.OutputPrice != nil) {
+					accountCostRules[key] = costRef{in: p.InputPrice, out: p.OutputPrice}
+				}
 			}
 		}
 	}
@@ -269,9 +301,6 @@ func inspectChannelPricingHealth(
 			}
 			lower := strings.ToLower(model)
 			isWildcard := strings.HasSuffix(lower, "*")
-			if isWildcard {
-				wildcardPrefixes[platform] = append(wildcardPrefixes[platform], strings.TrimSuffix(lower, "*"))
-			}
 			key := platform + "::" + lower
 			if _, ok := seen[key]; ok {
 				continue
@@ -279,139 +308,29 @@ func inspectChannelPricingHealth(
 			seen[key] = struct{}{}
 			summary.DiscoveredModels++
 
-			// 非 Token 计费模式校验
-			if p.BillingMode == service.BillingModePerRequest || p.BillingMode == service.BillingModeImage || p.BillingMode == service.BillingModeVideo {
-				hasPrice := (p.PerRequestPrice != nil && isFinitePositive(*p.PerRequestPrice)) || len(p.Intervals) > 0
-				if !hasPrice {
-					summary.InvalidPricingModels++
-					*anomalies = append(*anomalies, PricingHealthAnomaly{
-						Model:       model,
-						ChannelID:   ch.ID,
-						ChannelName: ch.Name,
-						Platform:    platform,
-						IssueType:   "invalid_pricing",
-						Severity:    "P0",
-						Detail:      fmt.Sprintf("%s billing mode is missing positive price or tiers", p.BillingMode),
-					})
-				} else {
-					summary.HealthyModels++
+			ref, hasRule := accountCostRules[key]
+			issue := checkPricingCard(p, model, isWildcard, lookupCatalog, ref, hasRule)
+			switch issue.IssueType {
+			case "":
+				summary.HealthyModels++
+				if isWildcard {
+					wildcardPrefixes[platform] = append(wildcardPrefixes[platform], strings.TrimSuffix(lower, "*"))
 				}
 				continue
+			case "missing_pricing":
+				summary.MissingPricingModels++
+			case "invalid_pricing":
+				summary.InvalidPricingModels++
+			case "unverified_pricing":
+				summary.UnverifiedModels++
+			case "cost_inverted":
+				summary.CostInvertedModels++
+			case "below_catalog_price":
+				summary.BelowCatalogModels++
 			}
-
-			// Token 计费模式校验
-			inPrice, outPrice, hasExplicitTokenRate := extractChannelTokenRates(p)
-			if hasExplicitTokenRate {
-				if !isFiniteNonNegativeFloat(inPrice) || !isFiniteNonNegativeFloat(outPrice) {
-					summary.InvalidPricingModels++
-					*anomalies = append(*anomalies, PricingHealthAnomaly{
-						Model:       model,
-						ChannelID:   ch.ID,
-						ChannelName: ch.Name,
-						Platform:    platform,
-						IssueType:   "invalid_pricing",
-						Severity:    "P0",
-						Detail:      "channel pricing contains negative or non-finite rate",
-					})
-					continue
-				}
-				if inPrice == 0 && outPrice == 0 {
-					summary.InvalidPricingModels++
-					*anomalies = append(*anomalies, PricingHealthAnomaly{
-						Model:              model,
-						ChannelID:          ch.ID,
-						ChannelName:        ch.Name,
-						Platform:           platform,
-						IssueType:          "invalid_pricing",
-						Severity:           "P1",
-						Detail:             "both input and output rates are 0 (verify whether intended as free)",
-						ChannelInputPrice:  floatPtr(inPrice),
-						ChannelOutputPrice: floatPtr(outPrice),
-					})
-					continue
-				}
-			} else if !isWildcard {
-				// 规则未显式填单价，校验全局目录是否存在兜底定价
-				if billingService == nil {
-					summary.MissingPricingModels++
-					*anomalies = append(*anomalies, PricingHealthAnomaly{
-						Model:       model,
-						ChannelID:   ch.ID,
-						ChannelName: ch.Name,
-						Platform:    platform,
-						IssueType:   "missing_pricing",
-						Severity:    "P0",
-						Detail:      "no channel override price and billing catalog unavailable",
-					})
-					continue
-				}
-				catalogPricing, err := billingService.GetModelPricing(model)
-				if err != nil || catalogPricing == nil || (catalogPricing.InputPricePerToken <= 0 && catalogPricing.OutputPricePerToken <= 0) {
-					summary.MissingPricingModels++
-					*anomalies = append(*anomalies, PricingHealthAnomaly{
-						Model:       model,
-						ChannelID:   ch.ID,
-						ChannelName: ch.Name,
-						Platform:    platform,
-						IssueType:   "missing_pricing",
-						Severity:    "P0",
-						Detail:      "no channel override price and model missing from global pricing catalog",
-					})
-					continue
-				}
-				inPrice = catalogPricing.InputPricePerToken
-				outPrice = catalogPricing.OutputPricePerToken
-			}
-
-			// 成本倒挂检查（仅针对非通配符模型）
-			if !isWildcard {
-				if ref, hasRule := accountCostRules[key]; hasRule {
-					inverted, refIn, refOut := isRateInvertedAgainstPtrs(inPrice, outPrice, ref.in, ref.out)
-					if inverted {
-						summary.CostInvertedModels++
-						*anomalies = append(*anomalies, PricingHealthAnomaly{
-							Model:                model,
-							ChannelID:            ch.ID,
-							ChannelName:          ch.Name,
-							Platform:             platform,
-							IssueType:            "cost_inverted",
-							Severity:             "P0",
-							Detail:               "channel billing rate is lower than configured account stats cost rule",
-							ReferenceSource:      "account_stats_rule",
-							ChannelInputPrice:    floatPtr(inPrice),
-							ChannelOutputPrice:   floatPtr(outPrice),
-							ReferenceInputPrice:  refIn,
-							ReferenceOutputPrice: refOut,
-						})
-						continue
-					}
-				} else if hasExplicitTokenRate && billingService != nil {
-					if catalogPricing, err := billingService.GetModelPricing(model); err == nil && catalogPricing != nil {
-						catIn := catalogPricing.InputPricePerToken
-						catOut := catalogPricing.OutputPricePerToken
-						if (catIn > 0 && inPrice+1e-15 < catIn) || (catOut > 0 && outPrice+1e-15 < catOut) {
-							summary.CostInvertedModels++
-							*anomalies = append(*anomalies, PricingHealthAnomaly{
-								Model:                model,
-								ChannelID:            ch.ID,
-								ChannelName:          ch.Name,
-								Platform:             platform,
-								IssueType:            "cost_inverted",
-								Severity:             "P1",
-								Detail:               "channel custom rate is lower than standard catalog reference price",
-								ReferenceSource:      "catalog_standard",
-								ChannelInputPrice:    floatPtr(inPrice),
-								ChannelOutputPrice:   floatPtr(outPrice),
-								ReferenceInputPrice:  floatPtr(catIn),
-								ReferenceOutputPrice: floatPtr(catOut),
-							})
-							continue
-						}
-					}
-				}
-			}
-
-			summary.HealthyModels++
+			issue.Model, issue.Platform = model, platform
+			issue.ChannelID, issue.ChannelName = ch.ID, ch.Name
+			*anomalies = append(*anomalies, issue)
 		}
 	}
 
@@ -434,7 +353,7 @@ func inspectChannelPricingHealth(
 			seen[key] = struct{}{}
 			summary.DiscoveredModels++
 
-			if billingService == nil {
+			if !hasBillingService {
 				summary.MissingPricingModels++
 				*anomalies = append(*anomalies, PricingHealthAnomaly{
 					Model:       target,
@@ -447,8 +366,8 @@ func inspectChannelPricingHealth(
 				})
 				continue
 			}
-			catalogPricing, err := billingService.GetModelPricing(target)
-			if err != nil || catalogPricing == nil || (catalogPricing.InputPricePerToken <= 0 && catalogPricing.OutputPricePerToken <= 0) {
+			catalogPricing := lookupCatalog(target)
+			if catalogPricing == nil || (catalogPricing.InputPricePerToken <= 0 && catalogPricing.OutputPricePerToken <= 0 && catalogPricing.ImageInputPricePerToken <= 0 && catalogPricing.ImageOutputPricePerToken <= 0) {
 				summary.MissingPricingModels++
 				*anomalies = append(*anomalies, PricingHealthAnomaly{
 					Model:       target,
@@ -466,38 +385,103 @@ func inspectChannelPricingHealth(
 	}
 }
 
-func extractChannelTokenRates(p *service.ChannelModelPricing) (inRate, outRate float64, explicit bool) {
-	if p == nil {
-		return 0, 0, false
-	}
-	if p.InputPrice != nil || p.OutputPrice != nil {
-		if p.InputPrice != nil {
-			inRate = *p.InputPrice
-		}
-		if p.OutputPrice != nil {
-			outRate = *p.OutputPrice
-		}
-		return inRate, outRate, true
-	}
-	for _, iv := range p.Intervals {
-		if iv.InputPrice != nil || iv.OutputPrice != nil {
-			if iv.InputPrice != nil {
-				inRate = *iv.InputPrice
-			}
-			if iv.OutputPrice != nil {
-				outRate = *iv.OutputPrice
-			}
-			return inRate, outRate, true
-		}
-	}
-	return 0, 0, false
+type costRef struct {
+	in, out *float64
 }
 
-func isRateInvertedAgainstPtrs(inPrice, outPrice float64, refIn, refOut *float64) (bool, *float64, *float64) {
+func validRequestRates(p *service.ChannelModelPricing) bool {
+	if p.PerRequestPrice != nil && !isFinitePositive(*p.PerRequestPrice) {
+		return false
+	}
+	for _, tier := range p.Intervals {
+		price := tier.PerRequestPrice
+		if price == nil {
+			price = p.PerRequestPrice
+		}
+		if price == nil || !isFinitePositive(*price) {
+			return false
+		}
+	}
+	return p.PerRequestPrice != nil || len(p.Intervals) > 0
+}
+
+func checkPricingCard(p *service.ChannelModelPricing, model string, wildcard bool, lookupCatalog func(model string) *service.ModelPricing, ref costRef, hasRule bool) PricingHealthAnomaly {
+	if err := service.ValidateIntervals(p.Intervals, p.BillingMode); err != nil {
+		return PricingHealthAnomaly{IssueType: "invalid_pricing", Severity: "P0", Detail: err.Error()}
+	}
+	switch p.BillingMode {
+	case service.BillingModePerRequest, service.BillingModeImage, service.BillingModeVideo:
+		if !validRequestRates(p) {
+			return PricingHealthAnomaly{IssueType: "invalid_pricing", Severity: "P0", Detail: fmt.Sprintf("%s billing mode is missing a positive default or tier price", p.BillingMode)}
+		}
+		return PricingHealthAnomaly{}
+	}
+	var catalog *service.ModelPricing
+	if !wildcard && lookupCatalog != nil {
+		catalog = lookupCatalog(model)
+	}
+	if !hasRule && catalog != nil {
+		ref = costRef{&catalog.InputPricePerToken, &catalog.OutputPricePerToken}
+	}
+	resolver := &service.ModelPricingResolver{}
+	resolved := resolver.ResolveChannelTokenRates(p, catalog)
+	if resolved == nil {
+		return PricingHealthAnomaly{IssueType: "missing_pricing", Severity: "P0", Detail: "pricing card is nil"}
+	}
+	// Prices are constant over (min, max]. Include gaps between tiers.
+	probes := []int{1}
+	for _, iv := range resolved.Intervals {
+		if iv.MinTokens < math.MaxInt {
+			probes = append(probes, iv.MinTokens+1)
+		}
+		if iv.MaxTokens != nil && *iv.MaxTokens < math.MaxInt {
+			probes = append(probes, *iv.MaxTokens+1)
+		}
+	}
+	var warning PricingHealthAnomaly
+	slices.Sort(probes)
+	for _, tokens := range slices.Compact(probes) {
+		rate := resolver.GetIntervalPricing(resolved, tokens)
+		if rate == nil {
+			if wildcard {
+				return PricingHealthAnomaly{IssueType: "unverified_pricing", Severity: "P1", Detail: "wildcard depends on concrete model pricing; verify mapped models individually"}
+			}
+			return PricingHealthAnomaly{IssueType: "missing_pricing", Severity: "P0", Detail: fmt.Sprintf("no channel or catalog rate for %d context tokens", tokens)}
+		}
+		in, out := rate.InputPricePerToken, rate.OutputPricePerToken
+		imgIn, imgOut := rate.ImageInputPricePerToken, rate.ImageOutputPricePerToken
+		if !isFiniteNonNegativeFloat(in) || !isFiniteNonNegativeFloat(out) ||
+			!isFiniteNonNegativeFloat(imgIn) || !isFiniteNonNegativeFloat(imgOut) ||
+			!isFiniteNonNegativeFloat(rate.CacheCreationPricePerToken) ||
+			!isFiniteNonNegativeFloat(rate.CacheCreation5mPrice) ||
+			!isFiniteNonNegativeFloat(rate.CacheCreation1hPrice) ||
+			!isFiniteNonNegativeFloat(rate.CacheReadPricePerToken) {
+			return PricingHealthAnomaly{IssueType: "invalid_pricing", Severity: "P0", Detail: fmt.Sprintf("invalid token rate at %d context tokens", tokens)}
+		}
+		if in == 0 && out == 0 && imgIn == 0 && imgOut == 0 {
+			return PricingHealthAnomaly{IssueType: "invalid_pricing", Severity: "P1", Detail: fmt.Sprintf("all token rates are zero at %d context tokens; verify intentional free pricing", tokens)}
+		}
+		// Missing or invalid tiers take precedence over comparison warnings.
+		if warning.IssueType == "" && ref.exceeds(in, out) {
+			warning = PricingHealthAnomaly{
+				IssueType: "below_catalog_price", Severity: "P1", ReferenceSource: "catalog_standard",
+				Detail:            fmt.Sprintf("channel rate below catalog reference at %d context tokens", tokens),
+				ChannelInputPrice: floatPtr(in), ChannelOutputPrice: floatPtr(out),
+				ReferenceInputPrice: ref.in, ReferenceOutputPrice: ref.out,
+			}
+			if hasRule {
+				warning.IssueType, warning.Severity, warning.ReferenceSource = "cost_inverted", "P0", "account_stats_rule"
+				warning.Detail = fmt.Sprintf("channel rate below configured account stats rate at %d context tokens", tokens)
+			}
+		}
+	}
+	return warning
+}
+
+func (ref costRef) exceeds(inPrice, outPrice float64) bool {
 	const eps = 1e-15
-	inverted := (refIn != nil && *refIn > 0 && inPrice+eps < *refIn) ||
-		(refOut != nil && *refOut > 0 && outPrice+eps < *refOut)
-	return inverted, refIn, refOut
+	return (ref.in != nil && *ref.in > 0 && inPrice+eps < *ref.in) ||
+		(ref.out != nil && *ref.out > 0 && outPrice+eps < *ref.out)
 }
 
 func coveredByWildcard(lowerModel string, prefixes []string) bool {

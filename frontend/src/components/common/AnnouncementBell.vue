@@ -259,8 +259,9 @@
                   </button>
                   <button
                     v-if="!selectedAnnouncement.read_at"
+                    :disabled="markingReadId === selectedAnnouncement.id"
                     @click="markAsReadAndClose(selectedAnnouncement.id)"
-                    class="rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 px-5 py-2.5 text-sm font-medium text-white shadow-lg shadow-blue-500/30 transition-all hover:shadow-xl hover:scale-105"
+                    class="rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 px-5 py-2.5 text-sm font-medium text-white shadow-lg shadow-blue-500/30 transition-all hover:shadow-xl hover:scale-105 disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     <span class="flex items-center gap-2">
                       <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -283,11 +284,10 @@
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { storeToRefs } from 'pinia'
-import { marked } from 'marked'
-import DOMPurify from 'dompurify'
 import { useAppStore } from '@/stores/app'
 import { useAnnouncementStore } from '@/stores/announcements'
 import { formatRelativeTime, formatRelativeWithDateTime } from '@/utils/format'
+import { renderSafeMarkdown } from '@/utils/safeMarkdown'
 import type { UserAnnouncement } from '@/types'
 import Icon from '@/components/icons/Icon.vue'
 import '@/styles/announcement-markdown.css'
@@ -295,12 +295,6 @@ import '@/styles/announcement-markdown.css'
 const { t } = useI18n()
 const appStore = useAppStore()
 const announcementStore = useAnnouncementStore()
-
-// Configure marked
-marked.setOptions({
-  breaks: true,
-  gfm: true,
-})
 
 // Use store state (storeToRefs for reactivity)
 const { announcements, loading } = storeToRefs(announcementStore)
@@ -310,12 +304,12 @@ const unreadCount = computed(() => announcementStore.unreadCount)
 const isModalOpen = ref(false)
 const detailModalOpen = ref(false)
 const selectedAnnouncement = ref<UserAnnouncement | null>(null)
+const markingReadId = ref<number | null>(null)
+const inFlightMarkReads = new Map<number, Promise<boolean>>()
 
 // Methods
 function renderMarkdown(content: string): string {
-  if (!content) return ''
-  const html = marked.parse(content) as string
-  return DOMPurify.sanitize(html)
+  return renderSafeMarkdown(content, { breaks: true })
 }
 
 function openModal() {
@@ -340,15 +334,25 @@ function closeDetail() {
   selectedAnnouncement.value = null
 }
 
-async function markAsRead(id: number) {
-  try {
-    const marked = await announcementStore.markAsRead(id)
-    if (!marked) appStore.showError(t('common.unknownError'))
-    return marked
-  } catch (err: any) {
-    appStore.showError(err?.message || t('common.unknownError'))
-    return false
-  }
+async function markAsRead(id: number): Promise<boolean> {
+  const existing = inFlightMarkReads.get(id)
+  if (existing) return existing
+  markingReadId.value = id
+  const task = (async () => {
+    try {
+      const markedOk = await announcementStore.markAsRead(id)
+      if (!markedOk) appStore.showError(t('common.unknownError'))
+      return markedOk
+    } catch (err: any) {
+      appStore.showError(err?.message || t('common.unknownError'))
+      return false
+    } finally {
+      inFlightMarkReads.delete(id)
+      if (markingReadId.value === id) markingReadId.value = null
+    }
+  })()
+  inFlightMarkReads.set(id, task)
+  return task
 }
 
 async function markAsReadAndClose(id: number) {

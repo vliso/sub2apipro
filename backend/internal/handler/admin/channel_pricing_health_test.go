@@ -190,7 +190,16 @@ func TestChannelHandler_GetPricingHealth_ClassifiesAnomalies(t *testing.T) {
 	require.Equal(t, 0, envelope.Code)
 	require.Equal(t, 5, envelope.Data.Summary.DiscoveredModels)
 	require.Equal(t, 1, envelope.Data.Summary.HealthyModels)
-	require.Equal(t, 1, envelope.Data.Summary.CostInvertedModels)
+	require.Zero(t, envelope.Data.Summary.CostInvertedModels)
+	require.Equal(t, 1, envelope.Data.Summary.BelowCatalogModels)
+	var found bool
+	for _, issue := range envelope.Data.Anomalies {
+		if issue.IssueType == "below_catalog_price" {
+			found = true
+			require.Equal(t, "catalog_standard", issue.ReferenceSource)
+		}
+	}
+	require.True(t, found)
 	require.Equal(t, 1, envelope.Data.Summary.InvalidPricingModels)
 	require.Equal(t, 1, envelope.Data.Summary.MissingPricingModels)
 	require.Equal(t, 1, envelope.Data.Summary.DisabledModels)
@@ -233,4 +242,151 @@ func TestChannelHandler_GetPricingHealth_ClassifiesAnomalies(t *testing.T) {
 	syncW2 := httptest.NewRecorder()
 	r.ServeHTTP(syncW2, syncReq2)
 	require.Equal(t, http.StatusTooManyRequests, syncW2.Code)
+}
+
+func TestPricingHealthEffectiveRates(t *testing.T) {
+	pos, zero := 0.00001, 0.0
+	max := 100
+	for _, tc := range []struct {
+		name      string
+		mode      service.BillingMode
+		rate      *float64
+		intervals []service.PricingInterval
+		healthy   bool
+	}{
+		{"empty request tier", service.BillingModePerRequest, nil, []service.PricingInterval{{}}, false},
+		{"inherited default", service.BillingModeImage, &pos, []service.PricingInterval{{}}, true},
+		{"missing later tier", service.BillingModeVideo, nil, []service.PricingInterval{{PerRequestPrice: &pos}, {}}, false},
+		{"later zero tier", service.BillingModeToken, &pos, []service.PricingInterval{{MinTokens: 100, InputPrice: &zero, OutputPrice: &zero}}, false},
+		{"tier gap", service.BillingModeToken, nil, []service.PricingInterval{{MaxTokens: &max, InputPrice: &pos, OutputPrice: &pos}}, false},
+		{"complete tiers", service.BillingModeToken, nil, []service.PricingInterval{{MaxTokens: &max, InputPrice: &pos, OutputPrice: &pos}, {MinTokens: 100, InputPrice: &pos, OutputPrice: &pos}}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := service.ChannelModelPricing{Platform: "gemini", Models: []string{"example"}, BillingMode: tc.mode, Intervals: tc.intervals}
+			if tc.mode == service.BillingModeToken {
+				p.InputPrice, p.OutputPrice = tc.rate, tc.rate
+			} else {
+				p.PerRequestPrice = tc.rate
+			}
+			ch := &service.Channel{Status: service.StatusActive, ModelPricing: []service.ChannelModelPricing{p}}
+			var s PricingHealthSummary
+			var a []PricingHealthAnomaly
+			inspectChannelPricingHealth(ch, nil, &s, &a)
+			require.Equal(t, tc.healthy, s.HealthyModels == 1)
+			require.Equal(t, 1, s.HealthyModels+len(a))
+		})
+	}
+}
+
+func TestPricingHealthWildcardWithoutRates(t *testing.T) {
+	ch := &service.Channel{Status: service.StatusActive,
+		ModelPricing: []service.ChannelModelPricing{{Platform: "gemini", Models: []string{"gemini-*"}}},
+		ModelMapping: map[string]map[string]string{"gemini": {"alias": "gemini-new", "alias2": "gemini-new"}}}
+	var s PricingHealthSummary
+	var a []PricingHealthAnomaly
+	inspectChannelPricingHealth(ch, nil, &s, &a)
+	require.Zero(t, s.HealthyModels)
+	require.Equal(t, 2, s.DiscoveredModels)
+	require.Len(t, a, 2)
+	require.Equal(t, "unverified_pricing", a[0].IssueType)
+	require.Equal(t, "gemini-new", a[1].Model)
+	require.Equal(t, "missing_pricing", a[1].IssueType)
+}
+
+func TestPricingHealthAccountCostOnLaterTier(t *testing.T) {
+	base, discounted := 0.00001, 0.000001
+	p := service.ChannelModelPricing{Models: []string{"example"}, InputPrice: &base, OutputPrice: &base,
+		Intervals: []service.PricingInterval{{MinTokens: 100, InputPrice: &discounted}}}
+	ch := &service.Channel{
+		Status: service.StatusActive, ModelPricing: []service.ChannelModelPricing{p},
+		AccountStatsPricingRules: []service.AccountStatsPricingRule{
+			{Pricing: []service.ChannelModelPricing{{Models: p.Models, InputPrice: &base}}},
+			{Pricing: []service.ChannelModelPricing{{Models: p.Models, InputPrice: &discounted}}},
+		},
+	}
+	var summary PricingHealthSummary
+	var anomalies []PricingHealthAnomaly
+	inspectChannelPricingHealth(ch, nil, &summary, &anomalies)
+	require.Len(t, anomalies, 1)
+	require.Equal(t, 1, summary.CostInvertedModels)
+	require.Zero(t, summary.BelowCatalogModels)
+	require.Equal(t, "account_stats_rule", anomalies[0].ReferenceSource)
+	require.Equal(t, discounted, *anomalies[0].ChannelInputPrice)
+	require.Equal(t, base, *anomalies[0].ReferenceInputPrice)
+}
+
+func TestPricingHealthNilCardAndImageCacheRates(t *testing.T) {
+	// 1. ResolveChannelTokenRates must safely handle nil card without panic
+	resolver := &service.ModelPricingResolver{}
+	require.Nil(t, resolver.ResolveChannelTokenRates(nil, nil))
+
+	// 2. Token-billed image model with positive ImageOutputPrice and zero text prices is valid (healthy)
+	zero := 0.0
+	imgOut := 0.00003
+	neg := -0.000001
+	pos := 0.000005
+
+	ch := &service.Channel{
+		Status: service.StatusActive,
+		ModelPricing: []service.ChannelModelPricing{
+			{
+				Platform:         service.PlatformGemini,
+				Models:           []string{"gemini-image-token"},
+				BillingMode:      service.BillingModeToken,
+				InputPrice:       &zero,
+				OutputPrice:      &zero,
+				ImageOutputPrice: &imgOut,
+			},
+			{
+				Platform:       service.PlatformAnthropic,
+				Models:         []string{"claude-neg-cache"},
+				BillingMode:    service.BillingModeToken,
+				InputPrice:     &pos,
+				OutputPrice:    &pos,
+				CacheReadPrice: &neg,
+			},
+		},
+	}
+
+	var summary PricingHealthSummary
+	var anomalies []PricingHealthAnomaly
+	inspectChannelPricingHealth(ch, nil, &summary, &anomalies)
+	require.Equal(t, 2, summary.DiscoveredModels)
+	require.Equal(t, 1, summary.HealthyModels)
+	require.Equal(t, 1, summary.InvalidPricingModels)
+	require.Len(t, anomalies, 1)
+	require.Equal(t, "claude-neg-cache", anomalies[0].Model)
+	require.Equal(t, "invalid_pricing", anomalies[0].IssueType)
+	require.Equal(t, "P0", anomalies[0].Severity)
+}
+
+func TestChannelHandler_TriggerPricingAuditSync_RejectsInFlightConcurrentRequest(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	cfg := &config.Config{
+		Pricing: config.PricingConfig{
+			DataDir:                  t.TempDir(),
+			RemoteURL:                "https://example.com/pricing.json",
+			HashURL:                  "https://example.com/pricing.sha256",
+			StrictHashVerify:         true,
+			WeeklyAuditIntervalHours: 168,
+		},
+	}
+	remote := &stubPricingRemoteClient{body: []byte(`{"gpt-5.4":{"input_cost_per_token":0.000002,"output_cost_per_token":0.00001}}`)}
+	pricingSvc := service.NewPricingService(cfg, remote)
+	require.NoError(t, pricingSvc.Initialize())
+	t.Cleanup(func() { pricingSvc.Stop() })
+
+	handler := NewChannelHandler(nil, nil, pricingSvc)
+	// Simulate an in-flight audit sync even if cooldown window has elapsed
+	handler.auditSyncRunning.Store(true)
+
+	r := gin.New()
+	r.POST("/api/v1/admin/channels/pricing/audit-sync", handler.TriggerPricingAuditSync)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/channels/pricing/audit-sync", nil)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	require.Equal(t, http.StatusTooManyRequests, w.Code)
+	require.Contains(t, w.Body.String(), "PRICING_AUDIT_IN_PROGRESS")
 }

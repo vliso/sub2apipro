@@ -1,7 +1,7 @@
 package middleware
 
 import (
-	"log"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -30,13 +30,13 @@ func CORS(cfg config.CORSConfig) gin.HandlerFunc {
 
 	corsWarningOnce.Do(func() {
 		if len(allowedOrigins) == 0 {
-			log.Println("Warning: CORS allowed_origins not configured; cross-origin requests will be rejected.")
+			slog.Warn("cors_allowed_origins_empty", "msg", "cross-origin requests will be rejected")
 		}
 		if wildcardWithSpecific {
-			log.Println("Warning: CORS allowed_origins includes '*'; wildcard will take precedence over explicit origins.")
+			slog.Warn("cors_wildcard_precedence", "msg", "wildcard '*' takes precedence over explicit origins")
 		}
 		if allowAll && allowCredentials {
-			log.Println("Warning: CORS allowed_origins set to '*', disabling allow_credentials.")
+			slog.Warn("cors_credentials_disabled_for_wildcard")
 		}
 	})
 	if allowAll && allowCredentials {

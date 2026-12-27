@@ -1,4 +1,5 @@
-import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
+import { flushPromises, mount, RouterLinkStub } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import PlaygroundView from '../PlaygroundView.vue'
 import { getModelPlaza } from '@/api/modelPlaza'
@@ -38,11 +39,22 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+function mountPlayground(extra?: { attachTo?: HTMLElement }) {
+  return mount(PlaygroundView, {
+    ...extra,
+    global: { plugins: [createPinia()], stubs: { RouterLink: RouterLinkStub } },
+  })
+}
+
+function withTestModel() {
+  return vi.fn().mockResolvedValueOnce(Response.json({ data: [{ id: 'test-model' }] }))
+}
+
 describe('Playground response rendering', () => {
   it('avoids a disabled model catalog and explains why models are unavailable', async () => {
     settings.model_plaza_enabled = false
     vi.mocked(getModelPlaza).mockClear()
-    const wrapper = mount(PlaygroundView)
+    const wrapper = mountPlayground()
     await flushPromises()
     expect(getModelPlaza).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('playground.catalogDisabled')
@@ -52,7 +64,7 @@ describe('Playground response rendering', () => {
   it('uses the requested active key beyond page one', async () => {
     query.keyId = '72'
     getById.mockResolvedValue({ id: 72, name: 'extra', key: 'fixture', status: 'active' })
-    const wrapper = mount(PlaygroundView)
+    const wrapper = mountPlayground()
     await flushPromises()
     expect(getById).toHaveBeenCalledWith(72)
     expect(wrapper.get('[aria-label="playground.apiKeyLabel"]').text()).toContain('extra')
@@ -62,7 +74,7 @@ describe('Playground response rendering', () => {
   it.each(['72', 'invalid', '0'])('does not silently substitute a different key for %s', async (keyId) => {
     query.keyId = keyId
     getById.mockRejectedValue(new Error('missing'))
-    const wrapper = mount(PlaygroundView)
+    const wrapper = mountPlayground()
     await flushPromises()
     await wrapper.get('textarea').setValue('hello')
     expect(wrapper.get('[aria-label="playground.apiKeyLabel"]').text()).toContain('playground.keyUnavailable')
@@ -73,8 +85,8 @@ describe('Playground response rendering', () => {
   it('uses the original stream setting if the switch changes before headers arrive', async () => {
     let resolve!: (res: Response) => void
     const response = new Promise<Response>((done) => { resolve = done })
-    vi.stubGlobal('fetch', vi.fn().mockReturnValue(response))
-    const wrapper = mount(PlaygroundView)
+    vi.stubGlobal('fetch', withTestModel().mockReturnValue(response))
+    const wrapper = mountPlayground()
     await flushPromises()
     await wrapper.get('textarea').setValue('hello')
     await wrapper.get('button[title="playground.send"]').trigger('click')
@@ -87,8 +99,8 @@ describe('Playground response rendering', () => {
   })
 
   it('accepts JSON when a server responds without streaming', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ choices: [{ message: { content: 'ok' } }] })))
-    const wrapper = mount(PlaygroundView)
+    vi.stubGlobal('fetch', withTestModel().mockResolvedValue(Response.json({ choices: [{ message: { content: 'ok' } }] })))
+    const wrapper = mountPlayground()
     await flushPromises()
     await wrapper.get('textarea').setValue('hello')
     await wrapper.get('button[title="playground.send"]').trigger('click')
@@ -100,8 +112,8 @@ describe('Playground response rendering', () => {
   it('renders each chunk before the response closes and displays streamed errors', async () => {
     let controller!: ReadableStreamDefaultController<Uint8Array>
     const body = new ReadableStream<Uint8Array>({ start(c) { controller = c } })
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, body }))
-    const wrapper = mount(PlaygroundView)
+    vi.stubGlobal('fetch', withTestModel().mockResolvedValue({ ok: true, body }))
+    const wrapper = mountPlayground()
     await flushPromises()
     await wrapper.get('textarea').setValue('hello')
     await wrapper.get('button[title="playground.send"]').trigger('click')
@@ -141,7 +153,7 @@ describe('Playground response rendering', () => {
     })
     vi.stubGlobal('fetch', fetchMock)
 
-    const wrapper = mount(PlaygroundView)
+    const wrapper = mountPlayground()
     await flushPromises()
     expect(wrapper.get('[data-test="playground-model-picker"]').text()).toContain('gpt-6.3-astra')
 
@@ -152,8 +164,82 @@ describe('Playground response rendering', () => {
     wrapper.unmount()
   })
 
+  it('blocks sending while switching keys and honors an empty live list', async () => {
+    listKeys.mockResolvedValue({ items: [
+      { id: 1, name: 'First', key: 'one', status: 'active' },
+      { id: 2, name: 'Second', key: 'two', status: 'active' },
+    ] })
+    let finish!: (res: Response) => void
+    const fetchMock = withTestModel().mockReturnValueOnce(new Promise<Response>((resolve) => { finish = resolve }))
+    vi.stubGlobal('fetch', fetchMock)
+    const wrapper = mountPlayground()
+    await flushPromises()
+    await wrapper.get('textarea').setValue('hello')
+    const send = wrapper.get('button[title="playground.send"]')
+    expect(send.attributes('disabled')).toBeUndefined()
+    await wrapper.get('[aria-label="playground.apiKeyLabel"]').trigger('click')
+    await wrapper.findAll('button').find((b) => b.text().includes('Second'))!.trigger('click')
+    expect(send.attributes('disabled')).toBeDefined()
+    finish(Response.json({ data: [] }))
+    await flushPromises()
+    expect(send.attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-test="playground-model-picker"]').text()).not.toContain('test-model')
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
+  it('ignores a late model response from the previous key', async () => {
+    listKeys.mockResolvedValue({ items: [
+      { id: 1, name: 'First', key: 'one', status: 'active' },
+      { id: 2, name: 'Second', key: 'two', status: 'active' },
+    ] })
+    let finish!: (res: Response) => void
+    const fetchMock = vi.fn()
+      .mockReturnValueOnce(new Promise<Response>((resolve) => { finish = resolve }))
+      .mockResolvedValueOnce(Response.json({ data: [{ id: 'model-two' }] }))
+    vi.stubGlobal('fetch', fetchMock)
+    const wrapper = mountPlayground()
+    await flushPromises()
+    await wrapper.get('[aria-label="playground.apiKeyLabel"]').trigger('click')
+    await wrapper.findAll('button').find((b) => b.text().includes('Second'))!.trigger('click')
+    await flushPromises()
+    expect(fetchMock.mock.calls[0][1].signal.aborted).toBe(true)
+    finish(Response.json({ data: [{ id: 'model-one' }] }))
+    await flushPromises()
+    expect(wrapper.get('[data-test="playground-model-picker"]').text()).toContain('model-two')
+    wrapper.unmount()
+  })
+
+  it('renews idle time on typing and clears an overdue draft when a suspended tab resumes', async () => {
+    const day = 24 * 60 * 60 * 1000
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+    vi.stubGlobal('fetch', withTestModel())
+    const wrapper = mountPlayground()
+    try {
+      await flushPromises()
+      vi.advanceTimersByTime(day - 1000)
+      const draft = wrapper.get('textarea')
+      await draft.setValue('keep this draft')
+      vi.advanceTimersByTime(1000)
+      await flushPromises()
+      expect((draft.element as HTMLTextAreaElement).value).toBe('keep this draft')
+      vi.setSystemTime(Date.now() + day)
+      document.dispatchEvent(new Event('visibilitychange'))
+      await flushPromises()
+      // Wait beyond debounce window to verify watchers do not resurrect expired sessionStorage
+      vi.advanceTimersByTime(500)
+      await flushPromises()
+      expect((draft.element as HTMLTextAreaElement).value).toBe('')
+      expect(sessionStorage.getItem('vsve_playground_session:v1:u_1')).toBeNull()
+    } finally {
+      wrapper.unmount()
+      resetPlaygroundSession()
+      vi.useRealTimers()
+    }
+  })
+
   it('does not render export config or new chat buttons in header', async () => {
-    const wrapper = mount(PlaygroundView)
+    const wrapper = mountPlayground()
     await flushPromises()
     expect(wrapper.text()).not.toContain('playground.export')
     expect(wrapper.text()).not.toContain('playground.newChat')
@@ -177,7 +263,7 @@ describe('Playground response rendering', () => {
       })
     )
 
-    const first = mount(PlaygroundView)
+    const first = mountPlayground()
     await flushPromises()
     await first.get('[aria-label="playground.apiKeyLabel"]').trigger('click')
     await first.findAll('button').find((b) => b.text().includes('Key Two'))!.trigger('click')
@@ -193,7 +279,7 @@ describe('Playground response rendering', () => {
     first.unmount()
 
     // Navigate back to Playground
-    const second = mount(PlaygroundView)
+    const second = mountPlayground()
     await flushPromises()
     expect(second.get('.playground-prose').text()).toBe('persisted reply')
     expect((second.get('textarea').element as HTMLTextAreaElement).value).toBe('unfinished draft')
@@ -214,7 +300,7 @@ describe('Playground response rendering', () => {
       })
     )
 
-    const first = mount(PlaygroundView)
+    const first = mountPlayground()
     await flushPromises()
     await first.get('textarea').setValue('stream across pages')
     await first.get('button[title="playground.send"]').trigger('click')
@@ -235,39 +321,78 @@ describe('Playground response rendering', () => {
     await flushPromises()
 
     // User returns to Playground
-    const second = mount(PlaygroundView)
+    const second = mountPlayground()
     await flushPromises()
     expect(second.get('.playground-prose').text()).toBe('part1 part2')
     expect(second.find('button[title="playground.stop"]').exists()).toBe(false)
     second.unmount()
   })
 
-  it('supports video mode switching and renders playable video player for immediate video result', async () => {
+  it('does not render video mode switch or file upload controls in Playground', async () => {
+    vi.stubGlobal('fetch', withTestModel())
+    const wrapper = mountPlayground()
+    await flushPromises()
+    expect(wrapper.find('[data-test="playground-mode-tabs"]').exists()).toBe(false)
+    expect(wrapper.find('input[type="file"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('playground.modeVideo')
+    wrapper.unmount()
+  })
+
+  it('allows sending with a custom model chosen from the model selector modal', async () => {
     const fetchMock = vi.fn().mockImplementation((url: string) => {
       if (url === '/v1/models') {
-        return Promise.resolve(Response.json({ data: [{ id: 'grok-imagine-video' }] }))
+        return Promise.resolve(Response.json({ data: [{ id: 'test-model' }] }))
       }
-      if (url === '/v1/videos/generations') {
-        return Promise.resolve(Response.json({ url: 'https://cdn.example.com/generated.mp4' }))
-      }
-      return Promise.resolve(Response.json({}))
+      return Promise.resolve(Response.json({ choices: [{ message: { content: 'custom ok' } }] }))
     })
     vi.stubGlobal('fetch', fetchMock)
 
-    const wrapper = mount(PlaygroundView)
+    const wrapper = mountPlayground({ attachTo: document.body })
+    await flushPromises()
+    await wrapper.get('[data-test="playground-model-picker"]').trigger('click')
     await flushPromises()
 
-    // Switch to Video mode tab
-    const videoTab = wrapper.findAll('button[role="tab"]').find((b) => b.text().includes('playground.modeVideo'))
-    expect(videoTab).toBeDefined()
-    await videoTab!.trigger('click')
-
-    await wrapper.get('textarea').setValue('cyberpunk rain street')
-    await wrapper.get('button[title="playground.send"]').trigger('click')
+    const searchInput = document.body.querySelector('input[placeholder="playground.searchModelPlaceholder"]') as HTMLInputElement | null
+    expect(searchInput).not.toBeNull()
+    searchInput!.value = 'my-custom-model-v1'
+    searchInput!.dispatchEvent(new Event('input'))
     await flushPromises()
 
-    expect(wrapper.find('video').exists()).toBe(true)
-    expect(wrapper.get('video').attributes('src')).toBe('https://cdn.example.com/generated.mp4')
+    const customBtn = document.body.querySelector('[data-test="playground-use-custom-model"]') as HTMLButtonElement | null
+    expect(customBtn).not.toBeNull()
+    customBtn!.click()
+    await flushPromises()
+
+    await wrapper.get('textarea').setValue('hello custom')
+    const sendBtn = wrapper.get('button[title="playground.send"]')
+    expect(sendBtn.attributes('disabled')).toBeUndefined()
+    await sendBtn.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('.playground-prose').text()).toBe('custom ok')
+    const chatCall = fetchMock.mock.calls.find(([url]) => url === '/v1/chat/completions')
+    expect(chatCall).toBeDefined()
+    expect(JSON.parse(String(chatCall![1].body)).model).toBe('my-custom-model-v1')
+    wrapper.unmount()
+  })
+
+  it('does not fetch /v1/models with a stale hydrated key when deep-linked with ?keyId=', async () => {
+    // Seed a previously selected key 1 in sessionStorage
+    sessionStorage.setItem(
+      'vsve_playground_session:v1:u_1',
+      JSON.stringify({ version: 1, lastActivityAt: Date.now(), selectedKeyId: 1, selectedModelName: 'test-model', messages: [] })
+    )
+    query.keyId = '72'
+    getById.mockResolvedValue({ id: 72, name: 'deep-key', key: 'sk-deep-72', status: 'active' })
+    const fetchMock = vi.fn().mockResolvedValue(Response.json({ data: [{ id: 'deep-model' }] }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const wrapper = mountPlayground()
+    await flushPromises()
+
+    const modelCalls = fetchMock.mock.calls.filter(([url]) => url === '/v1/models')
+    expect(modelCalls).toHaveLength(1)
+    expect((modelCalls[0][1].headers as Record<string, string>).Authorization).toBe('Bearer sk-deep-72')
     wrapper.unmount()
   })
 })

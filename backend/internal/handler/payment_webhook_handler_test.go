@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/Wei-Shaw/sub2api/internal/payment"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -252,4 +254,13 @@ func (p webhookHandlerProviderStub) VerifyNotification(context.Context, string, 
 }
 func (p webhookHandlerProviderStub) Refund(context.Context, payment.RefundRequest) (*payment.RefundResponse, error) {
 	panic("unexpected call")
+}
+
+func TestRedactAndTruncateWebhookBody_RedactsSecretsAndPreservesUTF8(t *testing.T) {
+	raw := "out_trade_no=ORD123&sign=secret_signature_999&key=my_key&name=" + strings.Repeat("充值套餐", 80)
+	out := redactAndTruncateWebhookBody(raw, 60)
+	require.True(t, utf8.ValidString(out))
+	require.NotContains(t, out, "secret_signature_999")
+	require.NotContains(t, out, "my_key")
+	require.True(t, strings.HasSuffix(out, "...(truncated)"))
 }

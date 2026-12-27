@@ -17,10 +17,11 @@ import (
 
 // ChannelHandler handles admin channel management
 type ChannelHandler struct {
-	channelService  *service.ChannelService
-	billingService  *service.BillingService
-	pricingService  *service.PricingService
-	auditSyncLastAt atomic.Int64
+	channelService   *service.ChannelService
+	billingService   *service.BillingService
+	pricingService   *service.PricingService
+	auditSyncRunning atomic.Bool
+	auditSyncLastAt  atomic.Int64
 }
 
 // NewChannelHandler creates a new admin channel handler

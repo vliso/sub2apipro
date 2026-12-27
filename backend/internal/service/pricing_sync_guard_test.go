@@ -204,3 +204,59 @@ func TestPricingSyncGuard_WeeklyAuditPersistenceAnd168HourOverdueDetection(t *te
 	require.False(t, h2.WeeklyAuditOverdue)
 	require.Equal(t, later, *h2.LastWeeklyAuditAt)
 }
+
+func TestPricingSyncGuard_RunManualAuditSync_PreservesIncreasesAheadOfDecreasesAndDeepCopiesHealth(t *testing.T) {
+	// Build 60 models that decrease + 3 models that increase
+	var oldB, newB strings.Builder
+	oldB.WriteString("{")
+	newB.WriteString("{")
+	for i := 0; i < 60; i++ {
+		if i > 0 {
+			oldB.WriteString(",")
+			newB.WriteString(",")
+		}
+		fmt.Fprintf(&oldB, `"drop-%03d":{"input_cost_per_token":5e-6,"output_cost_per_token":10e-6,"mode":"chat"}`, i)
+		fmt.Fprintf(&newB, `"drop-%03d":{"input_cost_per_token":2e-6,"output_cost_per_token":4e-6,"mode":"chat"}`, i)
+	}
+	for i := 0; i < 3; i++ {
+		fmt.Fprintf(&oldB, `,"hike-%02d":{"input_cost_per_token":1e-6,"output_cost_per_token":2e-6,"mode":"chat"}`, i)
+		fmt.Fprintf(&newB, `,"hike-%02d":{"input_cost_per_token":4e-6,"output_cost_per_token":8e-6,"mode":"chat"}`, i)
+	}
+	oldB.WriteString("}")
+	newB.WriteString("}")
+
+	oldBody, newBody := oldB.String(), newB.String()
+	remote := &sequencedPricingRemoteClient{
+		hashes: []string{sha256Hex(oldBody), sha256Hex(newBody)},
+		bodies: []string{oldBody, newBody},
+	}
+	svc := NewPricingService(&config.Config{Pricing: config.PricingConfig{
+		DataDir:          t.TempDir(),
+		RemoteURL:        "https://example.com/pricing.json",
+		HashURL:          "https://example.com/pricing.sha256",
+		StrictHashVerify: true,
+	}}, remote)
+
+	require.NoError(t, svc.ForceUpdate())
+	res, err := svc.RunManualAuditSync()
+	require.NoError(t, err)
+	require.Equal(t, 3, res.PriceIncreaseCnt)
+	require.Len(t, res.PriceChanges, 50)
+	// First 3 entries MUST be the 3 price increases in deterministic sorted order
+	require.Equal(t, []string{"hike-00", "hike-01", "hike-02"}, []string{
+		res.PriceChanges[0].Model,
+		res.PriceChanges[1].Model,
+		res.PriceChanges[2].Model,
+	})
+	require.Equal(t, "increased", res.PriceChanges[0].Direction)
+
+	// Deep copy check: mutating returned GetSyncHealth must not corrupt internal state
+	h1 := svc.GetSyncHealth()
+	require.Len(t, h1.LastAuditPriceChanges, 50)
+	h1.LastAuditPriceChanges[0].Model = "mutated"
+	*h1.LastWeeklyAuditAt = time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+
+	h2 := svc.GetSyncHealth()
+	require.Equal(t, "hike-00", h2.LastAuditPriceChanges[0].Model)
+	require.NotEqual(t, 2000, h2.LastWeeklyAuditAt.Year())
+}

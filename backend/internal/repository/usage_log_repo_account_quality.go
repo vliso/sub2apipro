@@ -7,12 +7,22 @@ import (
 	"math"
 	"strings"
 	"time"
+	"unicode/utf8"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/usagestats"
 )
 
 const accountQualityRecentErrorLimit = 5
 const accountQualityMaxMessageLen = 180
+
+func truncateRunes(s string, maxRunes int) string {
+	if maxRunes <= 0 || utf8.RuneCountInString(s) <= maxRunes {
+		return s
+	}
+	runes := []rune(s)
+	return string(runes[:maxRunes]) + "..."
+}
 
 // GetAccountQualityDiagnostics 汇总账号近期质量诊断指标（成功率、首字延迟、计费口径缓存读取占比、限流频次与最近异常原因）。
 func (r *usageLogRepository) GetAccountQualityDiagnostics(
@@ -117,6 +127,7 @@ func (r *usageLogRepository) GetAccountQualityDiagnostics(
 	`
 	rows, err := r.sql.QueryContext(qCtx, recentErrQuery, accountID, startTime, endTime, accountQualityRecentErrorLimit)
 	if err != nil {
+		logger.LegacyPrintf("repo.usage_log", "[AccountQuality] query recent errors failed (account_id=%d): %v", accountID, err)
 		return diag, nil
 	}
 	defer func() { _ = rows.Close() }()
@@ -128,10 +139,7 @@ func (r *usageLogRepository) GetAccountQualityDiagnostics(
 		if scanErr := rows.Scan(&createdAt, &statusCode, &model, &errorType, &msg); scanErr != nil {
 			continue
 		}
-		msg = strings.TrimSpace(msg)
-		if len(msg) > accountQualityMaxMessageLen {
-			msg = msg[:accountQualityMaxMessageLen] + "..."
-		}
+		msg = truncateRunes(strings.TrimSpace(msg), accountQualityMaxMessageLen)
 		diag.RecentErrors = append(diag.RecentErrors, usagestats.AccountRecentError{
 			CreatedAt:  createdAt.UTC().Format(time.RFC3339),
 			StatusCode: statusCode,
@@ -139,6 +147,9 @@ func (r *usageLogRepository) GetAccountQualityDiagnostics(
 			ErrorType:  strings.TrimSpace(errorType),
 			Message:    msg,
 		})
+	}
+	if err := rows.Err(); err != nil {
+		logger.LegacyPrintf("repo.usage_log", "[AccountQuality] iterate recent errors failed (account_id=%d): %v", accountID, err)
 	}
 
 	return diag, nil

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/Wei-Shaw/sub2api/internal/payment"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -35,6 +36,24 @@ func NewPaymentWebhookHandler(paymentService *service.PaymentService, registry *
 		paymentService: paymentService,
 		registry:       registry,
 	}
+}
+
+func redactAndTruncateWebhookBody(raw string, maxRunes int) string {
+	// Redact sensitive query/form parameters (sign, key, token, secret) before logging.
+	cleaned := raw
+	if vals, err := url.ParseQuery(raw); err == nil && len(vals) > 0 && strings.Contains(raw, "=") {
+		for k := range vals {
+			lower := strings.ToLower(k)
+			if lower == "sign" || lower == "key" || strings.Contains(lower, "secret") || strings.Contains(lower, "token") {
+				vals.Set(k, "[REDACTED]")
+			}
+		}
+		cleaned = vals.Encode()
+	}
+	if maxRunes > 0 && utf8.RuneCountInString(cleaned) > maxRunes {
+		return string([]rune(cleaned)[:maxRunes]) + "...(truncated)"
+	}
+	return cleaned
 }
 
 // EasyPayNotify handles EasyPay payment notifications.
@@ -130,10 +149,7 @@ func (h *PaymentWebhookHandler) handleNotify(c *gin.Context, providerKey string)
 
 	verifiedProvider, notification, err := verifyNotificationWithProviders(c.Request.Context(), providers, rawBody, headers)
 	if err != nil {
-		truncatedBody := rawBody
-		if len(truncatedBody) > webhookLogTruncateLen {
-			truncatedBody = truncatedBody[:webhookLogTruncateLen] + "...(truncated)"
-		}
+		truncatedBody := redactAndTruncateWebhookBody(rawBody, webhookLogTruncateLen)
 		slog.Error("[Payment Webhook] verify failed", "provider", providerKey, "error", err, "method", c.Request.Method, "bodyLen", len(rawBody))
 		slog.Debug("[Payment Webhook] verify failed body", "provider", providerKey, "rawBody", truncatedBody)
 		c.String(http.StatusBadRequest, "verify failed")

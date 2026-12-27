@@ -292,6 +292,20 @@ func intervalHasConcreteTokenRate(iv *PricingInterval) bool {
 		iv.CacheReadPrice != nil
 }
 
+// ResolveChannelTokenRates resolves a channel card against a supplied catalog
+// snapshot for offline pricing checks, without looking up a group or routing traffic.
+func (r *ModelPricingResolver) ResolveChannelTokenRates(card *ChannelModelPricing, base *ModelPricing) *ResolvedPricing {
+	if card == nil {
+		return nil
+	}
+	resolved := &ResolvedPricing{
+		BasePricing: base, channelPricing: card, Source: PricingSourceChannel, Mode: BillingModeToken,
+		SupportsCacheBreakdown: base != nil && base.SupportsCacheBreakdown,
+	}
+	r.applyTokenOverrides(card, resolved)
+	return resolved
+}
+
 // applyTokenOverrides 应用 token 模式的渠道覆盖
 func (r *ModelPricingResolver) applyTokenOverrides(chPricing *ChannelModelPricing, resolved *ResolvedPricing) {
 	if chPricing.CacheWrite1hPrice != nil {

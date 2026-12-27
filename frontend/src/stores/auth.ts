@@ -529,9 +529,9 @@ export const useAuthStore = defineStore('auth', () => {
     token.value = null
     refreshTokenValue.value = null
     tokenExpiresAt.value = null
+    resetPlaygroundSession({ userId: user.value?.id })
     user.value = null
     resetSiteChangesState()
-    resetPlaygroundSession()
     localStorage.removeItem(AUTH_TOKEN_KEY)
     localStorage.removeItem(AUTH_USER_KEY)
     localStorage.removeItem(REFRESH_TOKEN_KEY)

@@ -219,12 +219,15 @@ function handleDrilldown(item: OpsBusinessAnomaly) {
 
 async function fetchAnomalies() {
   abortController?.abort()
-  abortController = new AbortController()
+  const controller = new AbortController()
+  abortController = controller
   loading.value = true
   loadError.value = ''
   try {
-    data.value = await opsAPI.getBusinessAnomalies({ signal: abortController.signal })
+    const result = await opsAPI.getBusinessAnomalies({ signal: controller.signal })
+    if (!controller.signal.aborted) data.value = result
   } catch (error: unknown) {
+    if (controller.signal.aborted) return
     if (
       error &&
       typeof error === 'object' &&
@@ -236,7 +239,10 @@ async function fetchAnomalies() {
     }
     loadError.value = extractApiErrorMessage(error, t('admin.ops.businessAnomalies.loadError'))
   } finally {
-    loading.value = false
+    if (abortController === controller) {
+      loading.value = false
+      abortController = null
+    }
   }
 }
 
@@ -255,5 +261,6 @@ onMounted(() => {
 
 onUnmounted(() => {
   abortController?.abort()
+  abortController = null
 })
 </script>

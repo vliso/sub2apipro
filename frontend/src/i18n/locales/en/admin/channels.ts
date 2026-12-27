@@ -253,10 +253,10 @@ export default {
          subtitle: 'Aggregated channel pricing, mapped targets, and 7-day full audit cycle',
          discovered: 'Discovered',
          healthy: 'Healthy',
-         missing: 'Missing Price',
+         missing: 'Needs review',
          priceIncreased: 'Price Up',
          expired: 'Expired',
-         costInverted: 'Cost Inverted',
+         costInverted: 'Below reference',
          disabled: 'Paused',
          lastAudit: 'Last Audit',
          nextAudit: 'Next Scheduled',
@@ -291,7 +291,9 @@ export default {
          editChannel: 'Edit Channel',
          issueTypes: {
            missing_pricing: 'Missing Pricing',
-           cost_inverted: 'Cost Inverted',
+           cost_inverted: 'Below account cost',
+           below_catalog_price: 'Below catalog price',
+           unverified_pricing: 'Unverified wildcard pricing',
            invalid_pricing: 'Invalid / Zero',
            disabled_channel: 'Paused Channel',
            price_increased: 'Price Increased'

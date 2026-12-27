@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/safego"
 	servermiddleware "github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
@@ -172,10 +173,10 @@ func (c *opsWSQPSCache) start(opsService *service.OpsService) {
 		c.running = true
 		c.mu.Unlock()
 
-		go func() {
+		safego.Go("ops_ws_qps_refresh_loop", func() {
 			defer close(done)
 			c.refreshLoop(ctx)
-		}()
+		})
 		return
 	}
 }

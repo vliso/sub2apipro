@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/safego"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 )
@@ -282,11 +283,13 @@ func (h *ProxyHandler) ImportData(c *gin.Context) {
 
 	if len(latencyProbeIDs) > 0 {
 		ids := append([]int64(nil), latencyProbeIDs...)
-		go func() {
+		safego.Go("import_proxy_latency_probe", func() {
 			for _, id := range ids {
-				_, _ = h.adminService.TestProxy(context.Background(), id)
+				probeCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				_, _ = h.adminService.TestProxy(probeCtx, id)
+				cancel()
 			}
-		}()
+		})
 	}
 
 	response.Success(c, result)

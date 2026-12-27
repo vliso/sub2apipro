@@ -238,6 +238,8 @@ export interface PricingHealthSummary {
   price_increased_models: number
   expired_pricing_models: number
   cost_inverted_models: number
+  below_catalog_models?: number
+  unverified_models?: number
   invalid_pricing_models: number
   disabled_models: number
 }
@@ -245,6 +247,8 @@ export interface PricingHealthSummary {
 export type PricingHealthIssueType =
   | 'missing_pricing'
   | 'cost_inverted'
+  | 'below_catalog_price'
+  | 'unverified_pricing'
   | 'invalid_pricing'
   | 'disabled_channel'
   | 'price_increased'
