@@ -122,7 +122,11 @@ func (s *OpsService) GetBusinessAnomalies(ctx context.Context) (*OpsBusinessAnom
 	if err != nil {
 		return nil, err
 	}
-	return val.(*OpsBusinessAnomaliesResponse), nil
+	resp, ok := val.(*OpsBusinessAnomaliesResponse)
+	if !ok {
+		return nil, fmt.Errorf("unexpected business anomalies response type: %T", val)
+	}
+	return resp, nil
 }
 
 func buildBusinessAnomaliesResponse(
