@@ -158,6 +158,52 @@ func TestPgDumperRejectsNilDatabase(t *testing.T) {
 	require.ErrorContains(t, err, "nil sql db")
 }
 
+func TestSafePSQLRestoreReader_AllowsValidDumpAndBlocksMetaCommands(t *testing.T) {
+	validDump := strings.Join([]string{
+		`\restrict abc_123-XYZ`,
+		`-- comment with \! should be ignored`,
+		`SET client_encoding = 'UTF8';`,
+		`CREATE FUNCTION f() RETURNS text AS $$ BEGIN RETURN '\! inside dollar quote'; END; $$ LANGUAGE plpgsql;`,
+		`INSERT INTO notes VALUES ('literal \! string', E'escaped \' \! quote');`,
+		`COPY public.notes (id, body) FROM stdin;`,
+		`1	\! inside copy data is safe`,
+		`\.`,
+		`\unrestrict abc_123-XYZ`,
+		``,
+	}, "\n")
+
+	canceled := false
+	r := newSafePSQLRestoreReader(strings.NewReader(validDump), func() { canceled = true })
+	out, err := io.ReadAll(r)
+	require.NoError(t, err)
+	require.False(t, canceled)
+	require.Equal(t, validDump, string(out))
+
+	dangerousCases := []struct {
+		name string
+		sql  string
+	}{
+		{name: "standalone shell escape", sql: "SELECT 1;\n\\! id\n"},
+		{name: "inline shell escape after semicolon", sql: "SELECT 1; \\! touch /tmp/pwned\n"},
+		{name: "include local file", sql: "\\i /etc/passwd\n"},
+		{name: "pipe query output to shell", sql: "SELECT 1 \\g |sh\n"},
+		{name: "copy from program sql", sql: "COPY t FROM PROGRAM 'id';\n"},
+		{name: "psql copy meta command", sql: "\\copy t from program 'id'\n"},
+		{name: "malicious restrict with extra args", sql: "\\restrict abc; \\! id\n"},
+	}
+
+	for _, tc := range dangerousCases {
+		t.Run(tc.name, func(t *testing.T) {
+			calledCancel := false
+			sr := newSafePSQLRestoreReader(strings.NewReader(tc.sql), func() { calledCancel = true })
+			_, readErr := io.ReadAll(sr)
+			require.Error(t, readErr)
+			require.True(t, calledCancel, "unsafe stream must immediately cancel psql context")
+			require.NotNil(t, sr.SafetyErr())
+		})
+	}
+}
+
 // Reuse the test executable so these tests exercise real pipes and exit codes
 // on Windows and Unix without requiring a shell or installed PostgreSQL tools.
 func backupTestProcess(ctx context.Context, mode string) *exec.Cmd {

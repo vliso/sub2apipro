@@ -571,6 +571,10 @@
           class="fixed inset-0 z-[95] flex items-start justify-center bg-black/40 px-4 pt-20 backdrop-blur-[6px]"
           role="dialog"
           aria-modal="true"
+          @pointerdown.capture="session.recordActivity"
+          @keydown.capture="session.recordActivity"
+          @click="session.recordActivity"
+          @input.capture="session.recordActivity"
           @click.self="modelModalOpen = false"
         >
           <div
@@ -659,6 +663,8 @@
           class="fixed inset-0 z-[105] flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
           role="dialog"
           aria-modal="true"
+          @pointerdown.capture="session.recordActivity"
+          @keydown.capture="session.recordActivity"
           @click.self="lightboxImage = null"
         >
           <div class="modal-content relative flex max-h-[90vh] max-w-[92vw] flex-col items-center gap-3">
@@ -866,10 +872,17 @@ const selectedApiKeyLabel = computed(() => {
   return `${k.name} (${g})`
 })
 
+const keyModelsAuthoritativelyEmpty = computed(
+  () => liveKeyModelIds.value !== null && liveKeyModelIds.value.length === 0
+)
+
 function syncSelectedModelWithAvailable(options?: { allowReplaceNonEmpty?: boolean }) {
   const list = availableModels.value
   if (list.length === 0) {
-    if (options?.allowReplaceNonEmpty && !isCustomModel.value) selectedModelName.value = ''
+    if (options?.allowReplaceNonEmpty && (!isCustomModel.value || keyModelsAuthoritativelyEmpty.value)) {
+      selectedModelName.value = ''
+      isCustomModel.value = false
+    }
     return
   }
   const queryModel = typeof route.query.model === 'string' ? route.query.model.trim() : ''
@@ -999,6 +1012,7 @@ function handleDocumentClick(e: MouseEvent) {
 const modelReady = computed(() =>
   !loadingInit.value &&
   !modelsLoading.value &&
+  !keyModelsAuthoritativelyEmpty.value &&
   Boolean(selectedApiKey.value?.key) &&
   Boolean(
     currentModelItem.value ||
@@ -1161,7 +1175,7 @@ async function copyMessage(id: string, text: string) {
 }
 
 async function handleSend() {
-  if (!canSend.value || !selectedApiKey.value) return
+  if (session.checkIdleExpiry() || !canSend.value || !selectedApiKey.value) return
 
   const prompt = inputText.value.trim()
   inputText.value = ''
@@ -1177,7 +1191,7 @@ async function handleSend() {
 }
 
 async function handleRegenerateLast() {
-  if (isStreaming.value || !selectedApiKey.value || !modelReady.value) return
+  if (session.checkIdleExpiry() || isStreaming.value || !selectedApiKey.value || !modelReady.value) return
   if (messages.value.length === 0) return
 
   const lastMsg = messages.value[messages.value.length - 1]

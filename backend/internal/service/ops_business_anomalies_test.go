@@ -1,6 +1,9 @@
 package service
 
 import (
+	"context"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -81,4 +84,82 @@ func TestBuildBusinessAnomaliesResponse_CacheHitIgnoresSmallSamples(t *testing.T
 	for _, it := range resp.Items {
 		require.False(t, it.Active, "expected %s inactive", it.Code)
 	}
+}
+
+type blockingBusinessAnomalyRepo struct {
+	OpsRepository
+	started  chan struct{}
+	release  chan struct{}
+	calls    atomic.Int32
+	queryErr atomic.Pointer[error]
+}
+
+func (r *blockingBusinessAnomalyRepo) GetBusinessAnomalyStats(ctx context.Context, _ time.Time) (*OpsBusinessAnomalyStats, error) {
+	if r.calls.Add(1) == 1 {
+		close(r.started)
+	}
+	select {
+	case <-ctx.Done():
+		err := ctx.Err()
+		r.queryErr.Store(&err)
+		return nil, err
+	case <-r.release:
+	}
+	if err := ctx.Err(); err != nil {
+		r.queryErr.Store(&err)
+		return nil, err
+	}
+	return &OpsBusinessAnomalyStats{
+		UnpricedUsageCount:  2,
+		UnpricedSampleModel: "gemini-4-neon-new",
+	}, nil
+}
+
+func TestGetBusinessAnomalies_FirstCallerCancelShouldNotFailPeer(t *testing.T) {
+	repo := &blockingBusinessAnomalyRepo{
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	svc := &OpsService{opsRepo: repo}
+
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	defer cancel1()
+
+	var (
+		wg    sync.WaitGroup
+		resp1 *OpsBusinessAnomaliesResponse
+		err1  error
+		resp2 *OpsBusinessAnomaliesResponse
+		err2  error
+	)
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		resp1, err1 = svc.GetBusinessAnomalies(ctx1)
+	}()
+
+	<-repo.started
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		resp2, err2 = svc.GetBusinessAnomalies(context.Background())
+	}()
+
+	// Give peer goroutine a brief moment to join the in-flight singleflight group before canceling caller 1.
+	time.Sleep(25 * time.Millisecond)
+	cancel1()
+
+	// Release the shared DB query after caller 1 has canceled.
+	close(repo.release)
+	wg.Wait()
+
+	require.ErrorIs(t, err1, context.Canceled)
+	require.Nil(t, resp1)
+	require.NoError(t, err2)
+	require.NotNil(t, resp2)
+	require.Equal(t, 1, resp2.P0Count)
+	require.Equal(t, int32(1), repo.calls.Load())
+	require.Nil(t, repo.queryErr.Load(), "shared singleflight query context must not inherit caller 1 cancel")
 }

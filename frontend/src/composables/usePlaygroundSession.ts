@@ -52,6 +52,8 @@ const MAX_PERSISTED_MESSAGES = 40
 const MAX_INLINE_DATA_URL_CHARS = 256 * 1024 // 256 KB cap per persisted inline image
 const MAX_SNAPSHOT_UTF8_BYTES = 2 * 1024 * 1024 // 2 MB UTF-8 budget for sessionStorage
 const IDLE_EXPIRY_MS = 24 * 60 * 60 * 1000 // 24 hours idle expiry
+const MAX_CLOCK_SKEW_MS = 60 * 1000 // Tolerate up to 60s of NTP clock rewind without wiping active chats
+const ACTIVITY_TIMER_THROTTLE_MS = 1000 // Coalesce rapid pointerdown/click/keypress timer resets
 
 let hydratedScope: string | null = null
 let activeAbortController: AbortController | null = null
@@ -60,6 +62,10 @@ let msgSeq = 0
 let persistTimer: ReturnType<typeof setTimeout> | null = null
 let idleExpiryTimer: ReturnType<typeof setTimeout> | null = null
 let lastActivityAt: number | null = null
+let inactiveExpiryTimer: ReturnType<typeof setTimeout> | null = null
+let nextInactiveExpiry = Infinity
+let lastPersistedKey: string | null = null
+let lastPersistedSnapshot: string | null = null
 
 export interface PlaygroundSessionState {
   selectedKeyId: number | null
@@ -150,13 +156,13 @@ export function isSafeMediaUrl(url: string): boolean {
 }
 
 function sanitizeMessageForStorage(msg: ChatMessage): ChatMessage {
-  const images = msg.images
-    ?.filter((img) => {
-      if (!img?.url || img.url.startsWith('blob:')) return false
+  const images = (Array.isArray(msg.images) ? msg.images : [])
+    .filter((img) => {
+      if (typeof img?.url !== 'string' || img.url.startsWith('blob:')) return false
       if (img.url.startsWith('data:') && img.url.length > MAX_INLINE_DATA_URL_CHARS) return false
       return isSafeMediaUrl(img.url)
     })
-    .map((img) => ({ url: img.url, alt: img.alt }))
+    .map((img) => ({ url: img.url, alt: typeof img.alt === 'string' ? img.alt : undefined }))
 
   return {
     id: msg.id,
@@ -194,14 +200,92 @@ function clearPersistTimer() {
   }
 }
 
+function clearInactiveExpiryTimer() {
+  if (inactiveExpiryTimer !== null) {
+    clearTimeout(inactiveExpiryTimer)
+    inactiveExpiryTimer = null
+  }
+  nextInactiveExpiry = Infinity
+}
+
+function clearPersistedCache(key?: string) {
+  if (!key || lastPersistedKey === key) {
+    lastPersistedKey = null
+    lastPersistedSnapshot = null
+  }
+}
+
 function removeStoredScope(scope: string | null) {
   if (!scope) return
+  const key = storageKeyForScope(scope)
+  clearPersistedCache(key)
   const store = getSessionStorage()
   if (!store) return
   try {
-    store.removeItem(storageKeyForScope(scope))
+    store.removeItem(key)
   } catch {
     // ignore
+  }
+}
+
+function isFutureTimestamp(at: number, now: number): boolean {
+  return at - now > MAX_CLOCK_SKEW_MS
+}
+
+function parseSnapshot(raw: string, now: number): Partial<PersistedPlaygroundState> | null {
+  try {
+    const parsed = JSON.parse(raw) as Partial<PersistedPlaygroundState>
+    if (!parsed || parsed.version !== 1) return null
+    const at = parsed.lastActivityAt
+    // Only v1 snapshots without a timestamp qualify for one-time migration.
+    if (at !== undefined && (!Number.isSafeInteger(at) || isFutureTimestamp(at, now) || now - at >= IDLE_EXPIRY_MS)) {
+      return null
+    }
+    return parsed
+  } catch {
+    return null
+  }
+}
+
+// One timer for all inactive Playground snapshots in this tab. Scan only on
+// scope changes and at the next deadline, never on every keystroke.
+function refreshInactiveExpiry() {
+  if (inactiveExpiryTimer !== null) clearTimeout(inactiveExpiryTimer)
+  inactiveExpiryTimer = null
+  nextInactiveExpiry = Infinity
+  const store = getSessionStorage()
+  if (!store) return
+  const activeKey = hydratedScope ? storageKeyForScope(hydratedScope) : null
+  const now = Date.now()
+  try {
+    for (let i = store.length - 1; i >= 0; i--) {
+      const key = store.key(i)
+      if (!key?.startsWith(STORAGE_KEY_PREFIX) || key === activeKey) continue
+      const scope = key.slice(STORAGE_KEY_PREFIX.length)
+      const raw = store.getItem(key)
+      if (raw === null) continue
+      const parsed = parseSnapshot(raw, now)
+      if (!parsed) {
+        removeStoredScope(scope)
+        continue
+      }
+      if (parsed.lastActivityAt === undefined) {
+        parsed.lastActivityAt = now
+        try {
+          store.setItem(key, JSON.stringify(parsed))
+        } catch {
+          // A failed legacy migration must not prevent scheduling other users.
+          removeStoredScope(scope)
+          continue
+        }
+      }
+      nextInactiveExpiry = Math.min(nextInactiveExpiry, parsed.lastActivityAt + IDLE_EXPIRY_MS)
+    }
+  } catch {
+    // Browser storage may be unavailable. Keep the active in-memory clock independent.
+  }
+  if (Number.isFinite(nextInactiveExpiry)) {
+    inactiveExpiryTimer = setTimeout(refreshInactiveExpiry, Math.max(0, nextInactiveExpiry - Date.now()))
   }
 }
 
@@ -218,7 +302,7 @@ function expireIdleContent() {
 }
 
 function isIdleExpired(now = Date.now()): boolean {
-  return lastActivityAt !== null && now - lastActivityAt >= IDLE_EXPIRY_MS
+  return lastActivityAt !== null && (isFutureTimestamp(lastActivityAt, now) || now - lastActivityAt >= IDLE_EXPIRY_MS)
 }
 
 function scheduleIdleExpiryTimer() {
@@ -232,6 +316,7 @@ function scheduleIdleExpiryTimer() {
 }
 
 export function checkPlaygroundIdleExpiry(): boolean {
+  if (Date.now() >= nextInactiveExpiry) refreshInactiveExpiry()
   if (state.isStreaming) return false
   if (isIdleExpired()) {
     expireIdleContent()
@@ -242,11 +327,19 @@ export function checkPlaygroundIdleExpiry(): boolean {
 }
 
 export function recordPlaygroundActivity() {
-  if (isIdleExpired() && !state.isStreaming) {
+  const now = Date.now()
+  if (isIdleExpired(now) && !state.isStreaming) {
     expireIdleContent()
   }
-  lastActivityAt = Date.now()
-  scheduleIdleExpiryTimer()
+  const timerStillFresh =
+    lastActivityAt !== null &&
+    idleExpiryTimer !== null &&
+    now >= lastActivityAt &&
+    now - lastActivityAt < ACTIVITY_TIMER_THROTTLE_MS
+  if (!timerStillFresh) {
+    lastActivityAt = now
+    scheduleIdleExpiryTimer()
+  }
   schedulePersistPlaygroundSession()
 }
 
@@ -313,12 +406,19 @@ export function persistPlaygroundSessionNow() {
   try {
     const { serialized, bytes } = buildBoundedSerializedPayload()
     if (bytes > MAX_SNAPSHOT_UTF8_BYTES) {
+      clearPersistedCache(key)
       store.removeItem(key)
       return
     }
+    if (lastPersistedKey === key && lastPersistedSnapshot === serialized) {
+      return
+    }
     store.setItem(key, serialized)
+    lastPersistedKey = key
+    lastPersistedSnapshot = serialized
   } catch {
     // QuotaExceededError or private mode: remove stale snapshot so old drafts do not resurrect
+    clearPersistedCache(key)
     try {
       store.removeItem(key)
     } catch {
@@ -367,6 +467,10 @@ export function resetPlaygroundSession(options?: {
 }) {
   clearIdleExpiryTimer()
   clearPersistTimer()
+  clearPersistedCache()
+  if (options?.clearStorage !== false) {
+    clearInactiveExpiryTimer()
+  }
   activeTaskSeq += 1
   if (activeAbortController) {
     activeAbortController.abort()
@@ -402,6 +506,8 @@ export function hydratePlaygroundSessionForUser(userId: number | string | null |
 
   // Switching to a different user: abort active tasks & clear previous user's in-memory session
   if (hydratedScope !== null && hydratedScope !== nextScope) {
+    // Flush under the old scope before reset cancels its pending write.
+    if (persistTimer !== null) persistPlaygroundSessionNow()
     resetPlaygroundSession({ clearStorage: false })
   }
 
@@ -410,35 +516,28 @@ export function hydratePlaygroundSessionForUser(userId: number | string | null |
     return
   }
   hydratedScope = nextScope
+  refreshInactiveExpiry()
 
   const store = getSessionStorage()
-  if (!store) return
+  let raw: string | null = null
   try {
-    const raw = store.getItem(storageKeyForScope(nextScope))
-    if (!raw) {
-      lastActivityAt = Date.now()
-      scheduleIdleExpiryTimer()
-      return
-    }
-    const parsed = JSON.parse(raw) as Partial<PersistedPlaygroundState>
-    if (!parsed || parsed.version !== 1) return
-
-    const now = Date.now()
-    let migratedLegacyTimestamp = false
-    if (typeof parsed.lastActivityAt === 'number' && Number.isFinite(parsed.lastActivityAt)) {
-      if (now - parsed.lastActivityAt >= IDLE_EXPIRY_MS) {
-        removeStoredScope(nextScope)
-        lastActivityAt = null
-        clearIdleExpiryTimer()
-        return
-      }
-      lastActivityAt = parsed.lastActivityAt
-    } else {
-      // Legacy snapshot without lastActivityAt: migrate once without dropping conversation
-      lastActivityAt = now
-      migratedLegacyTimestamp = true
-    }
-
+    raw = store?.getItem(storageKeyForScope(nextScope)) ?? null
+  } catch {
+    // Private browsing can disable storage while the session is still usable.
+  }
+  const now = Date.now()
+  if (raw === null) {
+    lastActivityAt = now
+    scheduleIdleExpiryTimer()
+    return
+  }
+  const parsed = parseSnapshot(raw, now)
+  if (!parsed) {
+    expireIdleContent()
+    return
+  }
+  lastActivityAt = parsed.lastActivityAt ?? now
+  try {
     if (typeof parsed.selectedKeyId === 'number' && Number.isSafeInteger(parsed.selectedKeyId)) {
       state.selectedKeyId = parsed.selectedKeyId
     }
@@ -473,11 +572,10 @@ export function hydratePlaygroundSessionForUser(userId: number | string | null |
     }
 
     scheduleIdleExpiryTimer()
-    if (migratedLegacyTimestamp) {
-      persistPlaygroundSessionNow()
-    }
+    if (parsed.lastActivityAt === undefined) persistPlaygroundSessionNow()
   } catch {
-    // Corrupt JSON: ignore cleanly
+    // Do not leave partially restored content without an expiry timer.
+    expireIdleContent()
   }
 }
 
@@ -584,6 +682,9 @@ export async function runPlaygroundChat(options: SendChatOptions): Promise<void>
   const prompt = options.prompt.trim()
   if (!prompt || !options.apiKey || !options.model) return
 
+  // A suspended tab may submit before its timer or visibility handler runs.
+  // A fresh prompt can proceed without history, a retry requires the old turn.
+  if (checkPlaygroundIdleExpiry() && options.skipAppendUserMessage) return
   lastActivityAt = Date.now()
   clearIdleExpiryTimer()
 
@@ -626,6 +727,7 @@ export async function runPlaygroundChat(options: SendChatOptions): Promise<void>
   const controller = new AbortController()
   const taskSeq = ++activeTaskSeq
   activeAbortController = controller
+  const isCurrentTask = () => taskSeq === activeTaskSeq && !controller.signal.aborted
 
   try {
     const res = await fetch('/v1/chat/completions', {
@@ -645,8 +747,10 @@ export async function runPlaygroundChat(options: SendChatOptions): Promise<void>
       signal: controller.signal,
     })
 
+    if (!isCurrentTask()) return
     if (!res.ok) {
       const message = await parseErrorMessage(res)
+      if (!isCurrentTask()) return
       assistantMsg.content = `${options.requestFailedLabel}: ${message}`
       assistantMsg.error = true
       return
@@ -659,7 +763,7 @@ export async function runPlaygroundChat(options: SendChatOptions): Promise<void>
       let flushQueued = false
       const flushPending = () => {
         flushQueued = false
-        if (!pendingText || controller.signal.aborted || taskSeq !== activeTaskSeq) {
+        if (!pendingText || !isCurrentTask()) {
           pendingText = ''
           return
         }
@@ -669,7 +773,7 @@ export async function runPlaygroundChat(options: SendChatOptions): Promise<void>
       }
       try {
         await consumeSSE(res.body, (chunk) => {
-          if (controller.signal.aborted || taskSeq !== activeTaskSeq) return
+          if (!isCurrentTask()) return
           const deltaObj = chunk?.choices?.[0]?.delta
           const textDelta = extractMultimodalContent(deltaObj?.content, assistantMsg)
           if (textDelta) {
@@ -694,6 +798,7 @@ export async function runPlaygroundChat(options: SendChatOptions): Promise<void>
       }
     } else {
       const json = await res.json()
+      if (!isCurrentTask()) return
       throwResponseError(json)
       const msgObj = json?.choices?.[0]?.message
       const extractedText = extractMultimodalContent(msgObj?.content ?? json?.content, assistantMsg)
@@ -711,22 +816,22 @@ export async function runPlaygroundChat(options: SendChatOptions): Promise<void>
       }
     }
   } catch (err: unknown) {
-    if (!controller.signal.aborted && (err as { name?: string })?.name !== 'AbortError') {
+    if (isCurrentTask() && (err as { name?: string })?.name !== 'AbortError') {
       assistantMsg.content = `${options.requestFailedLabel}: ${(err as Error)?.message || 'Network error'}`
       assistantMsg.error = true
     }
   } finally {
-    assistantMsg.streaming = false
-    assistantMsg.latencyMs = Math.round(performance.now() - startedAt)
-    if (activeAbortController === controller) {
+    if (isCurrentTask()) {
+      assistantMsg.streaming = false
+      assistantMsg.latencyMs = Math.round(performance.now() - startedAt)
       state.isStreaming = false
       activeAbortController = null
-    }
-    if (taskSeq === activeTaskSeq && hydratedScope !== null) {
-      lastActivityAt = Date.now()
-      scheduleIdleExpiryTimer()
       sessionUpdateTick.value += 1
-      persistPlaygroundSessionNow()
+      if (hydratedScope !== null) {
+        lastActivityAt = Date.now()
+        scheduleIdleExpiryTimer()
+        persistPlaygroundSessionNow()
+      }
     }
   }
 }

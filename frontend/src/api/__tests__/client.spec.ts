@@ -551,11 +551,16 @@ describe('API Client', () => {
       expect(window.location.pathname).toBe('/')
     })
 
-    it('401 清除登录态时同步清理 Playground 会话且不把公开门户页用户强踢去登录页', async () => {
+    it('401 清除登录态时同步清理 Playground 会话（含内存态）且不把公开门户页用户强踢去登录页', async () => {
+      const { usePlaygroundSession } = await import('@/composables/usePlaygroundSession')
+      const session = usePlaygroundSession()
+      session.hydrateForUser(42)
+      session.state.messages.push({ id: 'm1', role: 'user', content: 'secret prompt' })
+      session.persistNow()
+
       window.history.replaceState({}, '', '/pricing')
       localStorage.setItem('auth_token', 'expired-token')
       localStorage.setItem('auth_user', JSON.stringify({ id: 42 }))
-      sessionStorage.setItem('vsve_playground_session:v1:u_42', '{"version":1}')
 
       apiClient.defaults.adapter = vi.fn().mockRejectedValueOnce({
         response: {
@@ -569,11 +574,43 @@ describe('API Client', () => {
         code: 'ERR_BAD_REQUEST',
       })
 
-      await expect(apiClient.get('/auth/me')).rejects.toMatchObject({ status: 401 })
-      expect(localStorage.getItem('auth_token')).toBeNull()
-      expect(sessionStorage.getItem('vsve_playground_session:v1:u_42')).toBeNull()
-      expect(window.location.pathname).toBe('/pricing')
+      const onCleared = vi.fn()
+      window.addEventListener('auth-session-cleared', onCleared)
+      try {
+        await expect(apiClient.get('/auth/me')).rejects.toMatchObject({ status: 401 })
+        expect(localStorage.getItem('auth_token')).toBeNull()
+        expect(sessionStorage.getItem('vsve_playground_session:v1:u_42')).toBeNull()
+        expect(session.state.messages).toHaveLength(0)
+        expect(onCleared).toHaveBeenCalledTimes(1)
+        expect(window.location.pathname).toBe('/pricing')
+      } finally {
+        window.removeEventListener('auth-session-cleared', onCleared)
+      }
     })
+
+    it.each(['/key-usage', '/legal/privacy', '/forgot-password', '/auth/oauth/github/callback'])(
+      '公开无需认证路由 %s 收到 401 时不强踢至登录页',
+      async (publicPath) => {
+        window.history.replaceState({}, '', publicPath)
+        localStorage.setItem('auth_token', 'expired-token')
+
+        apiClient.defaults.adapter = vi.fn().mockRejectedValueOnce({
+          response: {
+            status: 401,
+            data: { code: 'TOKEN_EXPIRED', message: 'Token expired' },
+          },
+          config: {
+            url: '/auth/me',
+            headers: { Authorization: 'Bearer expired-token' },
+          },
+          code: 'ERR_BAD_REQUEST',
+        })
+
+        await expect(apiClient.get('/auth/me')).rejects.toMatchObject({ status: 401 })
+        expect(localStorage.getItem('auth_token')).toBeNull()
+        expect(window.location.pathname).toBe(publicPath)
+      }
+    )
   })
 
   // --- 网络错误 ---

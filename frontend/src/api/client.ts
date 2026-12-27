@@ -14,6 +14,8 @@ import {
 } from './adminUIRequest'
 import { refreshAuthTokens } from './tokenRefresh'
 import { getAPIBaseURL } from './url'
+import { resetPlaygroundSession } from '@/composables/usePlaygroundSession'
+import { isPublicRoutePath } from '@/router/publicPaths'
 export { buildApiUrl, buildGatewayUrl } from './url'
 
 // ==================== Axios Instance Configuration ====================
@@ -64,36 +66,39 @@ const safeSessionSet = (key: string, value: string): void => {
   }
 }
 
-const safeSessionRemove = (key: string): void => {
-  try {
-    sessionStorage.removeItem(key)
-  } catch {
-    // ignore storage errors
-  }
-}
-
-const PUBLIC_PORTAL_PATHS = ['/', '/pricing', '/model-plaza', '/quickstart', '/docs', '/status', '/login', '/register']
-
-const isPublicPortalPath = (pathname: string): boolean => {
-  return PUBLIC_PORTAL_PATHS.some((p) => pathname === p || (p !== '/' && pathname.startsWith(`${p}/`)))
-}
-
 const clearAuthClientStorage = (): void => {
+  let uid: number | string | null = null
   const rawUser = safeStorageGet('auth_user')
   if (rawUser) {
     try {
-      const uid = JSON.parse(rawUser)?.id
-      if (uid !== undefined && uid !== null && String(uid).trim() !== '') {
-        safeSessionRemove(`vsve_playground_session:v1:u_${uid}`)
+      const parsedId = JSON.parse(rawUser)?.id
+      if (parsedId !== undefined && parsedId !== null && String(parsedId).trim() !== '') {
+        uid = parsedId
       }
     } catch {
       // ignore malformed user JSON
     }
   }
+  resetPlaygroundSession({ clearStorage: true, userId: uid })
   safeStorageRemove('auth_token')
   safeStorageRemove('refresh_token')
   safeStorageRemove('auth_user')
   safeStorageRemove('token_expires_at')
+  try {
+    window.dispatchEvent(new CustomEvent('auth-session-cleared'))
+  } catch {
+    // ignore event dispatch errors in restricted environments
+  }
+}
+
+const expireAuthSession = (options: { markExpired: boolean; allowRedirect: boolean }): void => {
+  clearAuthClientStorage()
+  if (options.markExpired) {
+    safeSessionSet('auth_expired', '1')
+  }
+  if (options.allowRedirect && !isPublicRoutePath(window.location.pathname)) {
+    window.location.href = '/login'
+  }
 }
 
 apiClient.interceptors.request.use(
@@ -329,12 +334,7 @@ apiClient.interceptors.response.use(
             }
 
             // Clear tokens, scoped session snapshots, and redirect to login when on a protected page
-            clearAuthClientStorage()
-            safeSessionSet('auth_expired', '1')
-
-            if (!isPublicPortalPath(window.location.pathname)) {
-              window.location.href = '/login'
-            }
+            expireAuthSession({ markExpired: true, allowRedirect: true })
 
             return Promise.reject({
               status: 401,
@@ -355,14 +355,11 @@ apiClient.interceptors.response.use(
               ? authHeader.length > 0
               : !!authHeader
 
-        clearAuthClientStorage()
-        if ((hasToken || sentAuth) && !isAuthEndpoint) {
-          safeSessionSet('auth_expired', '1')
-        }
         // A failed login or public portal view must not force-navigate away to /login.
-        if (!isAuthEndpoint && !isPublicPortalPath(window.location.pathname)) {
-          window.location.href = '/login'
-        }
+        expireAuthSession({
+          markExpired: (hasToken || sentAuth) && !isAuthEndpoint,
+          allowRedirect: !isAuthEndpoint,
+        })
       }
 
       // Return structured error

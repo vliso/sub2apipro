@@ -1,6 +1,8 @@
 package repository
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"database/sql"
 	"database/sql/driver"
@@ -8,6 +10,8 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"regexp"
+	"strings"
 	"sync"
 	"time"
 
@@ -108,7 +112,8 @@ func (d *PgDumper) command(ctx context.Context, name string, args ...string) *ex
 	return exec.CommandContext(ctx, name, args...)
 }
 
-// Restore executes psql to restore from a streaming reader
+// Restore executes psql to restore from a streaming reader after validating
+// that the SQL stream does not contain dangerous psql meta-commands (e.g. \!).
 func (d *PgDumper) Restore(ctx context.Context, data io.Reader) error {
 	args := []string{
 		"-h", d.cfg.Host,
@@ -119,7 +124,12 @@ func (d *PgDumper) Restore(ctx context.Context, data io.Reader) error {
 		"-v", "ON_ERROR_STOP=1",
 	}
 
-	cmd := d.command(ctx, "psql", args...)
+	restoreCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	safeReader := newSafePSQLRestoreReader(data, cancel)
+
+	cmd := d.command(restoreCtx, "psql", args...)
 	if d.cfg.Password != "" {
 		cmd.Env = append(cmd.Environ(), "PGPASSWORD="+d.cfg.Password)
 	}
@@ -127,11 +137,225 @@ func (d *PgDumper) Restore(ctx context.Context, data io.Reader) error {
 		cmd.Env = append(cmd.Environ(), "PGSSLMODE="+d.cfg.SSLMode)
 	}
 
-	cmd.Stdin = data
+	cmd.Stdin = safeReader
 
 	output, err := cmd.CombinedOutput()
+	if safetyErr := safeReader.SafetyErr(); safetyErr != nil {
+		return safetyErr
+	}
 	if err != nil {
 		return fmt.Errorf("%v: %s", err, string(output))
+	}
+	return nil
+}
+
+var (
+	// pg_dump 17.6+/18 emits \restrict <alnum> and \unrestrict <alnum> guards;
+	// all other psql backslash meta-commands outside COPY data blocks are rejected.
+	safePSQLRestrictLineRe = regexp.MustCompile(`^\\(?:restrict|unrestrict)\s+[A-Za-z0-9_-]+$`)
+	copyFromStdinRe        = regexp.MustCompile(`(?i)\bcopy\b.*\bfrom\s+stdin\b`)
+	copyProgramRe          = regexp.MustCompile(`(?i)\bcopy\b.*\b(?:from|to)\s+program\b`)
+	dollarQuoteTagRe       = regexp.MustCompile(`^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$`)
+)
+
+// safePSQLRestoreReader wraps a SQL stream and blocks psql client meta-commands
+// (such as \!, \i, \o, \g, \copy, \setenv) and COPY ... PROGRAM before bytes
+// reach psql's stdin.
+type safePSQLRestoreReader struct {
+	br             *bufio.Reader
+	onUnsafe       context.CancelFunc
+	pending        []byte
+	lineNum        int
+	inCopyData     bool
+	inSingleQuote  bool
+	singleQuoteEsc bool
+	inDoubleQuote  bool
+	blockComment   int
+	dollarTag      string
+	stmtBuf        strings.Builder
+	safetyErr      error
+	eof            bool
+}
+
+func newSafePSQLRestoreReader(r io.Reader, onUnsafe context.CancelFunc) *safePSQLRestoreReader {
+	return &safePSQLRestoreReader{
+		br:       bufio.NewReaderSize(r, 64*1024),
+		onUnsafe: onUnsafe,
+	}
+}
+
+func (s *safePSQLRestoreReader) SafetyErr() error {
+	return s.safetyErr
+}
+
+func (s *safePSQLRestoreReader) Read(p []byte) (int, error) {
+	if s.safetyErr != nil {
+		return 0, s.safetyErr
+	}
+	for len(s.pending) == 0 {
+		if s.eof {
+			return 0, io.EOF
+		}
+		line, err := s.br.ReadBytes('\n')
+		if len(line) > 0 {
+			s.lineNum++
+			if vErr := s.inspectLine(line); vErr != nil {
+				s.safetyErr = vErr
+				if s.onUnsafe != nil {
+					s.onUnsafe()
+				}
+				return 0, vErr
+			}
+			s.pending = line
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				s.eof = true
+				if len(s.pending) == 0 {
+					return 0, io.EOF
+				}
+				break
+			}
+			return 0, err
+		}
+	}
+	n := copy(p, s.pending)
+	s.pending = s.pending[n:]
+	return n, nil
+}
+
+func (s *safePSQLRestoreReader) inspectLine(raw []byte) error {
+	trimmedEOL := bytes.TrimRight(raw, "\r\n")
+	if s.inCopyData {
+		if bytes.Equal(trimmedEOL, []byte(`\.`)) {
+			s.inCopyData = false
+		}
+		return nil
+	}
+
+	// Standalone safe pg_dump \restrict / \unrestrict directives when not inside any SQL literal/comment.
+	if !s.inSingleQuote && !s.inDoubleQuote && s.blockComment == 0 && s.dollarTag == "" {
+		trimmed := strings.TrimSpace(string(trimmedEOL))
+		if safePSQLRestrictLineRe.MatchString(trimmed) {
+			return nil
+		}
+	}
+
+	line := string(trimmedEOL)
+	i := 0
+	for i < len(line) {
+		if s.blockComment > 0 {
+			if i+1 < len(line) && line[i] == '/' && line[i+1] == '*' {
+				s.blockComment++
+				i += 2
+				continue
+			}
+			if i+1 < len(line) && line[i] == '*' && line[i+1] == '/' {
+				s.blockComment--
+				i += 2
+				continue
+			}
+			i++
+			continue
+		}
+
+		if s.dollarTag != "" {
+			if strings.HasPrefix(line[i:], s.dollarTag) {
+				i += len(s.dollarTag)
+				s.dollarTag = ""
+				continue
+			}
+			i++
+			continue
+		}
+
+		if s.inSingleQuote {
+			if s.singleQuoteEsc && line[i] == '\\' && i+1 < len(line) {
+				i += 2
+				continue
+			}
+			if line[i] == '\'' {
+				if i+1 < len(line) && line[i+1] == '\'' {
+					i += 2
+					continue
+				}
+				s.inSingleQuote = false
+				s.singleQuoteEsc = false
+			}
+			i++
+			continue
+		}
+
+		if s.inDoubleQuote {
+			if line[i] == '"' {
+				if i+1 < len(line) && line[i+1] == '"' {
+					i += 2
+					continue
+				}
+				s.inDoubleQuote = false
+			}
+			i++
+			continue
+		}
+
+		// Outside literals and comments:
+		if i+1 < len(line) && line[i] == '-' && line[i+1] == '-' {
+			break // rest of line is a SQL line comment
+		}
+		if i+1 < len(line) && line[i] == '/' && line[i+1] == '*' {
+			s.blockComment = 1
+			i += 2
+			continue
+		}
+		if line[i] == '\\' {
+			return fmt.Errorf("rejected unsafe psql meta-command on line %d", s.lineNum)
+		}
+		if (line[i] == 'E' || line[i] == 'e') && i+1 < len(line) && line[i+1] == '\'' {
+			s.inSingleQuote = true
+			s.singleQuoteEsc = true
+			s.stmtBuf.WriteString("''")
+			i += 2
+			continue
+		}
+		if line[i] == '\'' {
+			s.inSingleQuote = true
+			s.singleQuoteEsc = false
+			s.stmtBuf.WriteString("''")
+			i++
+			continue
+		}
+		if line[i] == '"' {
+			s.inDoubleQuote = true
+			s.stmtBuf.WriteByte(' ')
+			i++
+			continue
+		}
+		if line[i] == '$' {
+			if tag := dollarQuoteTagRe.FindString(line[i:]); tag != "" {
+				s.dollarTag = tag
+				i += len(tag)
+				continue
+			}
+		}
+
+		ch := line[i]
+		if ch == ';' {
+			stmt := s.stmtBuf.String()
+			s.stmtBuf.Reset()
+			if copyProgramRe.MatchString(stmt) {
+				return fmt.Errorf("rejected unsafe COPY PROGRAM statement on line %d", s.lineNum)
+			}
+			if copyFromStdinRe.MatchString(stmt) {
+				s.inCopyData = true
+				return nil
+			}
+		} else if s.stmtBuf.Len() < 4096 {
+			s.stmtBuf.WriteByte(ch)
+		}
+		i++
+	}
+	if !s.inSingleQuote && !s.inDoubleQuote && s.blockComment == 0 && s.dollarTag == "" && s.stmtBuf.Len() < 4096 {
+		s.stmtBuf.WriteByte(' ')
 	}
 	return nil
 }

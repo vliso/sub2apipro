@@ -86,11 +86,15 @@ describe('custom page open button', () => {
     expect(wrapper.get('iframe').attributes('src')).toContain('https://example.com/docs')
   })
 
-  it('preserves the embedded URL, secure link attributes, and normal clicks with small pointer movements', async () => {
+  it('preserves the embedded URL without leaking JWT, sandboxes the iframe, and keeps normal clicks working', async () => {
     const { wrapper, button } = mountEmbed()
-    expect(button.href).toBe(wrapper.get('iframe').attributes('src'))
+    const iframe = wrapper.get('iframe')
+    expect(button.href).toBe(iframe.attributes('src'))
     expect(button.href).toContain('user_id=7')
-    expect(button.href).toContain('token=test-token')
+    expect(button.href).not.toContain('token=')
+    expect(button.href).not.toContain('test-token')
+    expect(iframe.attributes('sandbox')).toContain('allow-scripts')
+    expect(iframe.attributes('referrerpolicy')).toBe('no-referrer')
     expect(button.target).toBe('_blank')
     expect(button.rel).toBe('noopener noreferrer')
     await pointer(button, 'pointerdown', 700, 24)
@@ -164,5 +168,25 @@ describe('custom page open button', () => {
     expect(wrapper.find('.custom-open-fab').exists()).toBe(false)
     expect(wrapper.find('iframe').exists()).toBe(false)
     expect(wrapper.get('.markdown-page-content h1').text()).toBe('Guide')
+  })
+
+  it('strips embedded iframes and dangerous tags from Markdown pages while preserving DOM heading IDs', async () => {
+    appStore.cachedPublicSettings.custom_menu_items = [{ id: 'docs', url: 'md:guide' }]
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        text: async () =>
+          '# Guide\n\n<iframe src="https://evil.example/phish"></iframe>\n\n[ext](https://example.com)',
+      })
+    )
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(wrapper.find('.markdown-page-content iframe').exists()).toBe(false)
+    const heading = wrapper.get('.markdown-page-content h1')
+    expect(heading.attributes('id')).toBe('guide-0')
+    const link = wrapper.get('.markdown-page-content a')
+    expect(link.attributes('rel')).toBe('noopener noreferrer')
+    expect(link.attributes('target')).toBe('_blank')
   })
 })

@@ -21,4 +21,15 @@ describe('renderSafeMarkdown', () => {
     expect(html).not.toContain('<style')
     expect(html).not.toContain('//evil.com')
   })
+
+  it('strips untrusted target and rel attributes from relative, anchor, and mailto links', () => {
+    const html = renderSafeMarkdown(
+      '<a href="/dashboard" target="_blank" rel="opener">internal</a> <a href="#top" target="_top">anchor</a> <a href="mailto:a@b.com" target="_blank">mail</a>'
+    )
+    expect(html).toContain('href="/dashboard"')
+    expect(html).toContain('href="#top"')
+    expect(html).toContain('href="mailto:a@b.com"')
+    expect(html).not.toContain('target=')
+    expect(html).not.toContain('rel=')
+  })
 })

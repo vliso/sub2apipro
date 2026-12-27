@@ -1,9 +1,13 @@
 package handler
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/gin-gonic/gin"
 )
 
 func TestCleanPageImageRelativePath(t *testing.T) {
@@ -109,4 +113,39 @@ func mustEvalSymlinks(t *testing.T, path string) string {
 		t.Fatalf("eval symlinks for %q: %v", path, err)
 	}
 	return realPath
+}
+
+func TestAllowedPageImageExtensionsAndSVGSandboxHeader(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	for _, name := range []string{"a.png", "b.JPG", "c.jpeg", "d.gif", "e.webp", "f.avif", "g.ico", "h.bmp", "i.svg"} {
+		if !isAllowedPageImageExtension(name) {
+			t.Fatalf("expected %q to be allowed", name)
+		}
+	}
+	for _, name := range []string{"evil.html", "evil.HTM", "evil.js", "guide.md", "doc.xml", "note.txt", "noext"} {
+		if isAllowedPageImageExtension(name) {
+			t.Fatalf("expected %q to be rejected", name)
+		}
+	}
+
+	// Verify ServePageImage returns 404 through Gin router for non-image files even if present on disk.
+	root := t.TempDir()
+	slugDir := filepath.Join(root, "pages", "guide")
+	if err := os.MkdirAll(slugDir, 0755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(slugDir, "evil.html"), []byte("<script>alert(1)</script>"), 0644); err != nil {
+		t.Fatalf("write evil.html: %v", err)
+	}
+
+	h := &PageHandler{pagesDir: filepath.Join(root, "pages")}
+	r := gin.New()
+	r.GET("/api/v1/pages/:slug/images/*filename", h.ServePageImage)
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/pages/guide/images/evil.html", nil)
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404", w.Code)
+	}
 }

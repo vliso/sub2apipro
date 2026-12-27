@@ -235,6 +235,107 @@ describe('usePlaygroundSession', () => {
       expect(state.messages).toHaveLength(0)
     })
 
+    it('drops expired context before a direct send, and never retries an expired turn', async () => {
+      const send = vi.fn().mockResolvedValue(Response.json({ choices: [{ message: { content: 'ok' } }] }))
+      vi.stubGlobal('fetch', send)
+      const options = {
+        apiKey: 'fixture', model: 'model', vendor: 'openai' as const, prompt: 'new', requestFailedLabel: 'Failed',
+      }
+      vi.setSystemTime(Date.now() + day)
+      await session.runChat(options)
+      expect(JSON.parse(send.mock.calls[0][1].body).messages).toEqual([{ role: 'user', content: 'new' }])
+      vi.setSystemTime(Date.now() + day)
+      await session.runChat({ ...options, skipAppendUserMessage: true })
+      expect(send).toHaveBeenCalledTimes(1)
+      expect(state.messages).toHaveLength(0)
+    })
+
+    it.each([249, 250])('keeps a pending draft across a scope switch at %i ms', (delay) => {
+      session.recordActivity()
+      state.inputText = 'latest draft'
+      vi.advanceTimersByTime(delay)
+      session.hydrateForUser(43)
+      expect(state.inputText).toBe('')
+      session.hydrateForUser(42)
+      expect(state.inputText).toBe('latest draft')
+    })
+
+    it('expires inactive snapshots independently without touching other storage', () => {
+      const other = 'vsve_playground_session:v1:u_43'
+      sessionStorage.setItem('unrelated', 'keep')
+      vi.advanceTimersByTime(1000)
+      session.hydrateForUser(43)
+      session.recordActivity()
+      state.inputText = 'other draft'
+      vi.advanceTimersByTime(day - 1000)
+      expect(sessionStorage.getItem(key)).toBeNull()
+      expect(state.inputText).toBe('other draft')
+      expect(sessionStorage.getItem(other)).toBeTruthy()
+      vi.advanceTimersByTime(1000)
+      expect(sessionStorage.getItem(other)).toBeNull()
+      expect(sessionStorage.getItem('unrelated')).toBe('keep')
+    })
+
+    it('checks inactive deadlines after a sleep and preserves the active user', () => {
+      vi.advanceTimersByTime(1000)
+      session.hydrateForUser(43)
+      state.inputText = 'active'
+      vi.setSystemTime(Date.now() + day - 1000)
+      session.checkIdleExpiry()
+      expect(sessionStorage.getItem(key)).toBeNull()
+      expect(state.inputText).toBe('active')
+    })
+
+    it.each(['{invalid', JSON.stringify({ version: 1, lastActivityAt: null, inputText: 'old' })])(
+      'discards invalid snapshots without applying partial state: %s', (raw) => {
+        resetPlaygroundSession({ clearStorage: false })
+        sessionStorage.setItem(key, raw)
+        session.hydrateForUser(42)
+        expect(sessionStorage.getItem(key)).toBeNull()
+        expect(state.inputText).toBe('')
+      }
+    )
+
+    it('rejects a future-dated snapshot instead of extending retention', () => {
+      resetPlaygroundSession({ clearStorage: false })
+      vi.setSystemTime(Date.now() - 3600000)
+      session.hydrateForUser(42)
+      expect(state.messages).toHaveLength(0)
+      expect(sessionStorage.getItem(key)).toBeNull()
+    })
+
+    it('tolerates minor NTP clock rewind within skew budget without wiping active conversation', () => {
+      resetPlaygroundSession({ clearStorage: false })
+      vi.setSystemTime(Date.now() - 30_000)
+      session.hydrateForUser(42)
+      expect(state.messages).toHaveLength(1)
+      expect(state.inputText).toBe('draft')
+    })
+
+    it('skips redundant sessionStorage writes when persisted snapshot is unchanged', () => {
+      const setItemSpy = vi.spyOn(Storage.prototype, 'setItem')
+      persistPlaygroundSessionNow()
+      expect(setItemSpy).not.toHaveBeenCalled()
+      state.inputText = 'changed draft'
+      persistPlaygroundSessionNow()
+      expect(setItemSpy).toHaveBeenCalledTimes(1)
+      setItemSpy.mockRestore()
+    })
+
+    it('keeps valid text and its deadline when image metadata is malformed', () => {
+      resetPlaygroundSession({ clearStorage: false })
+      const saved = JSON.parse(sessionStorage.getItem(key)!)
+      saved.messages[0].images = {}
+      sessionStorage.setItem(key, JSON.stringify(saved))
+      session.hydrateForUser(42)
+      expect(state.messages[0].content).toBe('old history')
+      expect(state.messages[0].images).toBeUndefined()
+      vi.advanceTimersByTime(day)
+      expect(state.inputText).toBe('')
+      expect(state.systemPrompt).toBe('')
+      expect(sessionStorage.getItem(key)).toBeNull()
+    })
+
     it('does not resurrect sessionStorage via passive schedulePersist after idle expiry', () => {
       vi.advanceTimersByTime(day)
       expect(state.messages).toHaveLength(0)
@@ -245,6 +346,24 @@ describe('usePlaygroundSession', () => {
       vi.advanceTimersByTime(500)
       expect(sessionStorage.getItem(key)).toBeNull()
     })
+  })
+
+  it.each([true, false])('ignores a late response body after stopping, ok=%s', async (ok) => {
+    hydratePlaygroundSessionForUser(42)
+    let finish!: (value: unknown) => void
+    const body = new Promise(resolve => { finish = resolve })
+    const read = vi.fn(() => body)
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok, headers: new Headers({ 'content-type': 'application/json' }), json: read, text: read }))
+    const session = usePlaygroundSession()
+    const pending = session.runChat({
+      apiKey: 'fixture', model: 'model', vendor: 'openai', prompt: 'first', requestFailedLabel: 'Failed',
+    })
+    await vi.waitFor(() => expect(read).toHaveBeenCalledOnce())
+    finish(ok ? { choices: [{ message: { content: 'late answer' } }] } : 'late error')
+    session.stopGeneration()
+    await pending
+    expect(session.state.messages[1]).toMatchObject({ streaming: false, content: '' })
+    expect(session.state.messages[1].error).toBeFalsy()
   })
 
   it('does not resurrect timers or write into another user session when logout aborts an in-flight chat', async () => {

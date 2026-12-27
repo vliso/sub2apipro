@@ -166,6 +166,11 @@ func (s *ImageStorageSettingService) SecretConfigured(ctx context.Context) bool 
 // Update 保存设置并立即生效。SecretAccessKey 留空表示沿用已保存的值。
 func (s *ImageStorageSettingService) Update(ctx context.Context, in ImageStorageSettings) (*ImageStorageSettings, error) {
 	normalizeImageStorageSettings(&in)
+	if !in.ReuseBackupS3 && in.Endpoint != "" {
+		if err := ValidateS3Endpoint(ctx, in.Endpoint); err != nil {
+			return nil, fmt.Errorf("invalid S3 endpoint: %w", err)
+		}
+	}
 
 	if in.ReuseBackupS3 {
 		// 复用备份凭证时不落自己的密钥，避免同一份密钥在库里存两份。
@@ -205,9 +210,17 @@ func (s *ImageStorageSettingService) Update(ctx context.Context, in ImageStorage
 // 与 Update 一样支持留空 SecretAccessKey 表示沿用已保存的值。
 func (s *ImageStorageSettingService) TestConnection(ctx context.Context, in ImageStorageSettings) error {
 	normalizeImageStorageSettings(&in)
+	if !in.ReuseBackupS3 && in.Endpoint != "" {
+		if err := ValidateS3Endpoint(ctx, in.Endpoint); err != nil {
+			return fmt.Errorf("invalid S3 endpoint: %w", err)
+		}
+	}
 	if !in.ReuseBackupS3 && in.SecretAccessKey == "" {
 		old, err := s.load(ctx)
 		if err == nil && old != nil {
+			if normalizeS3Endpoint(in.Endpoint) != normalizeS3Endpoint(old.Endpoint) {
+				return errors.New("secret_access_key is required when changing S3 endpoint")
+			}
 			in.SecretAccessKey = old.SecretAccessKey
 		}
 	}

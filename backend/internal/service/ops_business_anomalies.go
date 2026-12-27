@@ -8,6 +8,7 @@ import (
 
 const (
 	opsBusinessAnomalyCacheTTL            = 20 * time.Second
+	opsBusinessAnomalyQueryTimeout        = 6 * time.Second
 	opsBusinessAnomalyWindowHours         = 24
 	opsBusinessAnomalyMinCacheHitSamples  = 50
 	opsBusinessAnomalyMinBaselineCacheHit = 0.15
@@ -67,35 +68,43 @@ func (s *OpsService) SetPricingService(pricingService *PricingService) {
 	s.pricingService = pricingService
 }
 
+func (s *OpsService) getCachedBusinessAnomalies(now time.Time) *OpsBusinessAnomaliesResponse {
+	s.businessAnomalyCacheMu.Lock()
+	defer s.businessAnomalyCacheMu.Unlock()
+	if s.businessAnomalyCache != nil && now.Sub(s.businessAnomalyCacheAt) < opsBusinessAnomalyCacheTTL {
+		return s.businessAnomalyCache
+	}
+	return nil
+}
+
 // GetBusinessAnomalies 返回 P0/P1 商业运营与计费异常汇总（带短 TTL 缓存防止面板高频轮询压库）。
+// 返回值仅供只读序列化，调用方不得修改切片或 map 内容。
 func (s *OpsService) GetBusinessAnomalies(ctx context.Context) (*OpsBusinessAnomaliesResponse, error) {
 	if s == nil {
 		return nil, fmt.Errorf("ops service is nil")
 	}
 
-	now := time.Now().UTC()
-	s.businessAnomalyCacheMu.Lock()
-	if s.businessAnomalyCache != nil && now.Sub(s.businessAnomalyCacheAt) < opsBusinessAnomalyCacheTTL {
-		cached := s.businessAnomalyCache
-		s.businessAnomalyCacheMu.Unlock()
+	if cached := s.getCachedBusinessAnomalies(time.Now().UTC()); cached != nil {
 		return cached, nil
 	}
-	s.businessAnomalyCacheMu.Unlock()
 
-	val, err, _ := s.businessAnomalySF.Do("business_anomalies", func() (any, error) {
-		now := time.Now().UTC()
-		s.businessAnomalyCacheMu.Lock()
-		if s.businessAnomalyCache != nil && now.Sub(s.businessAnomalyCacheAt) < opsBusinessAnomalyCacheTTL {
-			cached := s.businessAnomalyCache
-			s.businessAnomalyCacheMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	ch := s.businessAnomalySF.DoChan("business_anomalies", func() (any, error) {
+		queryAt := time.Now().UTC()
+		if cached := s.getCachedBusinessAnomalies(queryAt); cached != nil {
 			return cached, nil
 		}
-		s.businessAnomalyCacheMu.Unlock()
 
 		stats := &OpsBusinessAnomalyStats{}
 		if querier, ok := s.opsRepo.(OpsBusinessAnomalyQuerier); ok && querier != nil {
+			// 剥离首个请求方的 cancel 信号，防止单个管理员切换页面中断同组并发 singleflight 查询。
+			qCtx, qCancel := context.WithTimeout(context.WithoutCancel(ctx), opsBusinessAnomalyQueryTimeout)
+			defer qCancel()
 			var qErr error
-			stats, qErr = querier.GetBusinessAnomalyStats(ctx, now)
+			stats, qErr = querier.GetBusinessAnomalyStats(qCtx, queryAt)
 			if qErr != nil {
 				return nil, fmt.Errorf("query business anomaly stats: %w", qErr)
 			}
@@ -110,23 +119,30 @@ func (s *OpsService) GetBusinessAnomalies(ctx context.Context) (*OpsBusinessAnom
 			syncHealth = &h
 		}
 
-		resp := buildBusinessAnomaliesResponse(now, stats, syncHealth)
+		completedAt := time.Now().UTC()
+		resp := buildBusinessAnomaliesResponse(completedAt, stats, syncHealth)
 
 		s.businessAnomalyCacheMu.Lock()
 		s.businessAnomalyCache = resp
-		s.businessAnomalyCacheAt = now
+		s.businessAnomalyCacheAt = completedAt
 		s.businessAnomalyCacheMu.Unlock()
 
 		return resp, nil
 	})
-	if err != nil {
-		return nil, err
+
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case res := <-ch:
+		if res.Err != nil {
+			return nil, res.Err
+		}
+		resp, ok := res.Val.(*OpsBusinessAnomaliesResponse)
+		if !ok {
+			return nil, fmt.Errorf("unexpected business anomalies response type: %T", res.Val)
+		}
+		return resp, nil
 	}
-	resp, ok := val.(*OpsBusinessAnomaliesResponse)
-	if !ok {
-		return nil, fmt.Errorf("unexpected business anomalies response type: %T", val)
-	}
-	return resp, nil
 }
 
 func buildBusinessAnomaliesResponse(

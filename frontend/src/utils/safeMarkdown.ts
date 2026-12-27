@@ -27,22 +27,38 @@ export function renderSafeMarkdown(md: string, options?: SafeMarkdownOptions): s
   if (!md) return ''
   const parser = options?.breaks ? breaksMarked : defaultMarked
   const dirty = parser.parse(md) as string
-  const clean = DOMPurify.sanitize(dirty, {
+
+  if (typeof document === 'undefined') {
+    // Non-DOM fallback: omit target/rel from ADD_ATTR so DOMPurify strips untrusted link targets.
+    return DOMPurify.sanitize(dirty, {
+      FORBID_TAGS,
+      ALLOWED_URI_REGEXP: SAFE_URI_REGEXP,
+      ADD_ATTR: ['referrerpolicy'],
+    })
+  }
+
+  // Single-pass sanitization into a DocumentFragment avoids a second DOMParser parse + serialize.
+  const fragment = DOMPurify.sanitize(dirty, {
     FORBID_TAGS,
     ALLOWED_URI_REGEXP: SAFE_URI_REGEXP,
     ADD_ATTR: ['target', 'rel', 'referrerpolicy'],
+    RETURN_DOM_FRAGMENT: true,
   })
-  if (typeof DOMParser === 'undefined') return clean
-  const doc = new DOMParser().parseFromString(clean, 'text/html')
-  doc.querySelectorAll('a[href]').forEach((a) => {
+  if (!fragment) return ''
+  fragment.querySelectorAll('a').forEach((a) => {
     const href = (a.getAttribute('href') || '').trim()
     if (/^https?:\/\//i.test(href)) {
       a.setAttribute('target', '_blank')
       a.setAttribute('rel', 'noopener noreferrer')
+    } else {
+      a.removeAttribute('target')
+      a.removeAttribute('rel')
     }
   })
-  doc.querySelectorAll('img[src]').forEach((img) => {
+  fragment.querySelectorAll('img[src]').forEach((img) => {
     img.setAttribute('referrerpolicy', 'no-referrer')
   })
-  return doc.body.innerHTML
+  const container = document.createElement('div')
+  container.appendChild(fragment)
+  return container.innerHTML
 }

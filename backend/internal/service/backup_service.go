@@ -10,9 +10,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -130,6 +133,7 @@ type BackupRecord struct {
 	LocalKey         string                `json:"local_key,omitempty"`
 	FileName         string                `json:"file_name"`
 	S3Key            string                `json:"s3_key"`
+	SHA256           string                `json:"sha256,omitempty"`
 	Parts            []BackupPart          `json:"parts,omitempty"`
 	SizeBytes        int64                 `json:"size_bytes"`
 	TriggeredBy      string                `json:"triggered_by"` // manual, scheduled
@@ -431,6 +435,12 @@ func (s *BackupService) UpdateS3Config(ctx context.Context, cfg BackupS3Config) 
 		return &BackupS3Config{}, nil
 	}
 
+	if cfg.Endpoint != "" {
+		if err := ValidateS3Endpoint(ctx, cfg.Endpoint); err != nil {
+			return nil, infraerrors.BadRequest("INVALID_S3_ENDPOINT", err.Error())
+		}
+	}
+
 	// 如果没提供 secret，保留原有值。loadS3Config 会解密，所以这里拿到的是明文，
 	// 和调用方新填的 secret 一样，都必须走下面的加密再落库。
 	if cfg.SecretAccessKey == "" {
@@ -479,13 +489,22 @@ func (s *BackupService) UpdateS3Config(ctx context.Context, cfg BackupS3Config) 
 }
 
 func (s *BackupService) TestS3Connection(ctx context.Context, cfg BackupS3Config) error {
-	// 如果没提供 secret，用已保存的
+	if cfg.Endpoint != "" {
+		if err := ValidateS3Endpoint(ctx, cfg.Endpoint); err != nil {
+			return infraerrors.BadRequest("INVALID_S3_ENDPOINT", err.Error())
+		}
+	}
+
+	// 如果没提供 secret，仅允许在 endpoint 未变更时复用已保存密钥，防止把旧凭证导向外部探测端点
 	if cfg.SecretAccessKey == "" {
 		old, err := s.loadS3Config(ctx)
 		if err != nil {
 			return err
 		}
 		if old != nil {
+			if normalizeS3Endpoint(cfg.Endpoint) != normalizeS3Endpoint(old.Endpoint) {
+				return infraerrors.BadRequest("S3_SECRET_REQUIRED_ON_ENDPOINT_CHANGE", "secret_access_key is required when changing S3 endpoint")
+			}
 			cfg.SecretAccessKey = old.SecretAccessKey
 		}
 	}
@@ -499,6 +518,82 @@ func (s *BackupService) TestS3Connection(ctx context.Context, cfg BackupS3Config
 		return err
 	}
 	return store.HeadBucket(ctx)
+}
+
+func normalizeS3Endpoint(raw string) string {
+	return strings.TrimRight(strings.TrimSpace(raw), "/")
+}
+
+// ValidateS3Endpoint validates a custom S3 endpoint URL and blocks cloud metadata
+// and link-local/unspecified SSRF targets while allowing legitimate self-hosted endpoints.
+func ValidateS3Endpoint(ctx context.Context, raw string) error {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return fmt.Errorf("invalid S3 endpoint URL")
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	if scheme != "https" && scheme != "http" {
+		return fmt.Errorf("invalid S3 endpoint scheme: %s", parsed.Scheme)
+	}
+	if parsed.User != nil {
+		return fmt.Errorf("S3 endpoint must not contain credentials")
+	}
+	if port := parsed.Port(); port != "" {
+		num, convErr := strconv.Atoi(port)
+		if convErr != nil || num <= 0 || num > 65535 {
+			return fmt.Errorf("invalid S3 endpoint port: %s", port)
+		}
+	}
+	host := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(parsed.Hostname())), ".")
+	if host == "" {
+		return fmt.Errorf("invalid S3 endpoint host")
+	}
+	if isBlockedS3MetadataHost(host) {
+		return fmt.Errorf("S3 endpoint host is not allowed: %s", host)
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		if isBlockedS3MetadataIP(ip) {
+			return fmt.Errorf("S3 endpoint IP is not allowed: %s", ip.String())
+		}
+		return nil
+	}
+	resolveCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	if ips, lookupErr := net.DefaultResolver.LookupIP(resolveCtx, "ip", host); lookupErr == nil {
+		for _, ip := range ips {
+			if isBlockedS3MetadataIP(ip) {
+				return fmt.Errorf("S3 endpoint resolved to blocked IP: %s", ip.String())
+			}
+		}
+	}
+	return nil
+}
+
+func isBlockedS3MetadataHost(host string) bool {
+	switch host {
+	case "metadata", "metadata.google.internal", "metadata.goog", "metadata.azure.internal", "instance-data":
+		return true
+	default:
+		return strings.HasSuffix(host, ".metadata.google.internal")
+	}
+}
+
+func isBlockedS3MetadataIP(ip net.IP) bool {
+	if ip == nil {
+		return true
+	}
+	if ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast() {
+		return true
+	}
+	// AWS EC2 IPv6 IMDS endpoint fd00:ec2::254
+	if strings.EqualFold(ip.String(), "fd00:ec2::254") {
+		return true
+	}
+	return false
 }
 
 // ─── 定时备份管理 ───
@@ -700,7 +795,7 @@ func (s *BackupService) createBackup(ctx context.Context, triggeredBy string, ex
 		ExpiresAt:   expiresAt,
 	}
 
-	archivePath, sizeBytes, err := s.createCompressedBackupFile(ctx)
+	archivePath, sizeBytes, sha256Hex, err := s.createCompressedBackupFile(ctx)
 	if err != nil {
 		record.Status = "failed"
 		record.ErrorMsg = err.Error()
@@ -710,6 +805,7 @@ func (s *BackupService) createBackup(ctx context.Context, triggeredBy string, ex
 	}
 	defer func() { _ = cleanupBackupFiles(archivePath) }()
 	record.SizeBytes = sizeBytes
+	record.SHA256 = sha256Hex
 	if err := s.saveRecord(ctx, record); err != nil {
 		return nil, fmt.Errorf("save initial record: %w", err)
 	}
@@ -836,7 +932,7 @@ func (s *BackupService) executeBackup(record *BackupRecord, objectStore BackupOb
 	// 阶段1: pg_dump -> gzip 临时文件
 	record.Progress = "dumping"
 	_ = s.saveRecord(ctx, record)
-	archivePath, sizeBytes, err := s.createCompressedBackupFile(ctx)
+	archivePath, sizeBytes, sha256Hex, err := s.createCompressedBackupFile(ctx)
 	if err != nil {
 		record.Status = "failed"
 		record.ErrorMsg = err.Error()
@@ -847,6 +943,7 @@ func (s *BackupService) executeBackup(record *BackupRecord, objectStore BackupOb
 	}
 	defer func() { _ = cleanupBackupFiles(archivePath) }()
 	record.SizeBytes = sizeBytes
+	record.SHA256 = sha256Hex
 
 	// 阶段2: 本地持久化或上传到对象存储。
 	if record.Storage == "local" {
@@ -1024,19 +1121,20 @@ func (s *BackupService) OpenLocalBackup(ctx context.Context, backupID string) (*
 	return file, filepath.Base(record.FileName), nil
 }
 
-func (s *BackupService) createCompressedBackupFile(ctx context.Context) (string, int64, error) {
+func (s *BackupService) createCompressedBackupFile(ctx context.Context) (string, int64, string, error) {
 	dumpReader, err := s.dumper.Dump(ctx)
 	if err != nil {
-		return "", 0, fmt.Errorf("pg_dump: %w", err)
+		return "", 0, "", fmt.Errorf("pg_dump: %w", err)
 	}
 	archive, err := createBackupTemp("", "sub2api-backup-*.sql.gz")
 	if err != nil {
 		_ = dumpReader.Close()
-		return "", 0, fmt.Errorf("create backup archive: %w", err)
+		return "", 0, "", fmt.Errorf("create backup archive: %w", err)
 	}
 	archivePath := archive.Name()
 
-	gzWriter := gzip.NewWriter(archive)
+	hash := sha256.New()
+	gzWriter := gzip.NewWriter(io.MultiWriter(archive, hash))
 	_, copyErr := io.Copy(gzWriter, dumpReader)
 	if closeErr := gzWriter.Close(); copyErr == nil && closeErr != nil {
 		copyErr = closeErr
@@ -1049,15 +1147,15 @@ func (s *BackupService) createCompressedBackupFile(ctx context.Context) (string,
 	}
 	if copyErr != nil {
 		_ = cleanupBackupFiles(archivePath)
-		return "", 0, fmt.Errorf("gzip/dump failed: %w", copyErr)
+		return "", 0, "", fmt.Errorf("gzip/dump failed: %w", copyErr)
 	}
 
 	info, err := os.Stat(archivePath)
 	if err != nil {
 		_ = cleanupBackupFiles(archivePath)
-		return "", 0, fmt.Errorf("stat backup archive: %w", err)
+		return "", 0, "", fmt.Errorf("stat backup archive: %w", err)
 	}
-	return archivePath, info.Size(), nil
+	return archivePath, info.Size(), hex.EncodeToString(hash.Sum(nil)), nil
 }
 
 func (s *BackupService) uploadBackupArchive(ctx context.Context, record *BackupRecord, objectStore BackupObjectStore, cfg *BackupS3Config, archivePath string) error {
@@ -1163,7 +1261,7 @@ func (s *BackupService) RestoreBackup(ctx context.Context, backupID string) erro
 				return err
 			}
 		}
-		return s.restoreArchive(ctx, path)
+		return s.restoreArchive(ctx, path, record.SHA256)
 	}
 
 	s3Cfg, err := s.loadS3Config(ctx)
@@ -1181,10 +1279,19 @@ func (s *BackupService) RestoreBackup(ctx context.Context, backupID string) erro
 			return err
 		}
 		defer func() { _ = cleanupBackupFiles(archivePath) }()
-		return s.restoreArchive(ctx, archivePath)
+		return s.restoreArchive(ctx, archivePath, record.SHA256)
 	}
 
-	// 旧记录从 S3 流式下载
+	if record.SHA256 != "" {
+		archivePath, err := s.downloadSingleBackupWithChecksum(ctx, objectStore, record.S3Key, record.SHA256)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = cleanupBackupFiles(archivePath) }()
+		return s.restoreArchive(ctx, archivePath, "")
+	}
+
+	// 旧记录（无 SHA256）从 S3 流式下载（PgDumper.Restore 仍拦截不安全 psql 元命令）
 	body, err := objectStore.Download(ctx, record.S3Key)
 	if err != nil {
 		return fmt.Errorf("S3 download failed: %w", err)
@@ -1302,7 +1409,7 @@ func (s *BackupService) executeRestore(record *BackupRecord, objectStore BackupO
 	if record.Storage == "local" {
 		path, err := localBackupPath(record)
 		if err == nil {
-			err = s.restoreArchive(ctx, path)
+			err = s.restoreArchive(ctx, path, record.SHA256)
 		}
 		if err != nil {
 			record.RestoreStatus = "failed"
@@ -1326,7 +1433,30 @@ func (s *BackupService) executeRestore(record *BackupRecord, objectStore BackupO
 			return
 		}
 		defer func() { _ = cleanupBackupFiles(archivePath) }()
-		if err := s.restoreArchive(ctx, archivePath); err != nil {
+		if err := s.restoreArchive(ctx, archivePath, record.SHA256); err != nil {
+			record.RestoreStatus = "failed"
+			record.RestoreError = fmt.Sprintf("pg restore: %v", err)
+			_ = saveResult()
+			return
+		}
+		record.RestoreStatus = "completed"
+		record.RestoredAt = time.Now().Format(time.RFC3339)
+		if err := saveResult(); err != nil {
+			logger.LegacyPrintf("service.backup", "[Backup] 保存恢复记录失败: %v", err)
+		}
+		return
+	}
+
+	if record.SHA256 != "" {
+		archivePath, err := s.downloadSingleBackupWithChecksum(ctx, objectStore, record.S3Key, record.SHA256)
+		if err != nil {
+			record.RestoreStatus = "failed"
+			record.RestoreError = err.Error()
+			_ = saveResult()
+			return
+		}
+		defer func() { _ = cleanupBackupFiles(archivePath) }()
+		if err := s.restoreArchive(ctx, archivePath, ""); err != nil {
 			record.RestoreStatus = "failed"
 			record.RestoreError = fmt.Sprintf("pg restore: %v", err)
 			_ = saveResult()
@@ -1427,7 +1557,68 @@ func (s *BackupService) downloadBackupParts(ctx context.Context, objectStore Bac
 	return path, nil
 }
 
-func (s *BackupService) restoreArchive(ctx context.Context, archivePath string) error {
+func (s *BackupService) downloadSingleBackupWithChecksum(ctx context.Context, objectStore BackupObjectStore, s3Key, expectedSHA256 string) (string, error) {
+	archive, err := createBackupTemp("", "sub2api-restore-*.sql.gz")
+	if err != nil {
+		return "", fmt.Errorf("create restore archive: %w", err)
+	}
+	path := archive.Name()
+	cleanup := func() {
+		_ = archive.Close()
+		_ = cleanupBackupFiles(path)
+	}
+
+	body, err := objectStore.Download(ctx, s3Key)
+	if err != nil {
+		cleanup()
+		return "", fmt.Errorf("S3 download failed: %w", err)
+	}
+	hash := sha256.New()
+	_, copyErr := io.Copy(io.MultiWriter(archive, hash), body)
+	closeBodyErr := body.Close()
+	closeArchiveErr := archive.Close()
+	if copyErr != nil {
+		cleanup()
+		return "", fmt.Errorf("read S3 backup: %w", copyErr)
+	}
+	if closeBodyErr != nil {
+		cleanup()
+		return "", fmt.Errorf("close S3 backup: %w", closeBodyErr)
+	}
+	if closeArchiveErr != nil {
+		cleanup()
+		return "", fmt.Errorf("close restore archive: %w", closeArchiveErr)
+	}
+	if !strings.EqualFold(expectedSHA256, hex.EncodeToString(hash.Sum(nil))) {
+		cleanup()
+		return "", errors.New("backup archive checksum mismatch")
+	}
+	return path, nil
+}
+
+func verifyArchiveSHA256(archivePath, expectedSHA256 string) error {
+	if expectedSHA256 == "" {
+		return nil
+	}
+	f, err := os.Open(archivePath)
+	if err != nil {
+		return fmt.Errorf("open archive for checksum: %w", err)
+	}
+	defer func() { _ = f.Close() }()
+	hash := sha256.New()
+	if _, err := io.Copy(hash, f); err != nil {
+		return fmt.Errorf("hash archive: %w", err)
+	}
+	if !strings.EqualFold(expectedSHA256, hex.EncodeToString(hash.Sum(nil))) {
+		return errors.New("backup archive checksum mismatch")
+	}
+	return nil
+}
+
+func (s *BackupService) restoreArchive(ctx context.Context, archivePath, expectedSHA256 string) error {
+	if err := verifyArchiveSHA256(archivePath, expectedSHA256); err != nil {
+		return err
+	}
 	archive, err := os.Open(archivePath)
 	if err != nil {
 		return fmt.Errorf("open restore archive: %w", err)

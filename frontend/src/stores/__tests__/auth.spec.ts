@@ -505,4 +505,19 @@ describe('useAuthStore', () => {
       expect(store.isSimpleMode).toBe(false)
     })
   })
+
+  describe('auth-session-cleared event sync', () => {
+    it('收到全局 auth-session-cleared 事件时同步清空 Pinia 内存态', async () => {
+      mockLogin.mockResolvedValue(fakeAuthResponse)
+      const store = useAuthStore()
+      await store.login({ email: 'test@example.com', password: '123456' })
+      expect(store.isAuthenticated).toBe(true)
+
+      window.dispatchEvent(new CustomEvent('auth-session-cleared'))
+
+      expect(store.token).toBeNull()
+      expect(store.user).toBeNull()
+      expect(store.isAuthenticated).toBe(false)
+    })
+  })
 })

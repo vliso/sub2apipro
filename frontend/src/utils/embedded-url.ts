@@ -23,10 +23,14 @@ export function buildEmbeddedUrl(
   if (!baseUrl) return baseUrl
   try {
     const url = new URL(baseUrl)
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+      return ''
+    }
     if (userId) {
       url.searchParams.set(EMBEDDED_USER_ID_QUERY_KEY, String(userId))
     }
-    if (authToken) {
+    // Never leak auth tokens in URL query parameters to cross-origin third-party pages.
+    if (authToken && typeof window !== 'undefined' && url.origin === window.location.origin) {
       url.searchParams.set(EMBEDDED_AUTH_TOKEN_QUERY_KEY, authToken)
     }
     url.searchParams.set(EMBEDDED_THEME_QUERY_KEY, theme)
@@ -34,10 +38,17 @@ export function buildEmbeddedUrl(
       url.searchParams.set(EMBEDDED_LANG_QUERY_KEY, lang)
     }
     url.searchParams.set(EMBEDDED_UI_MODE_QUERY_KEY, EMBEDDED_UI_MODE_VALUE)
-    // Source tracking: let the embedded page know where it's being loaded from
+    // Source tracking: strip query/hash from current URL so sensitive route params never leak.
     if (typeof window !== 'undefined') {
       url.searchParams.set(EMBEDDED_SRC_HOST_QUERY_KEY, window.location.origin)
-      url.searchParams.set(EMBEDDED_SRC_QUERY_KEY, window.location.href)
+      let safeSrcUrl = window.location.origin
+      try {
+        const current = new URL(window.location.href)
+        safeSrcUrl = `${current.origin}${current.pathname}`
+      } catch {
+        // fallback to origin only
+      }
+      url.searchParams.set(EMBEDDED_SRC_QUERY_KEY, safeSrcUrl)
     }
     return url.toString()
   } catch {

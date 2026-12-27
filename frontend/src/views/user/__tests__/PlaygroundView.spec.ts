@@ -238,6 +238,62 @@ describe('Playground response rendering', () => {
     }
   })
 
+  it('does not send a stale draft on click without a preceding pointer or keyboard event', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+    const fetchMock = withTestModel()
+    vi.stubGlobal('fetch', fetchMock)
+    const wrapper = mountPlayground()
+    try {
+      await flushPromises()
+      const draft = wrapper.get('textarea')
+      await draft.setValue('expired')
+      const send = wrapper.get('button[title="playground.send"]')
+      expect(send.attributes('disabled')).toBeUndefined()
+      vi.setSystemTime(Date.now() + 86_400_000)
+      await send.trigger('click')
+      await flushPromises()
+      expect(fetchMock.mock.calls.map(call => call[0])).not.toContain('/v1/chat/completions')
+      expect((draft.element as HTMLTextAreaElement).value).toBe('')
+    } finally {
+      wrapper.unmount()
+      resetPlaygroundSession()
+      vi.useRealTimers()
+    }
+  })
+
+  it('renews the draft deadline when selecting a model in the teleported dialog', async () => {
+    const day = 86_400_000
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+    vi.stubGlobal('fetch', withTestModel())
+    const wrapper = mountPlayground({ attachTo: document.body })
+    try {
+      await flushPromises()
+      const draft = wrapper.get('textarea')
+      await draft.setValue('still active')
+      const picker = wrapper.get('[data-test="playground-model-picker"]')
+      await picker.trigger('click')
+      await flushPromises()
+      vi.advanceTimersByTime(day - 1000)
+      const input = document.body.querySelector<HTMLInputElement>('input[placeholder="playground.searchModelPlaceholder"]')!
+      input.value = 'custom-qa-model'
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      await flushPromises()
+      document.body.querySelector<HTMLButtonElement>('[data-test="playground-use-custom-model"]')!.click()
+      await flushPromises()
+      expect(picker.text()).toContain('custom-qa-model')
+      vi.advanceTimersByTime(1000)
+      await flushPromises()
+      expect((draft.element as HTMLTextAreaElement).value).toBe('still active')
+      vi.advanceTimersByTime(day - 1000)
+      await flushPromises()
+      expect((draft.element as HTMLTextAreaElement).value).toBe('')
+    } finally {
+      wrapper.unmount()
+      resetPlaygroundSession()
+      vi.useRealTimers()
+    }
+  })
+
   it('does not render export config or new chat buttons in header', async () => {
     const wrapper = mountPlayground()
     await flushPromises()
@@ -393,6 +449,40 @@ describe('Playground response rendering', () => {
     const modelCalls = fetchMock.mock.calls.filter(([url]) => url === '/v1/models')
     expect(modelCalls).toHaveLength(1)
     expect((modelCalls[0][1].headers as Record<string, string>).Authorization).toBe('Bearer sk-deep-72')
+    wrapper.unmount()
+  })
+
+  it.each([
+    ['401 rejected key', () => Promise.resolve(new Response('unauthorized', { status: 401 }))],
+    ['empty authoritative model list', () => Promise.resolve(Response.json({ data: [] }))],
+  ])('blocks sending with a restored custom model when /v1/models returns %s', async (_label, modelsResponse) => {
+    sessionStorage.setItem(
+      'vsve_playground_session:v1:u_1',
+      JSON.stringify({
+        version: 1,
+        lastActivityAt: Date.now(),
+        selectedKeyId: 1,
+        selectedModelName: 'my-custom-model-v1',
+        isCustomModel: true,
+        messages: [],
+      })
+    )
+    const fetchMock = vi.fn().mockImplementation((url: string) => {
+      if (url === '/v1/models') return modelsResponse()
+      return Promise.resolve(Response.json({ choices: [{ message: { content: 'should not send' } }] }))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const wrapper = mountPlayground()
+    await flushPromises()
+
+    await wrapper.get('textarea').setValue('attempt send on rejected key')
+    const sendBtn = wrapper.get('button[title="playground.send"]')
+    expect(sendBtn.attributes('disabled')).toBeDefined()
+    await sendBtn.trigger('click')
+    await flushPromises()
+
+    expect(fetchMock.mock.calls.filter(([url]) => url === '/v1/chat/completions')).toHaveLength(0)
     wrapper.unmount()
   })
 })

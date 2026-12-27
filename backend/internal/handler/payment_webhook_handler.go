@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -30,6 +31,15 @@ const maxWebhookBodySize = 1 << 20
 // webhookLogTruncateLen is the maximum length of raw body logged on verify failure.
 const webhookLogTruncateLen = 200
 
+const (
+	// maxWebhookRedactJSONBytes caps full JSON decode/redact in debug logging so large
+	// unauthenticated payloads cannot amplify CPU/heap allocations on verify failures.
+	maxWebhookRedactJSONBytes = 64 << 10 // 64 KB
+	maxWebhookJSONRedactDepth = 16
+)
+
+var fallbackJSONSecretRe = regexp.MustCompile(`(?i)("(?:[^"]*(?:secret|token|signature)[^"]*|sign|key|password|authorization)"\s*:\s*)"[^"]*"`)
+
 // NewPaymentWebhookHandler creates a new PaymentWebhookHandler.
 func NewPaymentWebhookHandler(paymentService *service.PaymentService, registry *payment.Registry) *PaymentWebhookHandler {
 	return &PaymentWebhookHandler{
@@ -38,13 +48,60 @@ func NewPaymentWebhookHandler(paymentService *service.PaymentService, registry *
 	}
 }
 
+func isSensitiveWebhookKey(k string) bool {
+	lower := strings.ToLower(strings.TrimSpace(k))
+	return lower == "sign" ||
+		lower == "key" ||
+		lower == "password" ||
+		lower == "authorization" ||
+		strings.Contains(lower, "secret") ||
+		strings.Contains(lower, "token") ||
+		strings.Contains(lower, "signature")
+}
+
+func redactJSONValue(v any, depth int) any {
+	if depth > maxWebhookJSONRedactDepth {
+		return "[TRUNCATED_DEPTH]"
+	}
+	switch val := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(val))
+		for k, item := range val {
+			if isSensitiveWebhookKey(k) {
+				out[k] = "[REDACTED]"
+			} else {
+				out[k] = redactJSONValue(item, depth+1)
+			}
+		}
+		return out
+	case []any:
+		out := make([]any, len(val))
+		for i, item := range val {
+			out[i] = redactJSONValue(item, depth+1)
+		}
+		return out
+	default:
+		return v
+	}
+}
+
 func redactAndTruncateWebhookBody(raw string, maxRunes int) string {
-	// Redact sensitive query/form parameters (sign, key, token, secret) before logging.
+	// Redact sensitive fields in JSON payloads or query/form parameters before logging.
+	trimmed := strings.TrimSpace(raw)
 	cleaned := raw
-	if vals, err := url.ParseQuery(raw); err == nil && len(vals) > 0 && strings.Contains(raw, "=") {
+	if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
+		var parsed any
+		if len(trimmed) <= maxWebhookRedactJSONBytes && json.Unmarshal([]byte(trimmed), &parsed) == nil {
+			if encoded, mErr := json.Marshal(redactJSONValue(parsed, 0)); mErr == nil {
+				cleaned = string(encoded)
+			}
+		} else {
+			// Fallback redaction for malformed or oversized JSON bodies so secrets never leak in logs.
+			cleaned = fallbackJSONSecretRe.ReplaceAllString(trimmed, `$1"[REDACTED]"`)
+		}
+	} else if vals, err := url.ParseQuery(raw); err == nil && len(vals) > 0 && strings.Contains(raw, "=") {
 		for k := range vals {
-			lower := strings.ToLower(k)
-			if lower == "sign" || lower == "key" || strings.Contains(lower, "secret") || strings.Contains(lower, "token") {
+			if isSensitiveWebhookKey(k) {
 				vals.Set(k, "[REDACTED]")
 			}
 		}
@@ -149,9 +206,11 @@ func (h *PaymentWebhookHandler) handleNotify(c *gin.Context, providerKey string)
 
 	verifiedProvider, notification, err := verifyNotificationWithProviders(c.Request.Context(), providers, rawBody, headers)
 	if err != nil {
-		truncatedBody := redactAndTruncateWebhookBody(rawBody, webhookLogTruncateLen)
 		slog.Error("[Payment Webhook] verify failed", "provider", providerKey, "error", err, "method", c.Request.Method, "bodyLen", len(rawBody))
-		slog.Debug("[Payment Webhook] verify failed body", "provider", providerKey, "rawBody", truncatedBody)
+		if slog.Default().Enabled(c.Request.Context(), slog.LevelDebug) {
+			truncatedBody := redactAndTruncateWebhookBody(rawBody, webhookLogTruncateLen)
+			slog.Debug("[Payment Webhook] verify failed body", "provider", providerKey, "rawBody", truncatedBody)
+		}
 		c.String(http.StatusBadRequest, "verify failed")
 		return
 	}

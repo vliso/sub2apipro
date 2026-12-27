@@ -88,6 +88,13 @@ function clearPendingAuthSessionStorage(): void {
   localStorage.removeItem(PENDING_AUTH_SESSION_KEY)
 }
 
+let activeAuthClearedHandler: (() => void) | null = null
+if (typeof window !== 'undefined') {
+  window.addEventListener('auth-session-cleared', () => {
+    activeAuthClearedHandler?.()
+  })
+}
+
 export const useAuthStore = defineStore('auth', () => {
   // ==================== State ====================
 
@@ -544,6 +551,12 @@ export const useAuthStore = defineStore('auth', () => {
 
     pendingAuthSession.value = null
     clearPendingAuthSessionStorage()
+  }
+
+  activeAuthClearedHandler = () => {
+    if (token.value || user.value || refreshTokenValue.value) {
+      clearAuth({ preservePendingAuthSession: pendingAuthSession.value !== null })
+    }
   }
 
   // ==================== Return Store API ====================

@@ -264,3 +264,41 @@ func TestRedactAndTruncateWebhookBody_RedactsSecretsAndPreservesUTF8(t *testing.
 	require.NotContains(t, out, "my_key")
 	require.True(t, strings.HasSuffix(out, "...(truncated)"))
 }
+
+func TestRedactAndTruncateWebhookBody_JSONPayloadWithEquals(t *testing.T) {
+	raw := `{"event":"payment.succeeded","order_id":"ORD_88","client_secret":"cs_live_abc==","access_token":"tok_xyz=1","nested":{"sign":"sig_nested==","signature":"sig_header","password":"pw_123","note":"a=b"}}`
+	out := redactAndTruncateWebhookBody(raw, 0)
+
+	var decoded map[string]any
+	require.NoError(t, json.Unmarshal([]byte(out), &decoded), "JSON webhook body must stay valid JSON")
+	require.Equal(t, "payment.succeeded", decoded["event"])
+	require.Equal(t, "ORD_88", decoded["order_id"])
+	require.Equal(t, "[REDACTED]", decoded["client_secret"])
+	require.Equal(t, "[REDACTED]", decoded["access_token"])
+
+	nested, ok := decoded["nested"].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, "[REDACTED]", nested["sign"])
+	require.Equal(t, "[REDACTED]", nested["signature"])
+	require.Equal(t, "[REDACTED]", nested["password"])
+	require.Equal(t, "a=b", nested["note"])
+
+	require.NotContains(t, out, "cs_live_abc==")
+	require.NotContains(t, out, "tok_xyz=1")
+	require.NotContains(t, out, "sig_nested==")
+	require.NotContains(t, out, "pw_123")
+
+	// Malformed JSON containing '=' and secrets must redact secrets without mangling into URL query encoding.
+	malformed := `{"broken":"a=b","client_secret":"sk_live_leak_999","desc":"` + strings.Repeat("支付回调", 30)
+	truncated := redactAndTruncateWebhookBody(malformed, 80)
+	require.True(t, utf8.ValidString(truncated))
+	require.True(t, strings.HasPrefix(truncated, `{"broken":"a=b"`))
+	require.NotContains(t, truncated, "sk_live_leak_999")
+	require.Contains(t, truncated, `"[REDACTED]"`)
+	require.True(t, strings.HasSuffix(truncated, "...(truncated)"))
+
+	// Deeply nested JSON (> maxWebhookJSONRedactDepth) must terminate cleanly without stack overflow.
+	deep := strings.Repeat(`{"a":`, 24) + `"leaf"` + strings.Repeat(`}`, 24)
+	deepOut := redactAndTruncateWebhookBody(deep, 0)
+	require.Contains(t, deepOut, "[TRUNCATED_DEPTH]")
+}

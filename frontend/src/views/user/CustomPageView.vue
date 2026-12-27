@@ -117,6 +117,8 @@
           <iframe
             :src="embeddedUrl"
             class="custom-embed-frame"
+            sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox"
+            referrerpolicy="no-referrer"
             allowfullscreen
           ></iframe>
         </div>
@@ -137,8 +139,7 @@ import AppLayout from '@/components/layout/AppLayout.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { buildApiUrl } from '@/api/client'
 import { buildEmbeddedUrl, detectTheme } from '@/utils/embedded-url'
-import { marked } from 'marked'
-import DOMPurify from 'dompurify'
+import { renderSafeMarkdown } from '@/utils/safeMarkdown'
 
 interface TocItem {
   id: string
@@ -244,10 +245,11 @@ const isMarkdownMode = computed(() => !!markdownSlug.value)
 
 const embeddedUrl = computed(() => {
   if (!menuItem.value || isMarkdownMode.value) return ''
+  // Never pass primary authStore.token in embedded iframe/link query strings (CWE-598).
   return buildEmbeddedUrl(
     menuItem.value.url,
     authStore.user?.id,
-    authStore.token,
+    undefined,
     pageTheme.value,
     locale.value,
   )
@@ -312,27 +314,25 @@ async function fetchAndRenderMarkdown(slug: string) {
       (match, alt, src) => isRelativeMarkdownAsset(src) ? `![${alt}](${buildPageImageUrl(slug, src)})` : match
     )
 
-    const html = marked.parse(raw) as string
-    const sanitized = DOMPurify.sanitize(html, {
-      ADD_TAGS: ['iframe'],
-      ADD_ATTR: ['allowfullscreen', 'frameborder', 'src'],
-    })
+    const sanitized = renderSafeMarkdown(raw)
 
-    // Inject IDs into headings and build TOC
+    // Inject heading IDs and extract TOC via DOM APIs (no unsafe regex HTML rewriting or raw iframes)
     const toc: TocItem[] = []
-    let headingIndex = 0
-    const withIds = sanitized.replace(
-      /<(h[1-4])[^>]*>(.*?)<\/h[1-4]>/gi,
-      (_, tag: string, content: string) => {
-        const level = parseInt(tag[1])
-        const text = content.replace(/<[^>]+>/g, '').trim()
+    if (typeof document !== 'undefined') {
+      const container = document.createElement('div')
+      container.innerHTML = sanitized
+      let headingIndex = 0
+      container.querySelectorAll('h1, h2, h3, h4').forEach((heading) => {
+        const level = Number.parseInt(heading.tagName.slice(1), 10)
+        const text = (heading.textContent || '').trim()
         const id = generateHeadingId(text, headingIndex++)
+        heading.setAttribute('id', id)
         toc.push({ id, text, level })
-        return `<${tag} id="${id}">${content}</${tag}>`
-      }
-    )
-
-    renderedHtml.value = withIds
+      })
+      renderedHtml.value = container.innerHTML
+    } else {
+      renderedHtml.value = sanitized
+    }
     tocItems.value = toc
   } catch {
     if (version === markdownRequestVersion) {

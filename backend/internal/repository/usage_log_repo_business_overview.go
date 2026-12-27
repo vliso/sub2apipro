@@ -60,32 +60,55 @@ func (r *usageLogRepository) GetBusinessOverview(ctx context.Context, todayStart
 		return nil, fmt.Errorf("query today usage business overview: %w", err)
 	}
 
-	// 2a. 今日充值资金流入与充值赠送额度（带近 30 天 created_at 范围裁剪，避免扫描全部历史已完成订单）
-	completedStartBound := todayStart.Add(-30 * 24 * time.Hour)
-	completedQuery := `
+	// 2. 今日充值资金流入、充值赠送额度与今日新增付费用户（单次 CTE 扫描今日完成订单，避免重复过滤与口径漂移）
+	completedAndNewPayingQuery := `
+		WITH today_completed AS (
+			SELECT user_id, amount, bonus_amount
+			FROM payment_orders
+			WHERE status = 'COMPLETED'
+			  AND (
+				(completed_at >= $1 AND completed_at <= $2)
+				OR (completed_at IS NULL AND paid_at >= $1 AND paid_at <= $2)
+				OR (completed_at IS NULL AND paid_at IS NULL AND created_at >= $1 AND created_at <= $2)
+			  )
+		),
+		today_payers AS (
+			SELECT DISTINCT user_id FROM today_completed
+		)
 		SELECT
-			COALESCE(SUM(GREATEST(amount - bonus_amount, 0)), 0) AS today_recharge_usd,
-			COUNT(*) AS today_recharge_orders,
-			COALESCE(SUM(bonus_amount), 0) AS today_recharge_bonus
-		FROM payment_orders
-		WHERE status = 'COMPLETED'
-		  AND created_at >= $3
-		  AND COALESCE(completed_at, paid_at, created_at) >= $1
-		  AND COALESCE(completed_at, paid_at, created_at) <= $2
+			COALESCE((SELECT SUM(GREATEST(amount - bonus_amount, 0)) FROM today_completed), 0) AS today_recharge_usd,
+			(SELECT COUNT(*) FROM today_completed) AS today_recharge_orders,
+			COALESCE((SELECT SUM(bonus_amount) FROM today_completed), 0) AS today_recharge_bonus,
+			(
+				SELECT COUNT(*)
+				FROM today_payers tp
+				WHERE NOT EXISTS (
+					SELECT 1
+					FROM payment_orders prev
+					WHERE prev.user_id = tp.user_id
+					  AND prev.status = 'COMPLETED'
+					  AND (
+						prev.completed_at < $1
+						OR (prev.completed_at IS NULL AND prev.paid_at < $1)
+						OR (prev.completed_at IS NULL AND prev.paid_at IS NULL AND prev.created_at < $1)
+					  )
+				)
+			) AS today_new_paying_users
 	`
 	if err := scanSingleRow(
 		qCtx,
 		r.sql,
-		completedQuery,
-		[]any{todayStart, now, completedStartBound},
+		completedAndNewPayingQuery,
+		[]any{todayStart, now},
 		&out.TodayRechargeUSD,
 		&out.TodayRechargeOrders,
 		&out.TodayRechargeBonusUSD,
+		&out.TodayNewPayingUsers,
 	); err != nil && err != sql.ErrNoRows {
 		return nil, fmt.Errorf("query today completed payment overview: %w", err)
 	}
 
-	// 2b. 当前待结算订单（PAID / RECHARGING 小集合）
+	// 3. 当前待结算订单（PAID / RECHARGING 小集合）
 	pendingQuery := `
 		SELECT
 			COALESCE(SUM(amount), 0) AS pending_fulfillment_amount,
@@ -102,36 +125,6 @@ func (r *usageLogRepository) GetBusinessOverview(ctx context.Context, todayStart
 		&out.PendingFulfillmentOrderCount,
 	); err != nil && err != sql.ErrNoRows {
 		return nil, fmt.Errorf("query pending payment overview: %w", err)
-	}
-
-	// 3. 今日新增付费用户（先收敛至今日完成订单的用户，再反查此前无 COMPLETED 订单，避免全表 GROUP BY）
-	newPayingQuery := `
-		WITH today_payers AS (
-			SELECT DISTINCT user_id
-			FROM payment_orders
-			WHERE status = 'COMPLETED'
-			  AND created_at >= $3
-			  AND COALESCE(completed_at, paid_at, created_at) >= $1
-			  AND COALESCE(completed_at, paid_at, created_at) <= $2
-		)
-		SELECT COUNT(*)
-		FROM today_payers tp
-		WHERE NOT EXISTS (
-			SELECT 1
-			FROM payment_orders prev
-			WHERE prev.user_id = tp.user_id
-			  AND prev.status = 'COMPLETED'
-			  AND COALESCE(prev.completed_at, prev.paid_at, prev.created_at) < $1
-		)
-	`
-	if err := scanSingleRow(
-		qCtx,
-		r.sql,
-		newPayingQuery,
-		[]any{todayStart, now, completedStartBound},
-		&out.TodayNewPayingUsers,
-	); err != nil && err != sql.ErrNoRows {
-		return nil, fmt.Errorf("query today new paying users: %w", err)
 	}
 
 	return out, nil

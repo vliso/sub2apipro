@@ -1653,3 +1653,62 @@ func TestBackupService_StartRestore_SplitParts(t *testing.T) {
 	require.Equal(t, "completed", final.RestoreStatus)
 	require.Equal(t, dumpContent, dumper.restored)
 }
+
+func TestValidateS3Endpoint_BlocksMetadataAndInvalidTargets(t *testing.T) {
+	ctx := context.Background()
+	blocked := []string{
+		"http://169.254.169.254/latest/meta-data",
+		"https://169.254.170.2/v2/credentials",
+		"http://[fd00:ec2::254]/latest/meta-data",
+		"http://metadata.google.internal/computeMetadata/v1/",
+		"http://0.0.0.0:9000",
+		"file:///etc/passwd",
+		"https://user:pass@s3.example.com",
+	}
+	for _, raw := range blocked {
+		require.Error(t, ValidateS3Endpoint(ctx, raw), "expected %q to be rejected", raw)
+	}
+
+	require.NoError(t, ValidateS3Endpoint(ctx, ""))
+	require.NoError(t, ValidateS3Endpoint(ctx, "https://r2.cloudflarestorage.com"))
+	require.NoError(t, ValidateS3Endpoint(ctx, "http://127.0.0.1:9000"))
+}
+
+func TestBackupService_TestS3Connection_RejectsEndpointSwapWithStoredSecret(t *testing.T) {
+	repo := newMockSettingRepo()
+	seedS3Config(t, repo)
+	store := newMockObjectStore()
+	svc := newTestBackupService(repo, &mockDumper{}, store)
+
+	// Reusing stored secret with a different endpoint must be rejected.
+	err := svc.TestS3Connection(context.Background(), BackupS3Config{
+		Endpoint:    "https://attacker.example.com",
+		Region:      "auto",
+		Bucket:      "test-bucket",
+		AccessKeyID: "test-ak",
+	})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "secret_access_key is required")
+}
+
+func TestBackupService_RestoreBackup_RejectsTamperedSingleFileSHA256(t *testing.T) {
+	repo := newMockSettingRepo()
+	seedS3Config(t, repo)
+	dumper := &mockDumper{dumpData: []byte("SELECT 1;\n")}
+	store := newMockObjectStore()
+	svc := newTestBackupService(repo, dumper, store)
+
+	record, err := svc.CreateBackup(context.Background(), "manual", 14)
+	require.NoError(t, err)
+	require.NotEmpty(t, record.SHA256)
+
+	// Tamper with the stored single-file archive on S3.
+	store.mu.Lock()
+	store.objects[record.S3Key] = gzipBackupBytes(t, []byte("SELECT 1;\n\\! id\n"))
+	store.mu.Unlock()
+
+	err = svc.RestoreBackup(context.Background(), record.ID)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "checksum mismatch")
+	require.Empty(t, dumper.restored, "tampered backup must never reach psql")
+}

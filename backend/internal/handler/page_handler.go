@@ -19,6 +19,18 @@ var validSlugPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]*$`)
 
 const maxPageFileSize = 1 << 20 // 1MB
 
+var allowedPageImageExts = map[string]bool{
+	".png":  true,
+	".jpg":  true,
+	".jpeg": true,
+	".gif":  true,
+	".webp": true,
+	".avif": true,
+	".ico":  true,
+	".bmp":  true,
+	".svg":  true,
+}
+
 type PageHandler struct {
 	pagesDir       string
 	settingService *service.SettingService
@@ -125,7 +137,23 @@ func (h *PageHandler) ServePageImage(c *gin.Context) {
 		return
 	}
 
+	ext := strings.ToLower(filepath.Ext(cleaned))
+	if !isAllowedPageImageExtension(cleaned) {
+		c.Status(http.StatusNotFound)
+		return
+	}
+
+	c.Header("X-Content-Type-Options", "nosniff")
+	if ext == ".svg" {
+		// Isolate inline SVG rendering so embedded scripts cannot execute in the site's origin.
+		c.Header("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'")
+	}
+
 	c.File(cleaned)
+}
+
+func isAllowedPageImageExtension(path string) bool {
+	return allowedPageImageExts[strings.ToLower(filepath.Ext(path))]
 }
 
 func resolvePageImagePath(pagesDir, imagesDir, filename string) (string, bool) {
