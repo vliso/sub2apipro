@@ -65,21 +65,29 @@
       </div>
       <!-- 明细区：单层极简 1px 边框容器 + 单色下划线 Tab -->
       <div class="rounded-xl border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)]">
-        <div class="flex flex-wrap items-center border-b border-[var(--vsve-kumo-hairline)] px-2 sm:px-4">
-          <button
-            v-for="tab in detailTabs"
-            :key="tab.key"
-            type="button"
-            data-testid="usage-detail-tab"
-            class="-mb-px inline-flex items-center gap-1.5 border-b-2 px-3 py-3 text-[13px] font-medium transition-colors sm:px-4"
-            :class="activeTab === tab.key
-              ? 'border-gray-950 text-gray-950 dark:border-white dark:text-white'
-              : 'border-transparent text-gray-500 hover:border-gray-300 hover:text-gray-900 dark:text-dark-400 dark:hover:border-dark-600 dark:hover:text-white'"
-            @click="switchTab(tab.key)"
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--vsve-kumo-hairline)] px-3 sm:px-5">
+          <div class="flex flex-wrap items-center">
+            <button
+              v-for="tab in detailTabs"
+              :key="tab.key"
+              type="button"
+              data-testid="usage-detail-tab"
+              class="-mb-px inline-flex items-center gap-1.5 border-b-2 px-3 py-3 text-[13px] font-medium transition-colors sm:px-4"
+              :class="activeTab === tab.key
+                ? 'border-gray-950 text-gray-950 dark:border-white dark:text-white'
+                : 'border-transparent text-gray-500 hover:border-gray-300 hover:text-gray-900 dark:text-dark-400 dark:hover:border-dark-600 dark:hover:text-white'"
+              @click="switchTab(tab.key)"
+            >
+              <Icon :name="tab.icon" size="sm" />
+              {{ tab.label }}
+            </button>
+          </div>
+          <span
+            v-if="activeTab === 'usage' && pagination.total > 0"
+            class="vsve-mono-num hidden text-xs text-gray-400 dark:text-dark-500 sm:inline"
           >
-            <Icon :name="tab.icon" size="sm" />
-            {{ tab.label }}
-          </button>
+            {{ pagination.total.toLocaleString() }}{{ pagination.totalIsLowerBound ? '+' : '' }}
+          </span>
         </div>
 
         <UsageFilters v-model="filters" ref="usageFiltersRef" flat :mode="activeTab" class="border-b border-[var(--vsve-kumo-hairline)]" :start-date="startDate" :end-date="endDate" :exporting="exporting" :model-options="modelNameOptions" @change="applyFilters" @refresh="refreshData" @reset="resetFilters" @cleanup="openCleanupDialog" @export="exportToExcel">
@@ -88,31 +96,31 @@
               <button
                 data-testid="usage-column-settings"
                 @click="showColumnDropdown = !showColumnDropdown"
-                class="btn btn-secondary px-2 md:px-3"
+                class="btn btn-secondary btn-sm h-8 px-2.5"
                 :title="t('admin.users.columnSettings')"
               >
-                <svg class="h-4 w-4 md:mr-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5">
+                <svg class="h-3.5 w-3.5 md:mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M9 4.5v15m6-15v15m-10.875 0h15.75c.621 0 1.125-.504 1.125-1.125V5.625c0-.621-.504-1.125-1.125-1.125H4.125C3.504 4.5 3 5.004 3 5.625v12.75c0 .621.504 1.125 1.125 1.125z" />
                 </svg>
                 <span class="hidden md:inline">{{ t('admin.users.columnSettings') }}</span>
               </button>
               <div
                 v-if="showColumnDropdown"
-                class="absolute right-0 top-full z-50 mt-1 max-h-80 w-48 overflow-y-auto rounded-lg border border-gray-200 bg-white py-1 shadow-lg dark:border-dark-600 dark:bg-dark-800"
+                class="absolute right-0 top-full z-50 mt-1 max-h-80 w-48 overflow-y-auto rounded-lg border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] py-1 shadow-lg"
               >
                 <button
                   v-for="col in currentToggleableColumns"
                   :key="col.key"
                   :data-testid="`usage-column-toggle-${col.key}`"
                   @click="toggleCurrentColumn(col.key)"
-                  class="flex w-full items-center justify-between px-4 py-2 text-left text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-dark-700"
+                  class="flex w-full items-center justify-between px-3.5 py-2 text-left text-xs text-gray-700 transition-colors hover:bg-[var(--vsve-kumo-elevated)] dark:text-gray-300"
                 >
                   <span>{{ col.label }}</span>
                   <Icon
                     v-if="isCurrentColumnVisible(col.key)"
                     name="check"
                     size="sm"
-                    class="text-primary-500"
+                    class="text-gray-950 dark:text-white"
                     :stroke-width="2"
                   />
                 </button>

@@ -1,7 +1,7 @@
 <template>
-  <div class="card p-4">
-    <div class="mb-4 flex items-center justify-between gap-3">
-      <h3 class="text-sm font-semibold text-gray-900 dark:text-white">
+  <div class="card flex flex-col p-4">
+    <div class="mb-4 flex flex-wrap items-center justify-between gap-2.5">
+      <h3 class="text-sm font-semibold tracking-tight text-gray-950 dark:text-white">
         {{ !enableRankingView || activeView === 'model_distribution'
           ? t('admin.dashboard.modelDistribution')
           : t('admin.dashboard.spendingRankingTitle') }}
@@ -9,14 +9,14 @@
       <div class="flex flex-wrap items-center justify-end gap-2">
         <div
           v-if="showSourceToggle"
-          class="inline-flex rounded-lg border border-gray-200 bg-gray-50 p-0.5 dark:border-dark-700 dark:bg-dark-800"
+          class="inline-flex rounded-lg bg-[var(--vsve-kumo-recessed)] p-0.5 ring-1 ring-[var(--vsve-kumo-hairline)]"
         >
           <button
             type="button"
             class="rounded-md px-2.5 py-1 text-xs font-medium transition-colors"
             :class="source === 'requested'
-              ? 'bg-white text-gray-900 shadow-sm dark:bg-dark-700 dark:text-white'
-              : 'text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200'"
+              ? 'bg-[var(--vsve-kumo-base)] text-gray-950 shadow-xs ring-1 ring-black/[0.06] dark:text-white dark:ring-white/[0.08]'
+              : 'text-gray-500 hover:text-gray-900 dark:text-dark-400 dark:hover:text-white'"
             @click="emit('update:source', 'requested')"
           >
             {{ t('usage.requestedModel') }}
@@ -25,8 +25,8 @@
             type="button"
             class="rounded-md px-2.5 py-1 text-xs font-medium transition-colors"
             :class="source === 'upstream'
-              ? 'bg-white text-gray-900 shadow-sm dark:bg-dark-700 dark:text-white'
-              : 'text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200'"
+              ? 'bg-[var(--vsve-kumo-base)] text-gray-950 shadow-xs ring-1 ring-black/[0.06] dark:text-white dark:ring-white/[0.08]'
+              : 'text-gray-500 hover:text-gray-900 dark:text-dark-400 dark:hover:text-white'"
             @click="emit('update:source', 'upstream')"
           >
             {{ t('usage.upstreamModel') }}
@@ -35,8 +35,8 @@
             type="button"
             class="rounded-md px-2.5 py-1 text-xs font-medium transition-colors"
             :class="source === 'mapping'
-              ? 'bg-white text-gray-900 shadow-sm dark:bg-dark-700 dark:text-white'
-              : 'text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200'"
+              ? 'bg-[var(--vsve-kumo-base)] text-gray-950 shadow-xs ring-1 ring-black/[0.06] dark:text-white dark:ring-white/[0.08]'
+              : 'text-gray-500 hover:text-gray-900 dark:text-dark-400 dark:hover:text-white'"
             @click="emit('update:source', 'mapping')"
           >
             {{ t('usage.mapping') }}
@@ -44,14 +44,14 @@
         </div>
         <div
           v-if="showMetricToggle"
-          class="inline-flex rounded-lg border border-gray-200 bg-gray-50 p-0.5 dark:border-dark-700 dark:bg-dark-800"
+          class="inline-flex rounded-lg bg-[var(--vsve-kumo-recessed)] p-0.5 ring-1 ring-[var(--vsve-kumo-hairline)]"
         >
           <button
             type="button"
             class="rounded-md px-2.5 py-1 text-xs font-medium transition-colors"
             :class="metric === 'tokens'
-              ? 'bg-white text-gray-900 shadow-sm dark:bg-dark-700 dark:text-white'
-              : 'text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200'"
+              ? 'bg-[var(--vsve-kumo-base)] text-gray-950 shadow-xs ring-1 ring-black/[0.06] dark:text-white dark:ring-white/[0.08]'
+              : 'text-gray-500 hover:text-gray-900 dark:text-dark-400 dark:hover:text-white'"
             @click="emit('update:metric', 'tokens')"
           >
             {{ t('admin.dashboard.metricTokens') }}
@@ -60,21 +60,24 @@
             type="button"
             class="rounded-md px-2.5 py-1 text-xs font-medium transition-colors"
             :class="metric === 'actual_cost'
-              ? 'bg-white text-gray-900 shadow-sm dark:bg-dark-700 dark:text-white'
-              : 'text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200'"
+              ? 'bg-[var(--vsve-kumo-base)] text-gray-950 shadow-xs ring-1 ring-black/[0.06] dark:text-white dark:ring-white/[0.08]'
+              : 'text-gray-500 hover:text-gray-900 dark:text-dark-400 dark:hover:text-white'"
             @click="emit('update:metric', 'actual_cost')"
           >
             {{ t('admin.dashboard.metricActualCost') }}
           </button>
         </div>
-        <div v-if="enableRankingView" class="inline-flex rounded-lg bg-gray-100 p-1 dark:bg-dark-800">
+        <div
+          v-if="enableRankingView"
+          class="inline-flex rounded-lg bg-[var(--vsve-kumo-recessed)] p-0.5 ring-1 ring-[var(--vsve-kumo-hairline)]"
+        >
           <button
             type="button"
             class="rounded-md px-2.5 py-1 text-xs font-medium transition-colors"
             :class="
               activeView === 'model_distribution'
-                ? 'bg-white text-gray-900 shadow-sm dark:bg-dark-700 dark:text-white'
-                : 'text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200'
+                ? 'bg-[var(--vsve-kumo-base)] text-gray-950 shadow-xs ring-1 ring-black/[0.06] dark:text-white dark:ring-white/[0.08]'
+                : 'text-gray-500 hover:text-gray-900 dark:text-dark-400 dark:hover:text-white'
             "
             @click="activeView = 'model_distribution'"
           >
@@ -85,8 +88,8 @@
             class="rounded-md px-2.5 py-1 text-xs font-medium transition-colors"
             :class="
               activeView === 'spending_ranking'
-                ? 'bg-white text-gray-900 shadow-sm dark:bg-dark-700 dark:text-white'
-                : 'text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200'
+                ? 'bg-[var(--vsve-kumo-base)] text-gray-950 shadow-xs ring-1 ring-black/[0.06] dark:text-white dark:ring-white/[0.08]'
+                : 'text-gray-500 hover:text-gray-900 dark:text-dark-400 dark:hover:text-white'
             "
             @click="activeView = 'spending_ranking'"
           >
@@ -101,54 +104,89 @@
     </div>
     <div
       v-else-if="activeView === 'model_distribution' && displayModelStats.length > 0 && chartData"
-      class="flex flex-col items-center gap-4 sm:flex-row sm:gap-4"
+      class="flex flex-col gap-4"
     >
-      <div class="h-40 w-40 shrink-0">
-        <Doughnut :data="chartData" :options="doughnutOptions" />
+      <!-- Top Visual Summary: Doughnut + Top-5 Share Legend -->
+      <div class="flex flex-col items-center gap-4 sm:flex-row sm:items-center sm:gap-5">
+        <div class="h-36 w-36 shrink-0">
+          <Doughnut :data="chartData" :options="doughnutOptions" />
+        </div>
+        <div class="w-full min-w-0 flex-1 space-y-2">
+          <div
+            v-for="item in topModelLegend"
+            :key="item.label"
+            class="flex items-center gap-2 text-xs"
+          >
+            <span
+              class="h-2 w-2 shrink-0 rounded-full"
+              :style="{ backgroundColor: item.color }"
+              aria-hidden="true"
+            />
+            <span
+              class="min-w-0 flex-1 truncate font-mono text-gray-800 dark:text-gray-200"
+              :title="item.label"
+            >
+              {{ item.label }}
+            </span>
+            <span class="vsve-mono-num shrink-0 text-[11px] text-gray-500 dark:text-dark-400">
+              {{ item.formattedValue }}
+            </span>
+            <span class="vsve-mono-num w-11 shrink-0 text-right font-medium text-gray-900 dark:text-white">
+              {{ item.percentage }}%
+            </span>
+          </div>
+        </div>
       </div>
-      <div class="max-h-48 w-full min-w-0 flex-1 overflow-auto">
+
+      <!-- Full-Width Breakdown Table (Zero Horizontal Clipping) -->
+      <div class="max-h-52 w-full overflow-auto rounded-lg border border-[var(--vsve-kumo-hairline)]">
         <table class="w-full text-xs">
-          <thead>
+          <thead class="sticky top-0 z-10 bg-[var(--vsve-kumo-elevated)]">
             <tr class="text-gray-500 dark:text-dark-400">
-              <th class="pb-2 pr-2 text-left whitespace-nowrap">{{ t('admin.dashboard.model') }}</th>
-              <th class="pb-2 px-1.5 text-right whitespace-nowrap">{{ t('admin.dashboard.requests') }}</th>
-              <th class="pb-2 px-1.5 text-right whitespace-nowrap">{{ t('admin.dashboard.tokens') }}</th>
-              <th class="pb-2 px-1.5 text-right whitespace-nowrap">{{ t('admin.dashboard.actual') }}</th>
-              <th v-if="showAccountCost" class="pb-2 px-1.5 text-right whitespace-nowrap">{{ t('admin.dashboard.accountCost') }}</th>
-              <th class="pb-2 pl-1.5 text-right whitespace-nowrap">{{ t('admin.dashboard.standard') }}</th>
+              <th class="whitespace-nowrap px-2.5 py-2 text-left font-medium">{{ t('admin.dashboard.model') }}</th>
+              <th class="whitespace-nowrap px-2 py-2 text-right font-medium">{{ t('admin.dashboard.requests') }}</th>
+              <th class="whitespace-nowrap px-2 py-2 text-right font-medium">{{ t('admin.dashboard.tokens') }}</th>
+              <th class="whitespace-nowrap px-2 py-2 text-right font-medium">{{ t('admin.dashboard.actual') }}</th>
+              <th v-if="showAccountCost" class="whitespace-nowrap px-2 py-2 text-right font-medium">{{ t('admin.dashboard.accountCost') }}</th>
+              <th class="whitespace-nowrap px-2.5 py-2 text-right font-medium">{{ t('admin.dashboard.standard') }}</th>
             </tr>
           </thead>
           <tbody>
-            <template v-for="model in displayModelStats" :key="model.model">
+            <template v-for="(model, idx) in displayModelStats" :key="model.model">
               <tr
                 class="border-t border-[var(--vsve-kumo-hairline)] transition-colors"
                 :class="enableBreakdown ? 'cursor-pointer hover:bg-[var(--vsve-kumo-elevated)]' : ''"
                 @click="enableBreakdown && toggleBreakdown('model', model.model)"
               >
                 <td
-                  class="max-w-[140px] truncate py-1.5 pr-2 font-mono font-medium"
+                  class="max-w-[180px] truncate px-2.5 py-1.5 font-mono font-medium"
                   :class="enableBreakdown ? 'text-gray-950 hover:underline dark:text-white' : 'text-gray-900 dark:text-white'"
                   :title="model.model"
                 >
-                  <span class="inline-flex max-w-full items-center gap-1">
-                    <svg v-if="enableBreakdown && expandedKey === `model-${model.model}`" class="h-3 w-3 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
-                    <svg v-else-if="enableBreakdown" class="h-3 w-3 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+                  <span class="inline-flex max-w-full items-center gap-1.5">
+                    <span
+                      class="h-1.5 w-1.5 shrink-0 rounded-full"
+                      :style="{ backgroundColor: getSliceColor(idx) }"
+                      aria-hidden="true"
+                    />
+                    <svg v-if="enableBreakdown && expandedKey === `model-${model.model}`" class="h-3 w-3 shrink-0 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+                    <svg v-else-if="enableBreakdown" class="h-3 w-3 shrink-0 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
                     <span class="truncate">{{ model.model }}</span>
                   </span>
                 </td>
-                <td class="vsve-mono-num whitespace-nowrap px-1.5 py-1.5 text-right text-gray-600 dark:text-dark-300">
+                <td class="vsve-mono-num whitespace-nowrap px-2 py-1.5 text-right text-gray-600 dark:text-dark-300">
                   {{ formatNumber(model.requests) }}
                 </td>
-                <td class="vsve-mono-num whitespace-nowrap px-1.5 py-1.5 text-right text-gray-600 dark:text-dark-300">
+                <td class="vsve-mono-num whitespace-nowrap px-2 py-1.5 text-right text-gray-600 dark:text-dark-300">
                   {{ formatTokens(model.total_tokens) }}
                 </td>
-                <td class="vsve-mono-num whitespace-nowrap px-1.5 py-1.5 text-right font-medium text-emerald-600 dark:text-emerald-400">
+                <td class="vsve-mono-num whitespace-nowrap px-2 py-1.5 text-right font-medium text-emerald-600 dark:text-emerald-400">
                   {{ formatSiteCost(model.actual_cost, 4) }}
                 </td>
-                <td v-if="showAccountCost" class="vsve-mono-num whitespace-nowrap px-1.5 py-1.5 text-right text-amber-600 dark:text-amber-400">
+                <td v-if="showAccountCost" class="vsve-mono-num whitespace-nowrap px-2 py-1.5 text-right text-amber-600 dark:text-amber-400">
                   {{ formatSiteCost(model.account_cost, 4) }}
                 </td>
-                <td class="vsve-mono-num whitespace-nowrap py-1.5 pl-1.5 text-right text-gray-400 dark:text-dark-500">
+                <td class="vsve-mono-num whitespace-nowrap px-2.5 py-1.5 text-right text-gray-400 dark:text-dark-500">
                   {{ formatSiteCost(model.cost, 4) }}
                 </td>
               </tr>
@@ -182,50 +220,83 @@
     >
       {{ t('admin.dashboard.failedToLoad') }}
     </div>
-    <div v-else-if="rankingDisplayItems.length > 0 && rankingChartData" class="flex flex-col items-center gap-4 sm:flex-row sm:gap-6">
-      <div class="h-48 w-48 shrink-0">
-        <Doughnut :data="rankingChartData" :options="rankingDoughnutOptions" />
+    <div v-else-if="rankingDisplayItems.length > 0 && rankingChartData" class="flex flex-col gap-4">
+      <div class="flex flex-col items-center gap-4 sm:flex-row sm:items-center sm:gap-5">
+        <div class="h-36 w-36 shrink-0">
+          <Doughnut :data="rankingChartData" :options="rankingDoughnutOptions" />
+        </div>
+        <div class="w-full min-w-0 flex-1 space-y-2">
+          <div
+            v-for="item in topRankingLegend"
+            :key="item.label"
+            class="flex items-center gap-2 text-xs"
+          >
+            <span
+              class="h-2 w-2 shrink-0 rounded-full"
+              :style="{ backgroundColor: item.color }"
+              aria-hidden="true"
+            />
+            <span
+              class="min-w-0 flex-1 truncate font-medium text-gray-800 dark:text-gray-200"
+              :title="item.label"
+            >
+              {{ item.label }}
+            </span>
+            <span class="vsve-mono-num shrink-0 text-[11px] text-gray-500 dark:text-dark-400">
+              {{ item.formattedValue }}
+            </span>
+            <span class="vsve-mono-num w-11 shrink-0 text-right font-medium text-gray-900 dark:text-white">
+              {{ item.percentage }}%
+            </span>
+          </div>
+        </div>
       </div>
-      <div class="max-h-48 w-full min-w-0 flex-1 overflow-auto">
+
+      <div class="max-h-52 w-full overflow-auto rounded-lg border border-[var(--vsve-kumo-hairline)]">
         <table class="w-full text-xs">
-          <thead>
-            <tr class="text-gray-500 dark:text-gray-400">
-              <th class="pb-2 text-left">{{ t('admin.dashboard.spendingRankingUser') }}</th>
-              <th class="pb-2 text-right">{{ t('admin.dashboard.spendingRankingRequests') }}</th>
-              <th class="pb-2 text-right">{{ t('admin.dashboard.spendingRankingTokens') }}</th>
-              <th class="pb-2 text-right">{{ t('admin.dashboard.spendingRankingSpend') }}</th>
+          <thead class="sticky top-0 z-10 bg-[var(--vsve-kumo-elevated)]">
+            <tr class="text-gray-500 dark:text-dark-400">
+              <th class="whitespace-nowrap px-2.5 py-2 text-left font-medium">{{ t('admin.dashboard.spendingRankingUser') }}</th>
+              <th class="whitespace-nowrap px-2 py-2 text-right font-medium">{{ t('admin.dashboard.spendingRankingRequests') }}</th>
+              <th class="whitespace-nowrap px-2 py-2 text-right font-medium">{{ t('admin.dashboard.spendingRankingTokens') }}</th>
+              <th class="whitespace-nowrap px-2.5 py-2 text-right font-medium">{{ t('admin.dashboard.spendingRankingSpend') }}</th>
             </tr>
           </thead>
           <tbody>
             <tr
               v-for="(item, index) in rankingDisplayItems"
               :key="item.isOther ? 'others' : `${item.user_id}-${index}`"
-              class="border-t border-gray-100 transition-colors dark:border-dark-700"
+              class="border-t border-[var(--vsve-kumo-hairline)] transition-colors"
               :class="item.isOther
-                ? 'bg-gray-50/70 dark:bg-dark-700/20'
-                : 'cursor-pointer hover:bg-gray-50 dark:hover:bg-dark-700/40'"
+                ? 'bg-[var(--vsve-kumo-elevated)]/70'
+                : 'cursor-pointer hover:bg-[var(--vsve-kumo-elevated)]'"
               @click="item.isOther ? undefined : emit('ranking-click', item)"
             >
-              <td class="py-1.5">
+              <td class="px-2.5 py-1.5">
                 <div class="flex min-w-0 items-center gap-2">
-                  <span class="shrink-0 text-[11px] font-semibold text-gray-500 dark:text-gray-400">
+                  <span
+                    class="h-1.5 w-1.5 shrink-0 rounded-full"
+                    :style="{ backgroundColor: item.isOther ? '#94a3b8' : getSliceColor(index) }"
+                    aria-hidden="true"
+                  />
+                  <span class="vsve-mono-num shrink-0 text-[11px] font-semibold text-gray-500 dark:text-dark-400">
                     {{ item.isOther ? 'Σ' : `#${index + 1}` }}
                   </span>
                   <span
-                    class="block max-w-[140px] truncate font-medium text-gray-900 dark:text-white"
+                    class="block max-w-[180px] truncate font-medium text-gray-950 dark:text-white"
                     :title="getRankingRowLabel(item)"
                   >
                     {{ getRankingRowLabel(item) }}
                   </span>
                 </div>
               </td>
-              <td class="py-1.5 text-right text-gray-600 dark:text-gray-400">
+              <td class="vsve-mono-num whitespace-nowrap px-2 py-1.5 text-right text-gray-600 dark:text-dark-300">
                 {{ formatNumber(item.requests) }}
               </td>
-              <td class="py-1.5 text-right text-gray-600 dark:text-gray-400">
+              <td class="vsve-mono-num whitespace-nowrap px-2 py-1.5 text-right text-gray-600 dark:text-dark-300">
                 {{ formatTokens(item.tokens) }}
               </td>
-              <td class="py-1.5 text-right text-green-600 dark:text-green-400">
+              <td class="vsve-mono-num whitespace-nowrap px-2.5 py-1.5 text-right font-medium text-emerald-600 dark:text-emerald-400">
                 {{ formatSiteCost(item.actual_cost, 4) }}
               </td>
             </tr>
@@ -243,7 +314,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Chart as ChartJS, ArcElement, Tooltip, Legend } from 'chart.js'
 import { Doughnut } from 'vue-chartjs'
@@ -300,9 +371,9 @@ const props = withDefaults(defineProps<{
   rankingError: false
 })
 
-const expandedKey = ref<string | null>(null)
+const expandedKey = shallowRef<string | null>(null)
 const breakdownItems = ref<UserBreakdownItem[]>([])
-const breakdownLoading = ref(false)
+const breakdownLoading = shallowRef(false)
 
 const toggleBreakdown = async (type: string, id: string) => {
   const key = `${type}-${id}`
@@ -338,7 +409,7 @@ const emit = defineEmits<{
 const enableRankingView = computed(() => props.enableRankingView)
 const showAccountCost = computed(() => props.showAccountCost)
 const distributionColspan = computed(() => showAccountCost.value ? 6 : 5)
-const activeView = ref<'model_distribution' | 'spending_ranking'>('model_distribution')
+const activeView = shallowRef<'model_distribution' | 'spending_ranking'>('model_distribution')
 
 const chartColors = [
   '#3b82f6',
@@ -354,6 +425,8 @@ const chartColors = [
   '#f43f5e',
   '#71717a'
 ]
+
+const getSliceColor = (index: number): string => chartColors[index % chartColors.length]
 
 const displayModelStats = computed(() => {
   const sourceStats = props.source === 'upstream'
@@ -375,11 +448,28 @@ const chartData = computed(() => {
     datasets: [
       {
         data: displayModelStats.value.map((m) => toFiniteNumber(props.metric === 'actual_cost' ? m.actual_cost : m.total_tokens)),
-        backgroundColor: chartColors.slice(0, displayModelStats.value.length),
+        backgroundColor: displayModelStats.value.map((_, idx) => getSliceColor(idx)),
         borderWidth: 0
       }
     ]
   }
+})
+
+const topModelLegend = computed(() => {
+  const stats = displayModelStats.value
+  if (!stats.length) return []
+  const values = stats.map((m) => toFiniteNumber(props.metric === 'actual_cost' ? m.actual_cost : m.total_tokens))
+  const total = values.reduce((sum, v) => sum + v, 0)
+  return stats.slice(0, 5).map((m, idx) => {
+    const val = values[idx]
+    const percentage = total > 0 ? ((val / total) * 100).toFixed(1) : '0.0'
+    return {
+      label: m.model,
+      color: getSliceColor(idx),
+      formattedValue: props.metric === 'actual_cost' ? formatSiteCost(val, 4) : formatTokens(val),
+      percentage
+    }
+  })
 })
 
 const rankingChartData = computed(() => {
@@ -387,7 +477,7 @@ const rankingChartData = computed(() => {
 
   const labels = props.rankingItems.map((item, index) => `#${index + 1} ${getRankingUserLabel(item)}`)
   const data = props.rankingItems.map((item) => toFiniteNumber(item.actual_cost))
-  const backgroundColor = chartColors.slice(0, props.rankingItems.length)
+  const backgroundColor = props.rankingItems.map((_, idx) => getSliceColor(idx))
 
   if (otherRankingItem.value) {
     labels.push(t('admin.dashboard.spendingRankingOther'))
@@ -438,14 +528,35 @@ const rankingDisplayItems = computed<RankingDisplayItem[]>(() => {
     : [...props.rankingItems]
 })
 
+const topRankingLegend = computed(() => {
+  const items = rankingDisplayItems.value
+  if (!items.length) return []
+  const values = items.map((item) => toFiniteNumber(item.actual_cost))
+  const total = values.reduce((sum, v) => sum + v, 0)
+  return items.slice(0, 5).map((item, idx) => {
+    const val = values[idx]
+    const percentage = total > 0 ? ((val / total) * 100).toFixed(1) : '0.0'
+    return {
+      label: getRankingRowLabel(item),
+      color: item.isOther ? '#94a3b8' : getSliceColor(idx),
+      formattedValue: formatSiteCost(val, 4),
+      percentage
+    }
+  })
+})
+
 const doughnutOptions = computed(() => ({
   responsive: true,
   maintainAspectRatio: false,
+  cutout: '62%',
   plugins: {
     legend: {
       display: false
     },
     tooltip: {
+      backgroundColor: 'rgba(9, 9, 11, 0.92)',
+      padding: 8,
+      cornerRadius: 8,
       callbacks: {
         label: (context: any) => {
           const value = context.raw as number
@@ -464,11 +575,15 @@ const doughnutOptions = computed(() => ({
 const rankingDoughnutOptions = computed(() => ({
   responsive: true,
   maintainAspectRatio: false,
+  cutout: '62%',
   plugins: {
     legend: {
       display: false
     },
     tooltip: {
+      backgroundColor: 'rgba(9, 9, 11, 0.92)',
+      padding: 8,
+      cornerRadius: 8,
       callbacks: {
         label: (context: any) => {
           const value = context.raw as number

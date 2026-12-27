@@ -27,10 +27,10 @@
         @sort="(key, order) => $emit('sort', key, order)"
       >
         <template #cell-user="{ row }">
-          <div class="text-sm">
+          <div class="whitespace-nowrap text-[13px]">
             <button
               v-if="row.user?.email"
-              class="font-medium text-primary-600 underline decoration-dashed underline-offset-2 transition-colors hover:text-primary-700 dark:text-primary-400 dark:hover:text-primary-300"
+              class="font-medium text-gray-950 underline decoration-gray-300 underline-offset-2 transition-colors hover:decoration-gray-950 dark:text-white dark:decoration-dark-600 dark:hover:decoration-white"
               @click="$emit('userClick', row.user_id, row.user?.email)"
               :title="t('admin.usage.clickToViewBalance')"
             >
@@ -40,7 +40,7 @@
             <span v-if="row.user?.deleted_at" class="ml-1 inline-flex items-center rounded px-1 py-px text-[10px] font-medium leading-tight bg-rose-100 text-rose-600 ring-1 ring-inset ring-rose-200 dark:bg-rose-500/20 dark:text-rose-400 dark:ring-rose-500/30">
               {{ t('admin.usage.userDeletedBadge') }}
             </span>
-            <span class="ml-1 text-gray-500 dark:text-gray-400">#{{ row.user_id }}</span>
+            <span class="vsve-mono-num ml-1.5 text-[11px] text-gray-400 dark:text-dark-500">#{{ row.user_id }}</span>
           </div>
         </template>
 
@@ -58,7 +58,7 @@
         </template>
 
         <template #cell-model="{ row }">
-          <div class="space-y-0.5 text-xs">
+          <div class="space-y-0.5 font-mono text-xs">
             <div v-if="row.model_mapping_chain && row.model_mapping_chain.includes('→')" class="space-y-0.5">
               <div v-for="(step, i) in row.model_mapping_chain.split('→')" :key="i"
                    class="break-all"
@@ -118,20 +118,20 @@
         </template>
 
         <template #cell-endpoint="{ row }">
-          <div class="max-w-[320px] space-y-1 text-xs">
-            <div class="break-all text-gray-700 dark:text-gray-300">
-              <span class="font-medium text-gray-500 dark:text-gray-400">{{ t('usage.inbound') }}:</span>
-              <span class="ml-1">{{ row.inbound_endpoint?.trim() || '-' }}</span>
+          <div class="max-w-[240px] space-y-0.5 text-xs">
+            <div class="flex items-center gap-1.5 text-gray-700 dark:text-gray-300" :title="row.inbound_endpoint?.trim() || '-'">
+              <span class="shrink-0 text-[11px] text-gray-400 dark:text-dark-500">{{ t('usage.inbound') }}</span>
+              <span class="truncate font-mono">{{ row.inbound_endpoint?.trim() || '-' }}</span>
             </div>
-            <div v-if="showUpstreamEndpoint" class="break-all text-gray-700 dark:text-gray-300">
-              <span class="font-medium text-gray-500 dark:text-gray-400">{{ t('usage.upstream') }}:</span>
-              <span class="ml-1">{{ row.upstream_endpoint?.trim() || '-' }}</span>
+            <div v-if="showUpstreamEndpoint" class="flex items-center gap-1.5 text-gray-500 dark:text-dark-400" :title="row.upstream_endpoint?.trim() || '-'">
+              <span class="shrink-0 text-[11px] text-gray-400 dark:text-dark-500">{{ t('usage.upstream') }}</span>
+              <span class="truncate font-mono">{{ row.upstream_endpoint?.trim() || '-' }}</span>
             </div>
           </div>
         </template>
 
         <template #cell-group="{ row }">
-          <span v-if="row.group" class="inline-flex items-center rounded px-2 py-0.5 text-xs font-medium bg-indigo-100 text-indigo-800 dark:bg-indigo-900 dark:text-indigo-200">
+          <span v-if="row.group" class="inline-flex items-center whitespace-nowrap rounded-md border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)] px-2 py-0.5 text-xs font-medium text-gray-700 dark:text-gray-200">
             {{ row.group.name }}
           </span>
           <span v-else class="text-sm text-gray-400 dark:text-gray-500">-</span>
@@ -169,7 +169,7 @@
           </div>
           <!-- Token 请求 -->
           <div v-else class="flex items-center gap-1.5">
-            <div class="space-y-1 text-sm">
+            <div class="vsve-mono-num space-y-0.5 whitespace-nowrap text-xs">
               <div class="flex items-center gap-2">
                 <div class="inline-flex items-center gap-1">
                   <Icon name="arrowDown" size="sm" class="h-3.5 w-3.5 text-emerald-500" />
@@ -212,17 +212,17 @@
               @mouseenter="showTokenTooltip($event, row)"
               @mouseleave="hideTokenTooltip"
             >
-              <div class="flex h-4 w-4 cursor-help items-center justify-center rounded-full bg-gray-100 transition-colors group-hover:bg-blue-100 dark:bg-gray-700 dark:group-hover:bg-blue-900/50">
-                <Icon name="infoCircle" size="xs" class="text-gray-400 group-hover:text-blue-500 dark:text-gray-500 dark:group-hover:text-blue-400" />
+              <div class="flex h-4 w-4 cursor-help items-center justify-center rounded-full bg-[var(--vsve-kumo-recessed)] transition-colors group-hover:bg-gray-200 dark:group-hover:bg-dark-700">
+                <Icon name="infoCircle" size="xs" class="text-gray-400 group-hover:text-gray-700 dark:text-dark-400 dark:group-hover:text-gray-200" />
               </div>
             </div>
           </div>
         </template>
 
         <template #cell-cost="{ row }">
-          <div class="text-sm">
+          <div class="vsve-mono-num whitespace-nowrap text-xs">
             <div class="flex items-center gap-1.5">
-              <span class="font-medium text-green-600 dark:text-green-400">{{ formatSiteCost(row.actual_cost || 0, 6) }}</span>
+              <span class="font-medium text-emerald-600 dark:text-emerald-400">{{ formatSiteCost(row.actual_cost || 0, 6) }}</span>
               <span
                 v-if="row.long_context_billing_applied"
                 data-testid="long-context-billing-marker"
@@ -235,12 +235,12 @@
                 @mouseenter="showTooltip($event, row)"
                 @mouseleave="hideTooltip"
               >
-                <div class="flex h-4 w-4 cursor-help items-center justify-center rounded-full bg-gray-100 transition-colors group-hover:bg-blue-100 dark:bg-gray-700 dark:group-hover:bg-blue-900/50">
-                  <Icon name="infoCircle" size="xs" class="text-gray-400 group-hover:text-blue-500 dark:text-gray-500 dark:group-hover:text-blue-400" />
+                <div class="flex h-4 w-4 cursor-help items-center justify-center rounded-full bg-[var(--vsve-kumo-recessed)] transition-colors group-hover:bg-gray-200 dark:group-hover:bg-dark-700">
+                  <Icon name="infoCircle" size="xs" class="text-gray-400 group-hover:text-gray-700 dark:text-dark-400 dark:group-hover:text-gray-200" />
                 </div>
               </div>
             </div>
-            <div v-if="showAccountBilling && row.account_rate_multiplier != null" class="mt-0.5 text-[11px] text-orange-500 dark:text-orange-400">
+            <div v-if="showAccountBilling && row.account_rate_multiplier != null" class="mt-0.5 text-[11px] text-amber-600 dark:text-amber-400">
               A {{ formatSiteCost(accountBilled(row), 6) }}
             </div>
           </div>
@@ -269,7 +269,7 @@
         </template>
 
         <template #cell-created_at="{ value }">
-          <span class="text-sm text-gray-600 dark:text-gray-400">{{ formatDateTime(value) }}</span>
+          <span class="vsve-mono-num whitespace-nowrap text-xs text-gray-600 dark:text-dark-400">{{ formatDateTime(value) }}</span>
         </template>
 
         <template #cell-request_id="{ row }">

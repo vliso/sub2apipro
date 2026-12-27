@@ -1,16 +1,17 @@
 <template>
-  <div :class="flat ? 'p-4 sm:p-6' : 'card p-6'">
-    <!-- Toolbar: left filters (multi-line) + right actions -->
-    <div class="flex flex-wrap items-end justify-between gap-4">
-      <!-- Left: filters (allowed to wrap to multiple rows) -->
-      <div class="flex flex-1 flex-wrap items-end gap-4">
-        <!-- User Search -->
-        <div ref="userSearchRef" class="usage-filter-dropdown relative w-full sm:w-auto sm:min-w-[240px]">
-          <label class="input-label">{{ t('admin.usage.userFilter') }}</label>
+  <div :class="flat ? 'px-4 py-3.5 sm:px-5 sm:py-4' : 'card p-5'">
+    <!-- Primary Filters Grid (Uniformly aligned columns) -->
+    <div :class="primaryGridClass">
+      <!-- User Search -->
+      <div ref="userSearchRef" class="usage-filter-dropdown relative min-w-0">
+        <label class="mb-1 block text-[11px] font-medium text-gray-500 dark:text-dark-400">
+          {{ t('admin.usage.userFilter') }}
+        </label>
+        <div class="relative">
           <input
             v-model="userKeyword"
             type="text"
-            class="input pr-8"
+            class="input h-9 py-1.5 pr-8 text-xs"
             :placeholder="t('admin.usage.searchUserPlaceholder')"
             @input="debounceUserSearch"
             @focus="showUserDropdown = true"
@@ -19,35 +20,41 @@
             v-if="filters.user_id"
             type="button"
             @click="clearUser"
-            class="absolute right-2 top-9 text-gray-400"
+            class="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-xs text-gray-400 transition-colors hover:text-gray-700 dark:hover:text-gray-200"
             aria-label="Clear user filter"
           >
             ✕
           </button>
-          <div
-            v-if="showUserDropdown && (userResults.length > 0 || userKeyword)"
-            class="absolute z-50 mt-1 max-h-60 w-full overflow-auto rounded-lg border bg-white shadow-lg dark:bg-dark-800"
-          >
-            <button
-              v-for="u in userResults"
-              :key="u.id"
-              type="button"
-              @click="selectUser(u)"
-              class="w-full px-4 py-2 text-left hover:bg-gray-100 dark:hover:bg-dark-700"
-            >
-              <span>{{ u.email }}<span v-if="u.deleted" class="ml-1 text-xs text-gray-400">（{{ t('admin.usage.userDeletedBadge') }}）</span></span>
-              <span class="ml-2 text-xs text-gray-400">#{{ u.id }}</span>
-            </button>
-          </div>
         </div>
+        <div
+          v-if="showUserDropdown && (userResults.length > 0 || userKeyword)"
+          class="absolute z-50 mt-1 max-h-60 w-full overflow-auto rounded-lg border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] py-1 text-xs shadow-lg"
+        >
+          <button
+            v-for="u in userResults"
+            :key="u.id"
+            type="button"
+            @click="selectUser(u)"
+            class="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-gray-800 transition-colors hover:bg-[var(--vsve-kumo-elevated)] dark:text-gray-200"
+          >
+            <span class="truncate">
+              {{ u.email }}<span v-if="u.deleted" class="ml-1 text-[11px] text-gray-400">（{{ t('admin.usage.userDeletedBadge') }}）</span>
+            </span>
+            <span class="vsve-mono-num shrink-0 text-[11px] text-gray-400">#{{ u.id }}</span>
+          </button>
+        </div>
+      </div>
 
-        <!-- API Key Search -->
-        <div ref="apiKeySearchRef" class="usage-filter-dropdown relative w-full sm:w-auto sm:min-w-[240px]">
-          <label class="input-label">{{ t('usage.apiKeyFilter') }}</label>
+      <!-- API Key Search -->
+      <div ref="apiKeySearchRef" class="usage-filter-dropdown relative min-w-0">
+        <label class="mb-1 block text-[11px] font-medium text-gray-500 dark:text-dark-400">
+          {{ t('usage.apiKeyFilter') }}
+        </label>
+        <div class="relative">
           <input
             v-model="apiKeyKeyword"
             type="text"
-            class="input pr-8"
+            class="input h-9 py-1.5 pr-8 text-xs"
             :placeholder="t('admin.usage.searchApiKeyPlaceholder')"
             @input="debounceApiKeySearch"
             @focus="onApiKeyFocus"
@@ -56,41 +63,47 @@
             v-if="filters.api_key_id"
             type="button"
             @click="onClearApiKey"
-            class="absolute right-2 top-9 text-gray-400"
+            class="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-xs text-gray-400 transition-colors hover:text-gray-700 dark:hover:text-gray-200"
             aria-label="Clear API key filter"
           >
             ✕
           </button>
-          <div
-            v-if="showApiKeyDropdown && apiKeyResults.length > 0"
-            class="absolute z-50 mt-1 max-h-60 w-full overflow-auto rounded-lg border bg-white shadow-lg dark:bg-dark-800"
+        </div>
+        <div
+          v-if="showApiKeyDropdown && apiKeyResults.length > 0"
+          class="absolute z-50 mt-1 max-h-60 w-full overflow-auto rounded-lg border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] py-1 text-xs shadow-lg"
+        >
+          <button
+            v-for="k in apiKeyResults"
+            :key="k.id"
+            type="button"
+            @click="selectApiKey(k)"
+            class="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-gray-800 transition-colors hover:bg-[var(--vsve-kumo-elevated)] dark:text-gray-200"
           >
-            <button
-              v-for="k in apiKeyResults"
-              :key="k.id"
-              type="button"
-              @click="selectApiKey(k)"
-              class="w-full px-4 py-2 text-left hover:bg-gray-100 dark:hover:bg-dark-700"
-            >
-              <span class="truncate">{{ k.name || `#${k.id}` }}</span>
-              <span class="ml-2 text-xs text-gray-400">#{{ k.id }}</span>
-            </button>
-          </div>
+            <span class="truncate">{{ k.name || `#${k.id}` }}</span>
+            <span class="vsve-mono-num shrink-0 text-[11px] text-gray-400">#{{ k.id }}</span>
+          </button>
         </div>
+      </div>
 
-        <!-- Model Filter -->
-        <div class="w-full sm:w-auto sm:min-w-[220px]">
-          <label class="input-label">{{ t('usage.model') }}</label>
-          <Select v-model="filters.model" :options="modelOptions" searchable @change="emitChange" />
-        </div>
+      <!-- Model Filter -->
+      <div class="min-w-0">
+        <label class="mb-1 block text-[11px] font-medium text-gray-500 dark:text-dark-400">
+          {{ t('usage.model') }}
+        </label>
+        <Select v-model="filters.model" :options="modelOptions" searchable @change="emitChange" />
+      </div>
 
-        <!-- Account Filter -->
-        <div ref="accountSearchRef" class="usage-filter-dropdown relative w-full sm:w-auto sm:min-w-[220px]">
-          <label class="input-label">{{ t('admin.usage.account') }}</label>
+      <!-- Account Filter -->
+      <div ref="accountSearchRef" class="usage-filter-dropdown relative min-w-0">
+        <label class="mb-1 block text-[11px] font-medium text-gray-500 dark:text-dark-400">
+          {{ t('admin.usage.account') }}
+        </label>
+        <div class="relative">
           <input
             v-model="accountKeyword"
             type="text"
-            class="input pr-8"
+            class="input h-9 py-1.5 pr-8 text-xs"
             :placeholder="t('admin.usage.searchAccountPlaceholder')"
             @input="debounceAccountSearch"
             @focus="showAccountDropdown = true"
@@ -99,97 +112,178 @@
             v-if="filters.account_id"
             type="button"
             @click="clearAccount"
-            class="absolute right-2 top-9 text-gray-400"
+            class="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-xs text-gray-400 transition-colors hover:text-gray-700 dark:hover:text-gray-200"
             aria-label="Clear account filter"
           >
             ✕
           </button>
-          <div
-            v-if="showAccountDropdown && (accountResults.length > 0 || accountKeyword)"
-            class="absolute z-50 mt-1 max-h-60 w-full overflow-auto rounded-lg border bg-white shadow-lg dark:bg-dark-800"
+        </div>
+        <div
+          v-if="showAccountDropdown && (accountResults.length > 0 || accountKeyword)"
+          class="absolute z-50 mt-1 max-h-60 w-full overflow-auto rounded-lg border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] py-1 text-xs shadow-lg"
+        >
+          <button
+            v-for="a in accountResults"
+            :key="a.id"
+            type="button"
+            @click="selectAccount(a)"
+            class="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-gray-800 transition-colors hover:bg-[var(--vsve-kumo-elevated)] dark:text-gray-200"
           >
-            <button
-              v-for="a in accountResults"
-              :key="a.id"
-              type="button"
-              @click="selectAccount(a)"
-              class="w-full px-4 py-2 text-left hover:bg-gray-100 dark:hover:bg-dark-700"
-            >
-              <span class="truncate">{{ a.name }}</span>
-              <span class="ml-2 text-xs text-gray-400">#{{ a.id }}</span>
-            </button>
-          </div>
+            <span class="truncate">{{ a.name }}</span>
+            <span class="vsve-mono-num shrink-0 text-[11px] text-gray-400">#{{ a.id }}</span>
+          </button>
         </div>
-
-        <!-- Request Type Filter (usage only) -->
-        <div v-if="mode !== 'errors'" class="w-full sm:w-auto sm:min-w-[180px]">
-          <label class="input-label">{{ t('usage.type') }}</label>
-          <Select v-model="filters.request_type" :options="requestTypeOptions" @change="emitChange" />
-        </div>
-
-        <!-- Native compaction is independent of the transport request type. -->
-        <div v-if="mode === 'usage' || mode === 'ranking'" class="w-full sm:w-auto sm:min-w-[180px]">
-          <label class="input-label">{{ t('usage.compactionFilter') }}</label>
-          <Select v-model="filters.native_compaction_v2" :options="compactionOptions" @change="emitChange" />
-        </div>
-
-        <!-- Billing Type Filter (usage only) -->
-        <div v-if="mode !== 'errors'" class="w-full sm:w-auto sm:min-w-[200px]">
-          <label class="input-label">{{ t('admin.usage.billingType') }}</label>
-          <Select v-model="filters.billing_type" :options="billingTypeOptions" @change="emitChange" />
-        </div>
-
-        <!-- Billing Mode Filter (usage only；用户排行的 user-breakdown 接口不支持该维度) -->
-        <div v-if="mode === 'usage'" class="w-full sm:w-auto sm:min-w-[200px]">
-          <label class="input-label">{{ t('admin.usage.billingMode') }}</label>
-          <Select v-model="filters.billing_mode" :options="billingModeOptions" @change="emitChange" />
-        </div>
-
-        <div v-if="mode === 'usage'" class="w-full sm:w-auto sm:min-w-[220px]">
-          <label class="input-label">{{ t('admin.usage.upstreamModelAudit') }}</label>
-          <Select v-model="filters.upstream_model_mismatch" :options="upstreamModelMismatchOptions" @change="emitChange" />
-        </div>
-
-        <!-- Error Phase Filter (errors only) -->
-        <div v-if="mode === 'errors'" class="w-full sm:w-auto sm:min-w-[180px]">
-          <label class="input-label">{{ t('admin.ops.errorLog.type') }}</label>
-          <Select v-model="filters.error_phase" :options="errorPhaseOptions" @change="emitChange" />
-        </div>
-
-        <!-- Error Category Filter (errors only) -->
-        <div v-if="mode === 'errors'" class="w-full sm:w-auto sm:min-w-[180px]">
-          <label class="input-label">{{ t('usage.errors.category') }}</label>
-          <Select v-model="filters.error_category" :options="errorCategoryOptions" @change="emitChange" />
-        </div>
-
-        <!-- Status Code Filter (errors only) -->
-        <div v-if="mode === 'errors'" class="w-full sm:w-auto sm:min-w-[180px]">
-          <label class="input-label">{{ t('admin.ops.errorLog.status') }}</label>
-          <Select v-model="filters.status_code" :options="statusCodeOptions" @change="emitChange" />
-        </div>
-
-        <!-- Group Filter -->
-        <div class="w-full sm:w-auto sm:min-w-[200px]">
-          <label class="input-label">{{ t('admin.usage.group') }}</label>
-          <Select v-model="filters.group_id" :options="groupOptions" searchable @change="emitChange" />
-        </div>
-
       </div>
 
-      <!-- Right: actions -->
-      <div v-if="showActions" class="flex w-full flex-wrap items-center justify-end gap-3 sm:w-auto">
-        <button type="button" @click="$emit('refresh')" class="btn btn-secondary">
+      <!-- Group Filter -->
+      <div class="min-w-0">
+        <label class="mb-1 block text-[11px] font-medium text-gray-500 dark:text-dark-400">
+          {{ t('admin.usage.group') }}
+        </label>
+        <Select v-model="filters.group_id" :options="groupOptions" searchable @change="emitChange" />
+      </div>
+
+      <!-- Error-mode extra filters stay inline in the balanced 4-column grid -->
+      <template v-if="mode === 'errors'">
+        <div class="min-w-0">
+          <label class="mb-1 block text-[11px] font-medium text-gray-500 dark:text-dark-400">
+            {{ t('admin.ops.errorLog.type') }}
+          </label>
+          <Select v-model="filters.error_phase" :options="errorPhaseOptions" @change="emitChange" />
+        </div>
+        <div class="min-w-0">
+          <label class="mb-1 block text-[11px] font-medium text-gray-500 dark:text-dark-400">
+            {{ t('usage.errors.category') }}
+          </label>
+          <Select v-model="filters.error_category" :options="errorCategoryOptions" @change="emitChange" />
+        </div>
+        <div class="min-w-0">
+          <label class="mb-1 block text-[11px] font-medium text-gray-500 dark:text-dark-400">
+            {{ t('admin.ops.errorLog.status') }}
+          </label>
+          <Select v-model="filters.status_code" :options="statusCodeOptions" @change="emitChange" />
+        </div>
+      </template>
+
+      <!-- Ranking / Cleanup extra filters stay inline -->
+      <template v-if="mode === 'ranking' || mode === 'cleanup'">
+        <div class="min-w-0">
+          <label class="mb-1 block text-[11px] font-medium text-gray-500 dark:text-dark-400">
+            {{ t('usage.type') }}
+          </label>
+          <Select v-model="filters.request_type" :options="requestTypeOptions" @change="emitChange" />
+        </div>
+        <div v-if="mode === 'ranking'" class="min-w-0">
+          <label class="mb-1 block text-[11px] font-medium text-gray-500 dark:text-dark-400">
+            {{ t('usage.compactionFilter') }}
+          </label>
+          <Select v-model="filters.native_compaction_v2" :options="compactionOptions" @change="emitChange" />
+        </div>
+        <div class="min-w-0">
+          <label class="mb-1 block text-[11px] font-medium text-gray-500 dark:text-dark-400">
+            {{ t('admin.usage.billingType') }}
+          </label>
+          <Select v-model="filters.billing_type" :options="billingTypeOptions" @change="emitChange" />
+        </div>
+      </template>
+    </div>
+
+    <!-- Usage Mode Secondary / Advanced Row (v-show preserves DOM & state; razor-aligned 5-col grid) -->
+    <div
+      v-if="mode === 'usage'"
+      v-show="showAdvanced"
+      class="mt-3 grid grid-cols-1 gap-x-3 gap-y-2.5 border-t border-[var(--vsve-kumo-hairline)] pt-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5"
+    >
+      <!-- Request Type Filter -->
+      <div class="min-w-0">
+        <label class="mb-1 block text-[11px] font-medium text-gray-500 dark:text-dark-400">
+          {{ t('usage.type') }}
+        </label>
+        <Select v-model="filters.request_type" :options="requestTypeOptions" @change="emitChange" />
+      </div>
+
+      <!-- Native Compaction Filter -->
+      <div class="min-w-0">
+        <label class="mb-1 block text-[11px] font-medium text-gray-500 dark:text-dark-400">
+          {{ t('usage.compactionFilter') }}
+        </label>
+        <Select v-model="filters.native_compaction_v2" :options="compactionOptions" @change="emitChange" />
+      </div>
+
+      <!-- Billing Type Filter -->
+      <div class="min-w-0">
+        <label class="mb-1 block text-[11px] font-medium text-gray-500 dark:text-dark-400">
+          {{ t('admin.usage.billingType') }}
+        </label>
+        <Select v-model="filters.billing_type" :options="billingTypeOptions" @change="emitChange" />
+      </div>
+
+      <!-- Billing Mode Filter -->
+      <div class="min-w-0">
+        <label class="mb-1 block text-[11px] font-medium text-gray-500 dark:text-dark-400">
+          {{ t('admin.usage.billingMode') }}
+        </label>
+        <Select v-model="filters.billing_mode" :options="billingModeOptions" @change="emitChange" />
+      </div>
+
+      <!-- Upstream Model Audit Filter -->
+      <div class="min-w-0">
+        <label class="mb-1 block text-[11px] font-medium text-gray-500 dark:text-dark-400">
+          {{ t('admin.usage.upstreamModelAudit') }}
+        </label>
+        <Select v-model="filters.upstream_model_mismatch" :options="upstreamModelMismatchOptions" @change="emitChange" />
+      </div>
+    </div>
+
+    <!-- Unified Compact Action Bar (VSVE Kumo style) -->
+    <div
+      v-if="showActions"
+      class="mt-3.5 flex flex-wrap items-center justify-between gap-2.5 border-t border-[var(--vsve-kumo-hairline)] pt-3"
+    >
+      <div class="flex items-center gap-2">
+        <button
+          v-if="mode === 'usage'"
+          type="button"
+          class="inline-flex h-8 items-center gap-1.5 rounded-md border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)] px-2.5 text-xs font-medium text-gray-700 transition-colors hover:bg-[var(--vsve-kumo-recessed)] hover:text-gray-950 dark:text-gray-300 dark:hover:text-white"
+          @click="showAdvanced = !showAdvanced"
+        >
+          <svg
+            class="h-3.5 w-3.5 transition-transform duration-150"
+            :class="showAdvanced ? 'rotate-180' : ''"
+            fill="none"
+            stroke="currentColor"
+            viewBox="0 0 24 24"
+          >
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
+          </svg>
+          <span>{{ showAdvanced ? t('admin.usage.lessFilters') : t('admin.usage.moreFilters') }}</span>
+          <span
+            v-if="activeAdvancedFilterCount > 0"
+            class="vsve-mono-num inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-gray-950 px-1 text-[10px] font-semibold text-white dark:bg-white dark:text-gray-950"
+          >
+            {{ activeAdvancedFilterCount }}
+          </span>
+        </button>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-end gap-2">
+        <button type="button" @click="$emit('refresh')" class="btn btn-secondary btn-sm h-8">
           {{ t('common.refresh') }}
         </button>
-        <button type="button" @click="$emit('reset')" class="btn btn-secondary">
+        <button type="button" @click="$emit('reset')" class="btn btn-secondary btn-sm h-8">
           {{ t('common.reset') }}
         </button>
         <slot name="after-reset" />
         <template v-if="mode === 'usage'">
-          <button type="button" @click="$emit('cleanup')" class="btn btn-danger">
+          <span class="hidden h-4 w-px bg-[var(--vsve-kumo-hairline)] sm:inline-block" aria-hidden="true" />
+          <button
+            type="button"
+            @click="$emit('cleanup')"
+            class="inline-flex h-8 items-center justify-center rounded-md border border-rose-200/90 bg-rose-50/70 px-3 text-xs font-medium text-rose-600 transition-colors hover:border-rose-300 hover:bg-rose-100/80 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-400 dark:hover:bg-rose-500/20"
+          >
             {{ t('admin.usage.cleanup.button') }}
           </button>
-          <button type="button" @click="$emit('export')" :disabled="exporting" class="btn btn-primary">
+          <button type="button" @click="$emit('export')" :disabled="exporting" class="btn btn-primary btn-sm h-8">
             {{ t('usage.exportExcel') }}
           </button>
         </template>
@@ -199,7 +293,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, toRef, watch, computed } from 'vue'
+import { ref, shallowRef, onMounted, onUnmounted, toRef, watch, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { adminAPI } from '@/api/admin'
 import Select, { type SelectOption } from '@/components/common/Select.vue'
@@ -242,28 +336,50 @@ const emit = defineEmits([
 const { t } = useI18n()
 const filters = toRef(props, 'modelValue')
 
+const showAdvanced = shallowRef(false)
+
+const primaryGridClass = computed(() => {
+  if (props.mode === 'errors' || props.mode === 'ranking') {
+    return 'grid grid-cols-1 gap-x-3 gap-y-2.5 sm:grid-cols-2 lg:grid-cols-4'
+  }
+  if (props.mode === 'cleanup') {
+    return 'grid grid-cols-1 gap-x-3 gap-y-2.5 sm:grid-cols-2 lg:grid-cols-3'
+  }
+  return 'grid grid-cols-1 gap-x-3 gap-y-2.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5'
+})
+
+const activeAdvancedFilterCount = computed(() => {
+  let count = 0
+  if (filters.value.request_type != null && filters.value.request_type !== '') count++
+  if (filters.value.native_compaction_v2 != null) count++
+  if (filters.value.billing_type != null && filters.value.billing_type !== '') count++
+  if (filters.value.billing_mode != null && filters.value.billing_mode !== '') count++
+  if (filters.value.upstream_model_mismatch != null) count++
+  return count
+})
+
 const userSearchRef = ref<HTMLElement | null>(null)
 const apiKeySearchRef = ref<HTMLElement | null>(null)
 const accountSearchRef = ref<HTMLElement | null>(null)
 
-const userKeyword = ref('')
+const userKeyword = shallowRef('')
 const userResults = ref<SimpleUser[]>([])
-const showUserDropdown = ref(false)
+const showUserDropdown = shallowRef(false)
 let userSearchTimeout: ReturnType<typeof setTimeout> | null = null
 let userSearchSequence = 0
 
-const apiKeyKeyword = ref('')
+const apiKeyKeyword = shallowRef('')
 const apiKeyResults = ref<SimpleApiKey[]>([])
-const showApiKeyDropdown = ref(false)
+const showApiKeyDropdown = shallowRef(false)
 let apiKeySearchTimeout: ReturnType<typeof setTimeout> | null = null
 
 interface SimpleAccount {
   id: number
   name: string
 }
-const accountKeyword = ref('')
+const accountKeyword = shallowRef('')
 const accountResults = ref<SimpleAccount[]>([])
-const showAccountDropdown = ref(false)
+const showAccountDropdown = shallowRef(false)
 let accountSearchTimeout: ReturnType<typeof setTimeout> | null = null
 
 const modelOptions = computed<SelectOption[]>(() => [
@@ -272,7 +388,7 @@ const modelOptions = computed<SelectOption[]>(() => [
 ])
 const groupOptions = ref<SelectOption[]>([{ value: null, label: t('admin.usage.allGroups') }])
 
-const requestTypeOptions = ref<SelectOption[]>([
+const requestTypeOptions = computed<SelectOption[]>(() => [
   { value: null, label: t('admin.usage.allTypes') },
   { value: 'ws_v2', label: t('usage.ws') },
   { value: 'live', label: t('usage.live') },
@@ -281,12 +397,12 @@ const requestTypeOptions = ref<SelectOption[]>([
   { value: 'cyber', label: t('usage.cyber') }
 ])
 
-const compactionOptions = ref<SelectOption[]>([
+const compactionOptions = computed<SelectOption[]>(() => [
   { value: null, label: t('usage.allCompactionTypes') },
   { value: true, label: t('usage.compactionOnly') }
 ])
 
-const billingTypeOptions = ref<SelectOption[]>([
+const billingTypeOptions = computed<SelectOption[]>(() => [
   { value: null, label: t('admin.usage.allBillingTypes') },
   { value: 0, label: t('admin.usage.billingTypeBalance') },
   { value: 1, label: t('admin.usage.billingTypeSubscription') }
@@ -316,7 +432,7 @@ const statusCodeOptions = computed<SelectOption[]>(() => [
   ...COMMON_ERROR_STATUS_CODES.map((c) => ({ value: c, label: String(c) })),
 ])
 
-const billingModeOptions = ref<SelectOption[]>([
+const billingModeOptions = computed<SelectOption[]>(() => [
   { value: null, label: t('admin.usage.allBillingModes') },
   { value: 'token', label: t('admin.usage.billingModeToken') },
   { value: 'per_request', label: t('admin.usage.billingModePerRequest') },
@@ -324,7 +440,7 @@ const billingModeOptions = ref<SelectOption[]>([
   { value: 'video', label: t('admin.usage.billingModeVideo') }
 ])
 
-const upstreamModelMismatchOptions = ref<SelectOption[]>([
+const upstreamModelMismatchOptions = computed<SelectOption[]>(() => [
   { value: null, label: t('admin.usage.allUpstreamModelAudit') },
   { value: true, label: t('admin.usage.upstreamModelMismatchOnly') },
   { value: false, label: t('admin.usage.upstreamModelMatchedOnly') }

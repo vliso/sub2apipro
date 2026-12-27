@@ -524,6 +524,8 @@ export default {
       searchUserPlaceholder: 'Search user by email...',
       searchApiKeyPlaceholder: 'Search API key by name...',
       searchAccountPlaceholder: 'Search account by name...',
+      moreFilters: 'More Filters',
+      lessFilters: 'Less Filters',
       selectedUser: 'Selected',
       user: 'User',
       username: 'Username',
