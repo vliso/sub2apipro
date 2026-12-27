@@ -313,20 +313,20 @@ func (s *safePSQLRestoreReader) inspectLine(raw []byte) error {
 		if (line[i] == 'E' || line[i] == 'e') && i+1 < len(line) && line[i+1] == '\'' {
 			s.inSingleQuote = true
 			s.singleQuoteEsc = true
-			s.stmtBuf.WriteString("''")
+			_, _ = s.stmtBuf.WriteString("''")
 			i += 2
 			continue
 		}
 		if line[i] == '\'' {
 			s.inSingleQuote = true
 			s.singleQuoteEsc = false
-			s.stmtBuf.WriteString("''")
+			_, _ = s.stmtBuf.WriteString("''")
 			i++
 			continue
 		}
 		if line[i] == '"' {
 			s.inDoubleQuote = true
-			s.stmtBuf.WriteByte(' ')
+			_ = s.stmtBuf.WriteByte(' ')
 			i++
 			continue
 		}
@@ -350,12 +350,12 @@ func (s *safePSQLRestoreReader) inspectLine(raw []byte) error {
 				return nil
 			}
 		} else if s.stmtBuf.Len() < 4096 {
-			s.stmtBuf.WriteByte(ch)
+			_ = s.stmtBuf.WriteByte(ch)
 		}
 		i++
 	}
 	if !s.inSingleQuote && !s.inDoubleQuote && s.blockComment == 0 && s.dollarTag == "" && s.stmtBuf.Len() < 4096 {
-		s.stmtBuf.WriteByte(' ')
+		_ = s.stmtBuf.WriteByte(' ')
 	}
 	return nil
 }
