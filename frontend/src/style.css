@@ -159,6 +159,10 @@
     @apply bg-[#2BB741] text-white hover:bg-[#24a038] active:bg-[#1d8a2f];
   }
 
+  .btn-xs {
+    @apply rounded-md px-2.5 py-1 text-xs h-7 gap-1.5;
+  }
+
   .btn-sm {
     @apply rounded-md px-3 py-1.5 text-xs;
   }

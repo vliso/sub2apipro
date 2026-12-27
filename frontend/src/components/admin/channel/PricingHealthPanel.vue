@@ -2,8 +2,7 @@
   <VsveLayerCard
     :title="t('admin.channels.health.title')"
     :description="t('admin.channels.health.subtitle')"
-    :danger="hasCriticalAnomaly"
-    body-class="px-4 py-3.5 sm:px-5"
+    body-class="p-0"
   >
     <template #icon>
       <Icon name="shield" size="sm" />
@@ -12,49 +11,49 @@
     <template #header-extra>
       <span
         v-if="health"
-        class="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium"
+        class="badge"
         :class="statusBadgeClass"
       >
-        <span class="h-1.5 w-1.5 rounded-full" :class="statusDotClass" />
+        <span class="h-1.5 w-1.5 shrink-0 rounded-full" :class="statusDotClass" />
         {{ statusBadgeText }}
       </span>
       <button
         type="button"
-        class="btn btn-secondary btn-sm"
+        class="btn btn-secondary btn-sm h-8"
         :disabled="auditing || loading"
         data-testid="pricing-health-audit-btn"
         @click="handleAuditNow"
       >
-        <Icon name="refresh" size="xs" class="mr-1.5" :class="auditing ? 'animate-spin' : ''" />
-        {{ auditing ? t('admin.channels.health.auditing') : t('admin.channels.health.auditNow') }}
+        <Icon name="refresh" size="xs" :class="auditing ? 'animate-spin' : ''" />
+        <span>{{ auditing ? t('admin.channels.health.auditing') : t('admin.channels.health.auditNow') }}</span>
       </button>
       <button
         type="button"
-        class="btn btn-secondary btn-sm"
+        class="btn btn-secondary btn-sm h-8"
         :disabled="loading || !health"
         data-testid="pricing-health-diffs-btn"
         @click="showDiffDialog = true"
       >
-        {{ t('admin.channels.health.viewDiffs') }}
+        <span>{{ t('admin.channels.health.viewDiffs') }}</span>
         <span
           v-if="priceChangeCount > 0"
-          class="ml-1 rounded bg-amber-100 px-1.5 py-0.2 font-mono text-[10px] text-amber-800 dark:bg-amber-900/40 dark:text-amber-300"
+          class="rounded bg-amber-100 px-1.5 py-0.5 font-mono text-[10px] leading-none text-amber-800 dark:bg-amber-900/40 dark:text-amber-300"
         >
           {{ priceChangeCount }}
         </span>
       </button>
       <button
         type="button"
-        class="btn btn-sm"
+        class="btn btn-sm h-8"
         :class="actionableAnomalyCount > 0 ? 'btn-primary' : 'btn-secondary'"
         :disabled="loading || !health"
         data-testid="pricing-health-anomalies-btn"
         @click="showAnomalyDialog = true"
       >
-        {{ t('admin.channels.health.handleAnomalies') }}
+        <span>{{ t('admin.channels.health.handleAnomalies') }}</span>
         <span
           v-if="actionableAnomalyCount > 0"
-          class="ml-1 rounded bg-white/20 px-1.5 py-0.2 font-mono text-[10px]"
+          class="rounded bg-white/20 px-1.5 py-0.5 font-mono text-[10px] leading-none dark:bg-black/20"
         >
           {{ actionableAnomalyCount }}
         </span>
@@ -62,70 +61,96 @@
     </template>
 
     <!-- Skeleton Loading -->
-    <div v-if="loading && !health" class="grid grid-cols-2 gap-2.5 sm:grid-cols-4 xl:grid-cols-7">
+    <div
+      v-if="loading && !health"
+      class="grid grid-cols-2 gap-px bg-[var(--vsve-kumo-hairline)] sm:grid-cols-4 lg:grid-cols-7"
+    >
       <div
         v-for="idx in 7"
         :key="idx"
-        class="h-14 animate-pulse rounded-lg bg-[var(--vsve-kumo-recessed)]"
+        class="h-[72px] animate-pulse bg-[var(--vsve-kumo-base)] px-4 py-3"
       />
     </div>
 
     <!-- Error + Retry -->
-    <div
-      v-else-if="loadError && !health"
-      class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200/80 bg-red-50/50 px-3.5 py-2.5 text-xs text-red-700 dark:border-red-900/50 dark:bg-red-950/20 dark:text-red-300"
-    >
-      <span>{{ loadError }}</span>
-      <button type="button" class="btn btn-secondary btn-xs" @click="loadHealth">
-        {{ t('admin.channels.health.retry') }}
-      </button>
+    <div v-else-if="loadError && !health" class="p-4 sm:px-5">
+      <InlineErrorRetry
+        :message="loadError"
+        :retry-label="t('admin.channels.health.retry')"
+        @retry="loadHealth"
+      />
     </div>
 
-    <!-- Metric Grid -->
-    <div v-else-if="health" class="space-y-3">
-      <div class="grid grid-cols-2 gap-px overflow-hidden rounded-lg bg-[var(--vsve-kumo-hairline)] ring-1 ring-[var(--vsve-kumo-hairline)] sm:grid-cols-4 xl:grid-cols-7">
-        <div
-          v-for="item in metricCells"
-          :key="item.key"
-          class="bg-[var(--vsve-kumo-base)] px-3.5 py-2.5"
-        >
-          <div class="text-[11px] font-medium text-gray-500 dark:text-dark-400">
+    <!-- Seamless Single-Layer 7-Col Hairline Metric Grid -->
+    <div
+      v-else-if="health"
+      class="grid grid-cols-2 gap-px bg-[var(--vsve-kumo-hairline)] sm:grid-cols-4 lg:grid-cols-7"
+    >
+      <component
+        :is="item.onClick ? 'button' : 'div'"
+        v-for="item in metricCells"
+        :key="item.key"
+        :type="item.onClick ? 'button' : undefined"
+        class="group flex flex-col justify-between bg-[var(--vsve-kumo-base)] px-4 py-3 text-left transition-colors"
+        :class="
+          item.onClick
+            ? 'cursor-pointer hover:bg-[var(--vsve-kumo-elevated)]/70'
+            : 'hover:bg-[var(--vsve-kumo-elevated)]/40'
+        "
+        @click="item.onClick && item.onClick()"
+      >
+        <div class="flex items-center justify-between gap-1.5">
+          <span class="truncate text-xs font-medium text-gray-500 dark:text-dark-400">
             {{ item.label }}
-          </div>
-          <div class="mt-1 font-mono text-lg font-semibold tabular-nums" :class="item.toneClass">
+          </span>
+          <span
+            v-if="item.dot"
+            class="inline-block h-1.5 w-1.5 shrink-0 rounded-full"
+            :class="item.dot"
+          />
+        </div>
+        <div class="vsve-mono-num mt-1.5 flex items-baseline justify-between gap-1">
+          <span class="font-mono text-xl font-semibold tracking-tight tabular-nums" :class="item.toneClass">
             {{ item.value }}
-          </div>
+          </span>
+          <Icon
+            v-if="item.onClick"
+            name="chevronRight"
+            size="xs"
+            class="shrink-0 text-gray-400 opacity-70 transition-transform group-hover:translate-x-0.5 group-hover:text-gray-800 dark:group-hover:text-white"
+          />
         </div>
-      </div>
+      </component>
+    </div>
 
-      <!-- Footer metadata line -->
-      <div class="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 text-xs text-gray-500 dark:text-dark-400">
-        <div class="flex flex-wrap items-center gap-x-5 gap-y-1">
-          <span>
-            {{ t('admin.channels.health.lastAudit') }}:
-            <strong class="font-mono font-medium text-gray-800 dark:text-gray-200">
-              {{ formatDateShort(health.sync_health.last_weekly_audit_at || health.sync_health.last_sync_at) }}
-            </strong>
-          </span>
-          <span>
-            {{ t('admin.channels.health.nextAudit') }}:
-            <strong
-              class="font-mono font-medium"
-              :class="health.sync_health.weekly_audit_overdue ? 'text-amber-600 dark:text-amber-400' : 'text-gray-800 dark:text-gray-200'"
-            >
-              {{ formatDateShort(health.sync_health.weekly_audit_due_at) }}
-            </strong>
-          </span>
-        </div>
-        <span
-          v-if="health.sync_health.last_sync_error"
-          class="max-w-md truncate text-red-600 dark:text-red-400"
-          :title="health.sync_health.last_sync_error"
-        >
-          {{ health.sync_health.last_sync_error }}
+    <!-- Kumo Native Footer Bar -->
+    <template v-if="health" #footer>
+      <div class="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-gray-500 dark:text-dark-400">
+        <span class="inline-flex items-center gap-1.5">
+          <span>{{ t('admin.channels.health.lastAudit') }}</span>
+          <strong class="vsve-mono-num font-mono font-medium text-gray-900 dark:text-gray-100">
+            {{ formatDateShort(health.sync_health.last_weekly_audit_at || health.sync_health.last_sync_at) }}
+          </strong>
+        </span>
+        <span class="hidden h-3 w-px bg-[var(--vsve-kumo-hairline)] sm:inline-block" />
+        <span class="inline-flex items-center gap-1.5">
+          <span>{{ t('admin.channels.health.nextAudit') }}</span>
+          <strong
+            class="vsve-mono-num font-mono font-medium"
+            :class="health.sync_health.weekly_audit_overdue ? 'text-amber-600 dark:text-amber-400' : 'text-gray-900 dark:text-gray-100'"
+          >
+            {{ formatDateShort(health.sync_health.weekly_audit_due_at) }}
+          </strong>
         </span>
       </div>
-    </div>
+      <span
+        v-if="health.sync_health.last_sync_error"
+        class="max-w-md truncate text-xs text-red-600 dark:text-red-400"
+        :title="health.sync_health.last_sync_error"
+      >
+        {{ health.sync_health.last_sync_error }}
+      </span>
+    </template>
   </VsveLayerCard>
 
   <!-- Price Diffs Dialog -->
@@ -135,36 +160,32 @@
     width="wide"
     @close="showDiffDialog = false"
   >
-    <div v-if="!health || health.price_changes.length === 0" class="py-8 text-center text-sm text-gray-500 dark:text-dark-400">
+    <div v-if="!health || health.price_changes.length === 0" class="py-10 text-center text-sm text-gray-500 dark:text-dark-400">
       {{ t('admin.channels.health.noDiffs') }}
     </div>
-    <div v-else class="max-h-[60vh] overflow-auto">
-      <table class="w-full text-left text-xs">
-        <thead class="sticky top-0 bg-[var(--vsve-kumo-elevated)] text-[11px] text-gray-500 dark:text-dark-400">
+    <div v-else class="max-h-[60vh] overflow-auto rounded-xl border border-[var(--vsve-kumo-hairline)]">
+      <table class="table">
+        <thead class="sticky top-0 z-10">
           <tr>
-            <th class="px-3 py-2 font-medium">{{ t('admin.channels.health.colModel') }}</th>
-            <th class="px-3 py-2 font-medium">{{ t('admin.channels.health.colOldRate') }}</th>
-            <th class="px-3 py-2 font-medium">{{ t('admin.channels.health.colNewRate') }}</th>
-            <th class="px-3 py-2 font-medium">{{ t('admin.channels.health.colDirection') }}</th>
+            <th>{{ t('admin.channels.health.colModel') }}</th>
+            <th>{{ t('admin.channels.health.colOldRate') }}</th>
+            <th>{{ t('admin.channels.health.colNewRate') }}</th>
+            <th>{{ t('admin.channels.health.colDirection') }}</th>
           </tr>
         </thead>
-        <tbody class="divide-y divide-[var(--vsve-kumo-hairline)]">
+        <tbody>
           <tr v-for="item in health.price_changes" :key="item.model">
-            <td class="px-3 py-2 font-mono text-gray-900 dark:text-white">{{ item.model }}</td>
-            <td class="px-3 py-2 font-mono text-gray-600 dark:text-dark-300">
+            <td class="font-mono text-xs font-medium text-gray-950 dark:text-white">{{ item.model }}</td>
+            <td class="vsve-mono-num font-mono text-xs text-gray-500 dark:text-dark-400">
               {{ formatPerMillion(item.old_input_price) }} / {{ formatPerMillion(item.old_output_price) }}
             </td>
-            <td class="px-3 py-2 font-mono text-gray-900 dark:text-white">
+            <td class="vsve-mono-num font-mono text-xs text-gray-950 dark:text-white">
               {{ formatPerMillion(item.new_input_price) }} / {{ formatPerMillion(item.new_output_price) }}
             </td>
-            <td class="px-3 py-2">
+            <td>
               <span
-                class="inline-flex rounded px-1.5 py-0.5 text-[11px] font-medium"
-                :class="
-                  item.direction === 'increased'
-                    ? 'bg-red-50 text-red-700 dark:bg-red-900/30 dark:text-red-300'
-                    : 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'
-                "
+                class="badge"
+                :class="item.direction === 'increased' ? 'badge-danger' : 'badge-success'"
               >
                 {{ item.direction === 'increased' ? t('admin.channels.health.dirIncreased') : t('admin.channels.health.dirDecreased') }}
               </span>
@@ -182,36 +203,36 @@
     width="extra-wide"
     @close="showAnomalyDialog = false"
   >
-    <div v-if="actionableAnomalies.length === 0" class="py-8 text-center text-sm text-gray-500 dark:text-dark-400">
+    <div v-if="actionableAnomalies.length === 0" class="py-10 text-center text-sm text-gray-500 dark:text-dark-400">
       {{ t('admin.channels.health.noAnomalies') }}
     </div>
-    <div v-else class="max-h-[60vh] overflow-auto">
-      <table class="w-full text-left text-xs">
-        <thead class="sticky top-0 bg-[var(--vsve-kumo-elevated)] text-[11px] text-gray-500 dark:text-dark-400">
+    <div v-else class="max-h-[60vh] overflow-auto rounded-xl border border-[var(--vsve-kumo-hairline)]">
+      <table class="table">
+        <thead class="sticky top-0 z-10">
           <tr>
-            <th class="px-3 py-2 font-medium">{{ t('admin.channels.health.colModel') }}</th>
-            <th class="px-3 py-2 font-medium">{{ t('admin.channels.health.colChannel') }}</th>
-            <th class="px-3 py-2 font-medium">{{ t('admin.channels.health.colIssue') }}</th>
-            <th class="px-3 py-2 font-medium">{{ t('admin.channels.health.colDetail') }}</th>
-            <th class="px-3 py-2 text-right font-medium">{{ t('admin.channels.health.colAction') }}</th>
+            <th>{{ t('admin.channels.health.colModel') }}</th>
+            <th>{{ t('admin.channels.health.colChannel') }}</th>
+            <th>{{ t('admin.channels.health.colIssue') }}</th>
+            <th>{{ t('admin.channels.health.colDetail') }}</th>
+            <th class="text-right">{{ t('admin.channels.health.colAction') }}</th>
           </tr>
         </thead>
-        <tbody class="divide-y divide-[var(--vsve-kumo-hairline)]">
+        <tbody>
           <tr v-for="(item, idx) in actionableAnomalies" :key="`${item.channel_id || 0}-${item.model}-${item.issue_type}-${idx}`">
-            <td class="px-3 py-2.5 font-mono text-gray-900 dark:text-white">{{ item.model }}</td>
-            <td class="px-3 py-2.5 text-gray-700 dark:text-gray-300">
-              <span v-if="item.channel_name">{{ item.channel_name }}</span>
+            <td class="font-mono text-xs font-medium text-gray-950 dark:text-white">{{ item.model }}</td>
+            <td class="text-xs text-gray-700 dark:text-gray-300">
+              <span v-if="item.channel_name" class="font-medium">{{ item.channel_name }}</span>
               <span v-else class="text-gray-400">-</span>
-              <span v-if="item.platform" class="ml-1.5 text-[11px] text-gray-400">({{ item.platform }})</span>
+              <span v-if="item.platform" class="ml-1.5 text-[11px] text-gray-400 dark:text-dark-400">({{ item.platform }})</span>
             </td>
-            <td class="px-3 py-2.5">
-              <span class="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium" :class="issueBadgeClass(item)">
+            <td>
+              <span class="badge" :class="issueBadgeClass(item)">
                 <span class="font-mono">{{ item.severity }}</span>
                 <span>{{ t('admin.channels.health.issueTypes.' + item.issue_type) }}</span>
               </span>
             </td>
-            <td class="max-w-xs px-3 py-2.5 text-gray-600 dark:text-dark-300">{{ item.detail }}</td>
-            <td class="px-3 py-2.5 text-right">
+            <td class="max-w-xs text-xs text-gray-600 dark:text-dark-300">{{ item.detail }}</td>
+            <td class="text-right">
               <button
                 v-if="item.channel_id"
                 type="button"
@@ -238,6 +259,7 @@ import { useAppStore } from '@/stores/app'
 import { extractApiErrorMessage } from '@/utils/apiError'
 import VsveLayerCard from '@/components/console/VsveLayerCard.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
+import InlineErrorRetry from '@/components/common/InlineErrorRetry.vue'
 import Icon from '@/components/icons/Icon.vue'
 
 const emit = defineEmits<{
@@ -261,12 +283,6 @@ const actionableAnomalies = computed(() =>
 const actionableAnomalyCount = computed(() => actionableAnomalies.value.length)
 const priceChangeCount = computed(() => health.value?.price_changes?.length ?? 0)
 
-const hasCriticalAnomaly = computed(() => {
-  const s = health.value?.summary
-  if (!s) return false
-  return s.missing_pricing_models > 0 || s.cost_inverted_models > 0 || s.invalid_pricing_models > 0
-})
-
 const statusBadgeText = computed(() => {
   const sh = health.value?.sync_health
   if (!sh) return ''
@@ -281,14 +297,10 @@ const statusBadgeText = computed(() => {
 
 const statusBadgeClass = computed(() => {
   const sh = health.value?.sync_health
-  if (!sh) return ''
-  if (sh.consecutive_sync_failures > 0) {
-    return 'border-red-200 bg-red-50 text-red-700 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300'
-  }
-  if (sh.weekly_audit_overdue) {
-    return 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-300'
-  }
-  return 'border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] text-gray-700 dark:text-gray-200'
+  if (!sh) return 'badge-gray'
+  if (sh.consecutive_sync_failures > 0) return 'badge-danger'
+  if (sh.weekly_audit_overdue) return 'badge-warning'
+  return 'badge-gray'
 })
 
 const statusDotClass = computed(() => {
@@ -299,71 +311,77 @@ const statusDotClass = computed(() => {
   return 'bg-emerald-500'
 })
 
-const metricCells = computed(() => {
+interface PricingMetricCell {
+  key: string
+  label: string
+  value: number
+  toneClass: string
+  dot?: string
+  onClick?: () => void
+}
+
+const metricCells = computed<PricingMetricCell[]>(() => {
   const s = health.value?.summary
   if (!s) return []
+  const missingTotal = s.missing_pricing_models + s.invalid_pricing_models
   return [
     {
       key: 'discovered',
       label: t('admin.channels.health.discovered'),
       value: s.discovered_models,
-      toneClass: 'text-gray-950 dark:text-white',
+      toneClass: 'text-gray-950 dark:text-white'
     },
     {
       key: 'healthy',
       label: t('admin.channels.health.healthy'),
       value: s.healthy_models,
-      toneClass: 'text-emerald-600 dark:text-emerald-400',
+      toneClass: 'text-gray-950 dark:text-white',
+      dot: s.healthy_models > 0 ? 'bg-emerald-500' : undefined
     },
     {
       key: 'missing',
       label: t('admin.channels.health.missing'),
-      value: s.missing_pricing_models + s.invalid_pricing_models,
-      toneClass: s.missing_pricing_models + s.invalid_pricing_models > 0
-        ? 'text-red-600 dark:text-red-400'
-        : 'text-gray-950 dark:text-white',
+      value: missingTotal,
+      toneClass: missingTotal > 0 ? 'text-red-600 dark:text-red-400' : 'text-gray-950 dark:text-white',
+      dot: missingTotal > 0 ? 'bg-red-500' : undefined,
+      onClick: missingTotal > 0 ? () => { showAnomalyDialog.value = true } : undefined
     },
     {
       key: 'increased',
       label: t('admin.channels.health.priceIncreased'),
       value: s.price_increased_models,
-      toneClass: s.price_increased_models > 0
-        ? 'text-amber-600 dark:text-amber-400'
-        : 'text-gray-950 dark:text-white',
+      toneClass: s.price_increased_models > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-gray-950 dark:text-white',
+      dot: s.price_increased_models > 0 ? 'bg-amber-500' : undefined,
+      onClick: s.price_increased_models > 0 ? () => { showDiffDialog.value = true } : undefined
     },
     {
       key: 'expired',
       label: t('admin.channels.health.expired'),
       value: s.expired_pricing_models,
-      toneClass: s.expired_pricing_models > 0
-        ? 'text-amber-600 dark:text-amber-400'
-        : 'text-gray-950 dark:text-white',
+      toneClass: s.expired_pricing_models > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-gray-950 dark:text-white',
+      dot: s.expired_pricing_models > 0 ? 'bg-amber-500' : undefined
     },
     {
       key: 'inverted',
       label: t('admin.channels.health.costInverted'),
       value: s.cost_inverted_models,
-      toneClass: s.cost_inverted_models > 0
-        ? 'text-red-600 dark:text-red-400'
-        : 'text-gray-950 dark:text-white',
+      toneClass: s.cost_inverted_models > 0 ? 'text-red-600 dark:text-red-400' : 'text-gray-950 dark:text-white',
+      dot: s.cost_inverted_models > 0 ? 'bg-red-500' : undefined,
+      onClick: s.cost_inverted_models > 0 ? () => { showAnomalyDialog.value = true } : undefined
     },
     {
       key: 'disabled',
       label: t('admin.channels.health.disabled'),
       value: s.disabled_models,
-      toneClass: 'text-gray-500 dark:text-dark-400',
-    },
+      toneClass: 'text-gray-500 dark:text-dark-400'
+    }
   ]
 })
 
 function issueBadgeClass(item: PricingHealthAnomaly): string {
-  if (item.severity === 'P0') {
-    return 'bg-red-50 text-red-700 dark:bg-red-900/30 dark:text-red-300'
-  }
-  if (item.severity === 'P1') {
-    return 'bg-amber-50 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300'
-  }
-  return 'bg-gray-100 text-gray-700 dark:bg-dark-700 dark:text-gray-300'
+  if (item.severity === 'P0') return 'badge-danger'
+  if (item.severity === 'P1') return 'badge-warning'
+  return 'badge-gray'
 }
 
 function formatDateShort(iso?: string | null): string {
@@ -402,13 +420,13 @@ async function handleAuditNow() {
     } else if (res.audit_result.price_increase_count > 0) {
       appStore.showSuccess(
         t('admin.channels.health.auditSuccessWithIncrease', {
-          count: res.audit_result.price_increase_count,
+          count: res.audit_result.price_increase_count
         })
       )
     } else {
       appStore.showSuccess(
         t('admin.channels.health.auditSuccess', {
-          count: res.audit_result.model_count,
+          count: res.audit_result.model_count
         })
       )
     }

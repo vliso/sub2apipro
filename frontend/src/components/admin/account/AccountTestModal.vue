@@ -173,19 +173,19 @@
       <!-- Opt-in Cache-Hit Probe Toggle (Text modes only) -->
       <div
         v-if="supportsCacheProbe"
-        class="rounded-xl border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)]/60 px-3.5 py-2.5"
+        class="rounded-lg border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)]/60 px-3.5 py-2.5"
       >
-        <label class="flex cursor-pointer items-center gap-2 text-xs font-medium text-gray-800 dark:text-gray-200">
+        <label class="flex cursor-pointer items-center gap-2 text-xs font-medium text-gray-900 dark:text-gray-100">
           <input
             v-model="cacheProbeEnabled"
             type="checkbox"
             :disabled="status === 'connecting'"
             data-testid="account-test-cache-probe-toggle"
-            class="h-3.5 w-3.5 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+            class="h-3.5 w-3.5 rounded border-gray-300 text-gray-900 focus:ring-gray-900/20 dark:border-dark-600 dark:bg-dark-800"
           />
           <span>{{ t('admin.accounts.cacheProbeLabel') }}</span>
         </label>
-        <p class="mt-1 pl-5 text-[11px] text-gray-500 dark:text-dark-400">
+        <p class="mt-1 pl-5 text-[11px] leading-relaxed text-gray-500 dark:text-dark-400">
           {{ t('admin.accounts.cacheProbeWarning') }}
         </p>
       </div>
@@ -326,28 +326,43 @@
       <!-- Live Measured Latency Metrics (TTFT / Total / Cache Probe Delta) -->
       <div
         v-if="measuredTtftMs !== null || measuredDurationMs !== null || cacheProbeRound2TtftMs !== null"
-        class="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)]/50 px-3.5 py-2 text-xs"
+        class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)]/60 px-3.5 py-2 text-xs"
         data-testid="account-test-latency-strip"
       >
-        <span v-if="measuredTtftMs !== null" class="inline-flex items-center gap-1 font-mono text-gray-800 dark:text-gray-200">
-          <span class="text-gray-500 dark:text-dark-400">{{ t('admin.accounts.testLatencyTtft') }}:</span>
-          <strong>{{ Math.round(measuredTtftMs) }}ms</strong>
-        </span>
-        <span v-if="measuredDurationMs !== null" class="inline-flex items-center gap-1 font-mono text-gray-800 dark:text-gray-200">
-          <span class="text-gray-500 dark:text-dark-400">{{ t('admin.accounts.testLatencyTotal') }}:</span>
-          <strong>{{ Math.round(measuredDurationMs) }}ms</strong>
-        </span>
-        <span
+        <div class="flex flex-wrap items-center gap-4">
+          <span v-if="measuredTtftMs !== null" class="inline-flex items-center gap-1.5">
+            <span class="text-gray-500 dark:text-dark-400">{{ t('admin.accounts.testLatencyTtft') }}</span>
+            <strong class="vsve-mono-num font-mono font-semibold text-gray-950 dark:text-white">{{ Math.round(measuredTtftMs) }}ms</strong>
+          </span>
+          <span
+            v-if="measuredTtftMs !== null && measuredDurationMs !== null"
+            class="h-3 w-px bg-[var(--vsve-kumo-hairline)]"
+          />
+          <span v-if="measuredDurationMs !== null" class="inline-flex items-center gap-1.5">
+            <span class="text-gray-500 dark:text-dark-400">{{ t('admin.accounts.testLatencyTotal') }}</span>
+            <strong class="vsve-mono-num font-mono font-semibold text-gray-950 dark:text-white">{{ Math.round(measuredDurationMs) }}ms</strong>
+          </span>
+        </div>
+        <div
           v-if="cacheProbeRound1TtftMs !== null && cacheProbeRound2TtftMs !== null"
-          class="inline-flex items-center rounded bg-[var(--vsve-kumo-recessed)] px-2 py-0.5 font-mono text-[11px] text-gray-800 dark:text-gray-200"
+          class="flex items-center gap-1.5"
         >
-          {{
-            t('admin.accounts.cacheProbeSummary', {
-              r1: `${Math.round(cacheProbeRound1TtftMs)}ms`,
-              r2: `${Math.round(cacheProbeRound2TtftMs)}ms`
-            })
-          }}
-        </span>
+          <span class="badge badge-gray vsve-mono-num font-mono text-[11px]">
+            {{
+              t('admin.accounts.cacheProbeSummary', {
+                r1: `${Math.round(cacheProbeRound1TtftMs)}ms`,
+                r2: `${Math.round(cacheProbeRound2TtftMs)}ms`
+              })
+            }}
+          </span>
+          <span
+            v-if="cacheProbeDeltaPct !== null"
+            class="badge vsve-mono-num font-mono text-[11px]"
+            :class="cacheProbeDeltaPct <= -15 ? 'badge-success' : 'badge-gray'"
+          >
+            {{ cacheProbeDeltaPct > 0 ? `+${cacheProbeDeltaPct}%` : `${cacheProbeDeltaPct}%` }}
+          </span>
+        </div>
       </div>
 
       <!-- Test Info -->
@@ -834,6 +849,17 @@ const supportsCacheProbe = computed(() => {
   if (supportsImageTest.value) return false
   if (isGrokAccount.value && grokTestMode.value !== 'text') return false
   return true
+})
+
+const cacheProbeDeltaPct = computed<number | null>(() => {
+  if (
+    cacheProbeRound1TtftMs.value === null ||
+    cacheProbeRound2TtftMs.value === null ||
+    cacheProbeRound1TtftMs.value <= 0
+  ) {
+    return null
+  }
+  return Math.round(((cacheProbeRound2TtftMs.value - cacheProbeRound1TtftMs.value) / cacheProbeRound1TtftMs.value) * 100)
 })
 
 const resetState = () => {

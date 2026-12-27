@@ -9,7 +9,7 @@
     <button
       v-if="text"
       type="button"
-      class="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded text-gray-400 opacity-0 transition-opacity hover:bg-[var(--vsve-kumo-recessed)] hover:text-gray-700 focus:opacity-100 group-hover/copy:opacity-100 dark:text-dark-400 dark:hover:text-gray-200"
+      class="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded text-gray-400 opacity-60 transition-opacity hover:bg-[var(--vsve-kumo-recessed)] hover:text-gray-700 focus:opacity-100 sm:opacity-0 sm:group-hover/copy:opacity-100 dark:text-dark-400 dark:hover:text-gray-200"
       :aria-label="copied ? copiedLabel : copyLabel"
       :title="copied ? copiedLabel : copyLabel"
       data-testid="copyable-text-btn"

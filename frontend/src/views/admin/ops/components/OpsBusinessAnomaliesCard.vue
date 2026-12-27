@@ -2,7 +2,6 @@
   <VsveLayerCard
     :title="t('admin.ops.businessAnomalies.title')"
     :description="t('admin.ops.businessAnomalies.subtitle')"
-    :danger="hasP0"
     body-class="p-0"
   >
     <template #icon>
@@ -12,10 +11,10 @@
     <template #header-extra>
       <span
         v-if="data"
-        class="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium"
+        class="badge"
         :class="summaryBadgeClass"
       >
-        <span class="h-1.5 w-1.5 rounded-full" :class="summaryDotClass" />
+        <span class="h-1.5 w-1.5 shrink-0 rounded-full" :class="summaryDotClass" />
         {{
           hasAnyActive
             ? t('admin.ops.businessAnomalies.activeCount', { p0: data.p0_count, p1: data.p1_count })
@@ -24,61 +23,63 @@
       </span>
       <button
         type="button"
-        class="btn btn-secondary btn-xs"
+        class="btn btn-secondary btn-sm h-8"
         :disabled="loading"
         data-testid="ops-business-anomalies-refresh"
         @click="fetchAnomalies"
       >
-        <Icon name="refresh" size="xs" class="mr-1" :class="loading ? 'animate-spin' : ''" />
-        {{ t('admin.ops.businessAnomalies.refresh') }}
+        <Icon name="refresh" size="xs" :class="loading ? 'animate-spin' : ''" />
+        <span>{{ t('admin.ops.businessAnomalies.refresh') }}</span>
       </button>
     </template>
 
     <!-- Skeleton -->
-    <div v-if="loading && !data" class="grid grid-cols-1 gap-px bg-[var(--vsve-kumo-hairline)] md:grid-cols-2">
-      <div v-for="idx in 6" :key="idx" class="h-16 animate-pulse bg-[var(--vsve-kumo-base)] px-5 py-3.5" />
+    <div v-if="loading && !data" class="grid grid-cols-1 gap-px bg-[var(--vsve-kumo-hairline)] lg:grid-cols-2">
+      <div v-for="idx in 6" :key="idx" class="h-[72px] animate-pulse bg-[var(--vsve-kumo-base)] px-5 py-3.5" />
     </div>
 
     <!-- Error + Retry -->
-    <div
-      v-else-if="loadError && !data"
-      class="flex flex-wrap items-center justify-between gap-3 px-5 py-4 text-xs text-red-600 dark:text-red-400"
-    >
-      <span>{{ loadError }}</span>
-      <button type="button" class="btn btn-secondary btn-xs" @click="fetchAnomalies">
-        {{ t('admin.ops.businessAnomalies.retry') }}
-      </button>
+    <div v-else-if="loadError && !data" class="p-4 sm:px-5">
+      <InlineErrorRetry
+        :message="loadError"
+        :retry-label="t('admin.ops.businessAnomalies.retry')"
+        @retry="fetchAnomalies"
+      />
     </div>
 
-    <!-- 2-Column Clean List -->
+    <!-- 2-Column Single-Layer Hairline List -->
     <div
       v-else-if="data"
       class="grid grid-cols-1 gap-px bg-[var(--vsve-kumo-hairline)] lg:grid-cols-2"
     >
       <div
-        v-for="item in data.items"
+        v-for="item in sortedItems"
         :key="item.code"
-        class="flex items-start justify-between gap-3 bg-[var(--vsve-kumo-base)] px-4 py-3.5 transition-colors hover:bg-[var(--vsve-kumo-elevated)]/50 sm:px-5"
+        class="flex items-center justify-between gap-4 bg-[var(--vsve-kumo-base)] px-4 py-3.5 transition-colors hover:bg-[var(--vsve-kumo-elevated)]/55 sm:px-5"
+        :class="itemAccentClass(item)"
         :data-testid="`ops-business-anomaly-${item.code}`"
       >
         <div class="min-w-0 flex-1">
           <div class="flex flex-wrap items-center gap-2">
             <span
-              class="inline-flex h-2 w-2 shrink-0 rounded-full"
+              class="inline-block h-1.5 w-1.5 shrink-0 rounded-full"
               :class="itemDotClass(item)"
             />
             <span
-              class="inline-flex rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold"
+              class="badge px-1.5 py-0 font-mono text-[10px] leading-4"
               :class="severityChipClass(item)"
             >
               {{ item.severity }}
             </span>
-            <span class="text-xs font-semibold text-gray-900 dark:text-white">
+            <span
+              class="text-[13px] font-medium"
+              :class="item.active ? 'text-gray-950 dark:text-white' : 'text-gray-600 dark:text-dark-300'"
+            >
               {{ itemTitle(item.code) }}
             </span>
             <span
               v-if="item.active && item.count > 0"
-              class="rounded bg-[var(--vsve-kumo-recessed)] px-1.5 py-0.5 font-mono text-[11px] font-medium text-gray-800 dark:text-gray-200"
+              class="vsve-mono-num rounded-md bg-[var(--vsve-kumo-recessed)] px-1.5 py-0.5 font-mono text-[11px] font-semibold leading-none text-gray-900 dark:text-white"
             >
               {{ item.count }}
             </span>
@@ -88,22 +89,30 @@
             >
               {{ t('admin.ops.businessAnomalies.statusNormal') }}
             </span>
+            <HelpTooltip
+              v-if="basisLabel(item.basis_note)"
+              :content="basisLabel(item.basis_note)"
+              width-class="w-60"
+            />
           </div>
-          <p class="mt-1 text-xs text-gray-600 dark:text-dark-300">
+          <p
+            class="mt-1 truncate text-xs"
+            :class="item.active ? 'text-gray-700 dark:text-dark-200' : 'text-gray-400 dark:text-dark-400'"
+            :title="item.detail"
+          >
             {{ item.detail }}
-          </p>
-          <p v-if="basisLabel(item.basis_note)" class="mt-0.5 text-[11px] text-gray-400 dark:text-dark-400">
-            {{ basisLabel(item.basis_note) }}
           </p>
         </div>
 
         <button
           type="button"
-          class="btn btn-secondary btn-xs shrink-0"
+          class="btn btn-xs shrink-0"
+          :class="item.active ? 'btn-secondary' : 'btn-ghost'"
           :data-testid="`ops-business-anomaly-go-${item.code}`"
           @click="handleDrilldown(item)"
         >
-          {{ t('admin.ops.businessAnomalies.drilldown') }}
+          <span>{{ t('admin.ops.businessAnomalies.drilldown') }}</span>
+          <Icon name="chevronRight" size="xs" />
         </button>
       </div>
     </div>
@@ -121,6 +130,8 @@ import {
 } from '@/api/admin/ops'
 import { extractApiErrorMessage } from '@/utils/apiError'
 import VsveLayerCard from '@/components/console/VsveLayerCard.vue'
+import HelpTooltip from '@/components/common/HelpTooltip.vue'
+import InlineErrorRetry from '@/components/common/InlineErrorRetry.vue'
 import Icon from '@/components/icons/Icon.vue'
 
 const props = withDefaults(
@@ -143,14 +154,20 @@ let abortController: AbortController | null = null
 const hasP0 = computed(() => (data.value?.p0_count ?? 0) > 0)
 const hasAnyActive = computed(() => (data.value?.p0_count ?? 0) + (data.value?.p1_count ?? 0) > 0)
 
+// Active anomalies surface first while keeping P0 ahead of P1
+const sortedItems = computed(() => {
+  const list = data.value?.items ?? []
+  return [...list].sort((a, b) => {
+    if (a.active !== b.active) return a.active ? -1 : 1
+    if (a.severity !== b.severity) return a.severity === 'P0' ? -1 : 1
+    return 0
+  })
+})
+
 const summaryBadgeClass = computed(() => {
-  if (hasP0.value) {
-    return 'border-red-200 bg-red-50 text-red-700 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300'
-  }
-  if (hasAnyActive.value) {
-    return 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-300'
-  }
-  return 'border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] text-gray-700 dark:text-gray-200'
+  if (hasP0.value) return 'badge-danger'
+  if (hasAnyActive.value) return 'badge-warning'
+  return 'badge-gray'
 })
 
 const summaryDotClass = computed(() => {
@@ -159,18 +176,21 @@ const summaryDotClass = computed(() => {
   return 'bg-emerald-500'
 })
 
+function itemAccentClass(item: OpsBusinessAnomaly): string {
+  if (!item.active) return ''
+  return item.severity === 'P0'
+    ? 'border-l-2 border-l-red-500'
+    : 'border-l-2 border-l-amber-500'
+}
+
 function itemDotClass(item: OpsBusinessAnomaly): string {
   if (!item.active) return 'bg-emerald-500'
   return item.severity === 'P0' ? 'bg-red-500' : 'bg-amber-500'
 }
 
 function severityChipClass(item: OpsBusinessAnomaly): string {
-  if (!item.active) {
-    return 'bg-[var(--vsve-kumo-recessed)] text-gray-500 dark:text-dark-400'
-  }
-  return item.severity === 'P0'
-    ? 'bg-red-50 text-red-700 dark:bg-red-900/30 dark:text-red-300'
-    : 'bg-amber-50 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300'
+  if (!item.active) return 'badge-gray'
+  return item.severity === 'P0' ? 'badge-danger' : 'badge-warning'
 }
 
 function itemTitle(code: string): string {

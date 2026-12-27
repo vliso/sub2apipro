@@ -154,8 +154,11 @@ go run github.com/google/wire/cmd/wire ./cmd/server
    - 站内变动清理必须指定 `mode`。按天清理使用 `before` 和 1～3650 的 `before_days`。不限定分组和类型的全量清理需要 `mode=all` 和 `confirm_all=true`。请求体与查询参数只能选用一种，基线重置另行指定。
 5. **后台排序 API 约定**
    - 账号列表排序走 `PUT /api/v1/admin/accounts/sort-order`（维护 `accounts.sort_order`，严禁修改不可变主键 `accounts.id`）；分组、用户、渠道、代理列表统一走 `PUT /api/v1/admin/{groups|users|channels|proxies}/display-order`。不要重新引入已删除的 `PUT /api/v1/admin/groups/sort-order` 或分组独立排序弹窗。
-6. **视觉与风格红线**
+6. **视觉与风格红线（VSVE Kumo 极简单色体系）**
    - 保持 VSVE 极简黑白 + 苹果毛玻璃审美，避免彩虹渐变和过重阴影；所有视觉特效必须本地原生实现，不得引入第三方外部脚本或在线动画 CDN。
+   - **单层 1px 细线，禁止双层套娃边框**：控制台面板统一复用 `VsveLayerCard` / `VsveMetricStrip` 与 `--vsve-kumo-base` / `--vsve-kumo-elevated` / `--vsve-kumo-hairline` 令牌；卡片内嵌指标网格须使用 `body-class="p-0"` + `gap-px bg-[var(--vsve-kumo-hairline)]` 与外框无缝贴合，不在卡片内部再套带内边距的圆角边框。
+   - **整卡禁染红与语义色克制**：`VsveLayerCard` 的 `danger` 仅用于不可逆危险操作区（如删除账号/清空数据）；高频查看的健康检查、经营分析与监控面板始终保持单色表面，仅在异常数值、状态点（dot）或 `.badge-*` 上克制点缀红/琥珀/绿。
+   - **按钮、徽章与数字规范**：按钮统一使用 `.btn` + `.btn-xs` / `.btn-sm` / `.btn-md`（`.btn` 自带 `gap-2`、`.btn-xs` 自带 `gap-1.5`，按钮内图标勿再叠加 `mr-*`）；徽章统一使用 `.badge` + `.badge-primary/success/warning/danger/gray`；数据指标统一 `.vsve-mono-num font-mono tracking-tight`；可点击指标格子须配轻量化 `chevronRight` 提示可下钻。
    - 门户页保持平滑极细实线分割，不要重新引入 `border-dashed` 锯齿虚线或外框小方框锚点。
 7. **支付与测试兼容性**
    - 修改 `PaymentView.vue`、`SettingsView.vue`、`KeysView.vue`、`ProfileInfoCard.vue` 等核心页面后，务必执行 `make test-frontend-critical` 确认全部关键测试通过。

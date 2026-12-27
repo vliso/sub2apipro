@@ -495,13 +495,8 @@ func extractChannelTokenRates(p *service.ChannelModelPricing) (inRate, outRate f
 
 func isRateInvertedAgainstPtrs(inPrice, outPrice float64, refIn, refOut *float64) (bool, *float64, *float64) {
 	const eps = 1e-15
-	inverted := false
-	if refIn != nil && *refIn > 0 && inPrice+eps < *refIn {
-		inverted = true
-	}
-	if refOut != nil && *refOut > 0 && outPrice+eps < *refOut {
-		inverted = true
-	}
+	inverted := (refIn != nil && *refIn > 0 && inPrice+eps < *refIn) ||
+		(refOut != nil && *refOut > 0 && outPrice+eps < *refOut)
 	return inverted, refIn, refOut
 }
 

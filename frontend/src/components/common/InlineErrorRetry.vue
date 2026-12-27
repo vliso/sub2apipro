@@ -15,8 +15,8 @@
       data-testid="inline-error-retry-btn"
       @click="emit('retry')"
     >
-      <Icon v-if="retrying" name="refresh" size="xs" class="mr-1 animate-spin" />
-      {{ retryLabel || t('common.refresh') }}
+      <Icon v-if="retrying" name="refresh" size="xs" class="animate-spin" />
+      <span>{{ retryLabel || t('common.refresh') }}</span>
     </button>
   </div>
 </template>
