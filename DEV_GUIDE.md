@@ -182,6 +182,8 @@ go run github.com/google/wire/cmd/wire ./cmd/server
 
 新增模型、别名、服务档位、供应池和供应商调价立即触发专项复核。开发改动须同步检查模型发现、计费名、分组/渠道价、价格目录、覆盖文件、内置价与实际扣费，补充缺价拒绝和正确金额回归。禁止将自动下载成功、文件哈希相同或测试仅返回成功作为核价结论。
 
+定价目录与 `pricing.override_file` 均支持 `alias_of` 链式继承目标模型价卡及策略（如 DeepSeek 峰谷倍率）。配置项 `pricing.unpriced_fallback_*`（默认开启 `$3/$15/$0.30/$3.75` per 1M）仅作为**记账阶段**防静默 `$0` 漏收的保守兜底，严禁将其接入 `GetModelPricing` / `HasIdentifiedTokenPricing` / `BillingAdmissionService` 或后台「模型定价健康检查」，确保前置准入拦截与缺价告警保持严格 fail-closed。
+
 ## 五、提交、推送与发布规范（强制执行独立 SOP）
 
 > **完整标准流程见独立文档：[推送与发布标准操作流程（SOP）](./docs/PUSH_AND_RELEASE_SOP.md)**。无论人工操作还是 AI 协助，每次推送均须严格按 `Stage 0` ～ `Stage 6` 顺序执行，核心要点如下：

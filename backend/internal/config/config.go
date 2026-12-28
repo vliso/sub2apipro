@@ -788,6 +788,12 @@ type PricingConfig struct {
 	StrictHashVerify bool `mapstructure:"strict_hash_verify"`
 	// 每周全量核价周期（小时，默认 168 小时 = 7 天）
 	WeeklyAuditIntervalHours int `mapstructure:"weekly_audit_interval_hours"`
+	// 未定价模型保守保底计费兜底（仅作用于记账阶段，不绕过前置准入拦截与健康巡检告警）
+	UnpricedFallbackEnabled                 bool    `mapstructure:"unpriced_fallback_enabled"`
+	UnpricedFallbackInputPerMillion         float64 `mapstructure:"unpriced_fallback_input_per_million"`
+	UnpricedFallbackOutputPerMillion        float64 `mapstructure:"unpriced_fallback_output_per_million"`
+	UnpricedFallbackCacheReadPerMillion     float64 `mapstructure:"unpriced_fallback_cache_read_per_million"`
+	UnpricedFallbackCacheCreationPerMillion float64 `mapstructure:"unpriced_fallback_cache_creation_per_million"`
 }
 
 type ServerConfig struct {
@@ -2534,6 +2540,11 @@ func setDefaults() {
 	viper.SetDefault("pricing.hash_check_interval_minutes", 10)
 	viper.SetDefault("pricing.strict_hash_verify", true)
 	viper.SetDefault("pricing.weekly_audit_interval_hours", 168)
+	viper.SetDefault("pricing.unpriced_fallback_enabled", true)
+	viper.SetDefault("pricing.unpriced_fallback_input_per_million", 3.0)
+	viper.SetDefault("pricing.unpriced_fallback_output_per_million", 15.0)
+	viper.SetDefault("pricing.unpriced_fallback_cache_read_per_million", 0.3)
+	viper.SetDefault("pricing.unpriced_fallback_cache_creation_per_million", 3.75)
 
 	// 本地进程插件。插件必须由管理员手动上传，项目默认不携带任何插件能力。
 	viper.SetDefault("plugins.data_dir", "")
@@ -3333,6 +3344,26 @@ func (c *Config) Validate() error {
 		c.Billing.InflightReservation.MaxOutputTokens < 0 || c.Billing.InflightReservation.MaxInputTokens < 0 ||
 		c.Billing.InflightReservation.MaxReservationUSD < 0 {
 		return fmt.Errorf("billing.inflight_reservation values must be non-negative")
+	}
+	for _, field := range []struct {
+		name string
+		val  float64
+	}{
+		{"pricing.unpriced_fallback_input_per_million", c.Pricing.UnpricedFallbackInputPerMillion},
+		{"pricing.unpriced_fallback_output_per_million", c.Pricing.UnpricedFallbackOutputPerMillion},
+		{"pricing.unpriced_fallback_cache_read_per_million", c.Pricing.UnpricedFallbackCacheReadPerMillion},
+		{"pricing.unpriced_fallback_cache_creation_per_million", c.Pricing.UnpricedFallbackCacheCreationPerMillion},
+	} {
+		if field.val < 0 || math.IsNaN(field.val) || math.IsInf(field.val, 0) {
+			return fmt.Errorf("%s must be non-negative and finite", field.name)
+		}
+	}
+	if c.Pricing.UnpricedFallbackEnabled &&
+		c.Pricing.UnpricedFallbackInputPerMillion == 0 &&
+		c.Pricing.UnpricedFallbackOutputPerMillion == 0 &&
+		c.Pricing.UnpricedFallbackCacheReadPerMillion == 0 &&
+		c.Pricing.UnpricedFallbackCacheCreationPerMillion == 0 {
+		return fmt.Errorf("pricing.unpriced_fallback_*_per_million must have at least one positive rate when pricing.unpriced_fallback_enabled=true")
 	}
 	if c.Database.MaxOpenConns <= 0 {
 		return fmt.Errorf("database.max_open_conns must be positive")

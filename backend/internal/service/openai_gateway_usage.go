@@ -375,25 +375,49 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		modelLongContextExempt,
 		pricingAt,
 	)
+	usedUnpricedFallback := false
 	if err != nil {
 		if !isUsagePricingUnavailableError(err) {
 			return err
 		}
-		// 定价缺失回到既有的全平台 fail-open 设计：零成本落账 + Warn 告警。
-		// ollama_cloud 的请求期拒绝已前移到上游 I/O 之前的定价预检（见
-		// openai_gateway_ollama_cloud_pricing_preflight.go）；记账阶段拒绝会在
-		// 上游已调用、响应已写给客户端之后连 usage 记录一起丢掉，比零成本记录
-		// 更难发现，故不再在此拒绝——本告警是「预检漏放」的观测依据。
-		logger.L().With(
-			zap.String("component", "service.openai_gateway"),
-			zap.Strings("billing_models", billingModels),
-			zap.String("requested_model", input.OriginalModel),
-			zap.String("mapped_model", input.ChannelMappedModel),
-			zap.String("upstream_model", result.UpstreamModel),
-			zap.Int64("api_key_id", apiKey.ID),
-			zap.Int64("account_id", account.ID),
-		).Warn("openai_usage.pricing_missing_record_zero_cost", zap.Error(err))
-		cost = &CostBreakdown{BillingMode: string(BillingModeToken)}
+		// 定价缺失时若启用了未定价模型保守保底费率，则按兜底费率落账（保留多轮 service_tier、
+		// 独立图片 token 倍率与 SearchCount 附加费）并打 Warn，防止已放行并完成上游推理的请求
+		// 静默记为 $0；未启用或零 token 时回到既有的零成本落账 + Warn 告警。
+		if fallbackCost, ok := s.calculateOpenAIUnpricedFallbackCost(
+			ctx,
+			result,
+			apiKey,
+			multiplier,
+			imageMultiplier,
+			baseMultiplier,
+			tokens,
+			serviceTier,
+		); ok {
+			usedUnpricedFallback = true
+			logger.L().With(
+				zap.String("component", "service.openai_gateway"),
+				zap.Strings("billing_models", billingModels),
+				zap.String("requested_model", input.OriginalModel),
+				zap.String("mapped_model", input.ChannelMappedModel),
+				zap.String("upstream_model", result.UpstreamModel),
+				zap.Int64("api_key_id", apiKey.ID),
+				zap.Int64("account_id", account.ID),
+				zap.Float64("fallback_total_cost", fallbackCost.TotalCost),
+				zap.Float64("fallback_actual_cost", fallbackCost.ActualCost),
+			).Warn("openai_usage.pricing_missing_applied_unpriced_fallback", zap.Error(err))
+			cost = fallbackCost
+		} else {
+			logger.L().With(
+				zap.String("component", "service.openai_gateway"),
+				zap.Strings("billing_models", billingModels),
+				zap.String("requested_model", input.OriginalModel),
+				zap.String("mapped_model", input.ChannelMappedModel),
+				zap.String("upstream_model", result.UpstreamModel),
+				zap.Int64("api_key_id", apiKey.ID),
+				zap.Int64("account_id", account.ID),
+			).Warn("openai_usage.pricing_missing_record_zero_cost", zap.Error(err))
+			cost = &CostBreakdown{BillingMode: string(BillingModeToken)}
+		}
 	}
 	// response_model：按上游成功响应自报的模型计费（渠道显式开启才生效）。
 	// 采纳条件见 responseModelBillingDeclaration + hasIdentifiedOpenAIResponsePricing
@@ -417,11 +441,17 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 			// 内部做渠道定价判断时使用的模型，且"首候选有渠道价"必然意味着首候选就是实际
 			// 定价基准（有渠道价就一定能算出价，循环不会落到后续候选）。
 			baselineChannelPriced := s.resolveOpenAIChannelPricing(ctx, baselineBillingModel, apiKey) != nil
-			if responseErr == nil && responseModelBillingAdoptable(cost, responseCost, baselineChannelPriced, responseChannelPriced) {
+			adoptResponseCost := responseErr == nil && responseModelBillingAdoptable(cost, responseCost, baselineChannelPriced, responseChannelPriced)
+			if !adoptResponseCost && responseErr == nil && usedUnpricedFallback &&
+				responseCost != nil && !responseCost.FallbackPricingApplied && responseCost.TotalCost > 0 {
+				adoptResponseCost = true
+			}
+			if adoptResponseCost {
 				logResponseModelBillingApplied("service.openai_gateway", account, result.RequestID,
 					baselineBillingModel, responseModel, cost, responseCost)
 				billingModels = responseModels
 				cost = responseCost
+				usedUnpricedFallback = false
 			}
 		}
 	}
@@ -448,10 +478,23 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		if standardErr != nil && !isUsagePricingUnavailableError(standardErr) {
 			return standardErr
 		}
-		// Missing pricing already fell back to a zero-cost log above; keep that
-		// usage row instead of dropping it on the Standard re-evaluation.
+		// Missing pricing already fell back above; keep that usage row instead of
+		// dropping it on the Standard re-evaluation.
 		if standardErr == nil && cost != nil && standardCost != nil {
 			cost.ActualCost = standardCost.ActualCost
+		} else if usedUnpricedFallback && standardErr != nil && cost != nil {
+			if stdFallback, ok := s.calculateOpenAIUnpricedFallbackCost(
+				withCapOpenAIFastTurnTierToStandard(ctx),
+				result,
+				apiKey,
+				multiplier,
+				imageMultiplier,
+				baseMultiplier,
+				tokens,
+				serviceTier,
+			); ok {
+				cost.ActualCost = stdFallback.ActualCost
+			}
 		}
 	}
 
@@ -827,6 +870,78 @@ func (s *OpenAIGatewayService) calculateOpenAIRecordUsageCost(
 	tokenCost.TotalCost += searchCost.TotalCost
 	tokenCost.ActualCost += searchCost.ActualCost
 	return tokenCost, nil
+}
+
+// calculateOpenAIUnpricedFallbackCost 在 OpenAI 网关记账阶段模型无任何定价时按保守保底费率计费，
+// 同时完整保留多轮 TurnUsages 独立 service_tier、Free Fast 标准档上限、图片 token 独立倍率以及
+// SearchCount 附加费，避免与正常计费路径产生语义漂移。
+func (s *OpenAIGatewayService) calculateOpenAIUnpricedFallbackCost(
+	ctx context.Context,
+	result *OpenAIForwardResult,
+	apiKey *APIKey,
+	multiplier float64,
+	imageMultiplier float64,
+	webSearchMultiplier float64,
+	tokens UsageTokens,
+	serviceTier string,
+) (*CostBreakdown, bool) {
+	if s == nil || s.billingService == nil {
+		return nil, false
+	}
+	capFastToStandard := capOpenAIFastTurnTierToStandardFromContext(ctx)
+	var fallbackCost *CostBreakdown
+	if result != nil && len(result.TurnUsages) > 0 {
+		var combined CostBreakdown
+		applied := false
+		for _, turnUsage := range result.TurnUsages {
+			turnTokens := turnUsage.billingUsageTokens()
+			turnTier := resolveTurnBillingServiceTier(turnUsage, serviceTier, capFastToStandard)
+			turnCost, ok := s.billingService.CalculateUnpricedFallbackCost(turnTokens, multiplier, turnTier)
+			if !ok {
+				continue
+			}
+			applied = true
+			combined.InputCost += turnCost.InputCost
+			combined.ImageInputCost += turnCost.ImageInputCost
+			combined.OutputCost += turnCost.OutputCost
+			combined.ImageOutputCost += turnCost.ImageOutputCost
+			combined.CacheCreationCost += turnCost.CacheCreationCost
+			combined.CacheReadCost += turnCost.CacheReadCost
+			combined.TotalCost += turnCost.TotalCost
+			combined.ActualCost += turnCost.ActualCost
+		}
+		if applied && combined.TotalCost > 0 {
+			combined.BillingMode = string(BillingModeToken)
+			combined.FallbackPricingApplied = true
+			fallbackCost = &combined
+		}
+	} else {
+		effectiveTier := serviceTier
+		if capFastToStandard {
+			switch normalizeBillingServiceTier(effectiveTier) {
+			case "priority", "fast":
+				effectiveTier = ""
+			}
+		}
+		if fb, ok := s.billingService.CalculateUnpricedFallbackCost(tokens, multiplier, effectiveTier); ok {
+			fallbackCost = fb
+		}
+	}
+	if fallbackCost == nil {
+		return nil, false
+	}
+	if result != nil && result.ImageCount > 0 {
+		applyIndependentImageTokenRate(apiKey, fallbackCost, multiplier, imageMultiplier)
+	}
+	if result != nil && result.SearchCount > 0 {
+		price := groupSearchPricePer1kFromAPIKey(apiKey)
+		searchCost := s.billingService.CalculateSearchCost(result.SearchCount, price, webSearchMultiplier)
+		if searchCost != nil && (searchCost.TotalCost > 0 || searchCost.ActualCost > 0) {
+			fallbackCost.TotalCost += searchCost.TotalCost
+			fallbackCost.ActualCost += searchCost.ActualCost
+		}
+	}
+	return fallbackCost, true
 }
 
 func isGrokVideoBillingModel(model string) bool {

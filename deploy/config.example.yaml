@@ -1224,6 +1224,16 @@ pricing:
   # Weekly full pricing audit interval in hours (default: 168 = 7 days).
   # 每周全量核价周期（小时，默认 168 = 7 天）。
   weekly_audit_interval_hours: 168
+  # Conservative fallback pricing for unpriced token models at usage-recording time
+  # (USD per 1M tokens). Prevents silent $0 billing if an unpriced model completes a request
+  # without bypassing pre-upstream billing admission or pricing health alerts.
+  # 未定价模型记账阶段保守保底费率（USD / 百万 Token）：避免新模型漏配定价时静默记为 $0 造成亏损，
+  # 同时不影响出站前准入拦截与后台定价健康检查的“缺少定价”告警。
+  unpriced_fallback_enabled: true
+  unpriced_fallback_input_per_million: 3.0
+  unpriced_fallback_output_per_million: 15.0
+  unpriced_fallback_cache_read_per_million: 0.3
+  unpriced_fallback_cache_creation_per_million: 3.75
   # Update interval in hours
   # 更新间隔（小时）
   update_interval_hours: 24

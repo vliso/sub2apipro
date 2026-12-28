@@ -960,7 +960,14 @@ func (s *GatewayService) recordUsageCore(ctx context.Context, input *recordUsage
 			(!accountServesHostedModels(account) || !strings.Contains(strings.ToLower(responseModel), "claude") || responseChannelPriced) {
 			responseCost := s.calculateRecordUsageCost(ctx, result, apiKey, responseModel, multiplier, imageMultiplier, pricingAt)
 			baselineChannelPriced := s.resolveChannelPricing(ctx, billingModel, apiKey) != nil
-			if responseModelBillingAdoptable(cost, responseCost, baselineChannelPriced, responseChannelPriced) {
+			adoptResponseCost := responseModelBillingAdoptable(cost, responseCost, baselineChannelPriced, responseChannelPriced)
+			if !adoptResponseCost && cost != nil && cost.FallbackPricingApplied &&
+				responseCost != nil && !responseCost.FallbackPricingApplied && responseCost.TotalCost > 0 {
+				// 基线无定价仅走了盲猜兜底时，上游自报了确定性识别且正价的真实模型，
+				// 无论高于还是低于兜底价都应采用真实模型价（仍禁止自报免费模型归零）。
+				adoptResponseCost = true
+			}
+			if adoptResponseCost {
 				// billingModel 到此为止只是定价查表的入参，后续流程只消费 cost，
 				// 因此这里不改写它，改由日志记录实际生效的计费基准。
 				logResponseModelBillingApplied("service.gateway", account, result.RequestID, billingModel, responseModel, cost, responseCost)
@@ -1485,6 +1492,20 @@ func (s *GatewayService) calculateImageCost(
 				Resolved:        resolved,
 			})
 			if err != nil {
+				if isUsagePricingUnavailableError(err) {
+					if fallbackCost, ok := s.billingService.CalculateUnpricedFallbackCost(tokens, multiplier, optionalStringValue(result.ServiceTier)); ok {
+						logger.LegacyPrintf(
+							"service.gateway",
+							"[Billing][FALLBACK] Image token pricing missing for model=%s (reason=%s), applied conservative fallback billing (total=%.6f actual=%.6f): %v",
+							billingModel,
+							BillingAdmissionReasonModelNotPriced,
+							fallbackCost.TotalCost,
+							fallbackCost.ActualCost,
+							err,
+						)
+						return fallbackCost
+					}
+				}
 				logger.LegacyPrintf("service.gateway", "Calculate image token cost failed: %v", err)
 				return &CostBreakdown{ActualCost: 0}
 			}
@@ -1544,6 +1565,24 @@ func (s *GatewayService) calculateTokenCost(
 		Resolved:        resolved,
 	})
 	if err != nil {
+		if isUsagePricingUnavailableError(err) {
+			if fallbackCost, ok := s.billingService.CalculateUnpricedFallbackCost(tokens, multiplier, optionalStringValue(result.ServiceTier)); ok {
+				logger.LegacyPrintf(
+					"service.gateway",
+					"[Billing][FALLBACK] Pricing missing for model=%s (reason=%s), applied conservative fallback billing (in=%d out=%d cache_create=%d cache_read=%d total=%.6f actual=%.6f): %v",
+					billingModel,
+					BillingAdmissionReasonModelNotPriced,
+					tokens.InputTokens,
+					tokens.OutputTokens,
+					tokens.CacheCreationTokens,
+					tokens.CacheReadTokens,
+					fallbackCost.TotalCost,
+					fallbackCost.ActualCost,
+					err,
+				)
+				return fallbackCost
+			}
+		}
 		logger.LegacyPrintf("service.gateway", "[Billing][ALERT] Calculate cost failed (reason=%s, model=%s): %v", BillingAdmissionReasonModelNotPriced, billingModel, err)
 		return &CostBreakdown{ActualCost: 0}
 	}
