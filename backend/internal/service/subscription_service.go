@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"math/rand/v2"
@@ -219,54 +220,52 @@ func (s *SubscriptionService) AssignOrExtendSubscription(ctx context.Context, in
 }
 
 func (s *SubscriptionService) assignOrExtendSubscription(ctx context.Context, input *AssignSubscriptionInput, deferCacheInvalidation bool) (*UserSubscription, bool, error) {
-	// 检查分组是否存在且为订阅类型
+	sub, created, err := s.findOrCreateSubscription(ctx, input)
+	if err != nil {
+		return nil, false, err
+	}
+	if !created {
+		if err := s.updateExistingSubscriptionTerm(ctx, sub.ID, normalizeAssignValidityDays(input.ValidityDays), input.Notes, false); err != nil {
+			return nil, false, err
+		}
+	}
+	s.maybeInvalidateAssignmentCaches(input.UserID, input.GroupID, deferCacheInvalidation)
+	if !created {
+		sub, err = s.userSubRepo.GetByID(ctx, sub.ID)
+	}
+	return sub, !created, err
+}
+
+// findOrCreateSubscription returns created=true only for our own insert.
+// Read the winning row once on conflict so assignments can compare semantics
+// and independent purchases can extend the committed term under a row lock.
+func (s *SubscriptionService) findOrCreateSubscription(ctx context.Context, input *AssignSubscriptionInput) (*UserSubscription, bool, error) {
+	if input == nil {
+		return nil, false, ErrSubscriptionNilInput
+	}
 	group, err := s.groupRepo.GetByID(ctx, input.GroupID)
 	if err != nil {
-		return nil, false, fmt.Errorf("group not found: %w", err)
+		return nil, false, fmt.Errorf("lookup subscription group: %w", err)
 	}
 	if !group.IsSubscriptionType() {
 		return nil, false, ErrGroupNotSubscriptionType
 	}
-
-	// 查询是否已有订阅
-	existingSub, err := s.userSubRepo.GetByUserIDAndGroupID(ctx, input.UserID, input.GroupID)
-	if err != nil {
-		// 不存在记录是正常情况，其他错误需要返回
-		existingSub = nil
+	sub, err := s.userSubRepo.GetByUserIDAndGroupID(ctx, input.UserID, input.GroupID)
+	if err == nil {
+		return sub, false, nil
 	}
-
-	validityDays := input.ValidityDays
-	if validityDays <= 0 {
-		validityDays = 30
+	if !errors.Is(err, ErrSubscriptionNotFound) {
+		return nil, false, fmt.Errorf("lookup subscription: %w", err)
 	}
-	if validityDays > MaxValidityDays {
-		validityDays = MaxValidityDays
-	}
-
-	// 已有订阅，执行续期（在事务中完成所有更新）
-	if existingSub != nil {
-		if err := s.updateExistingSubscriptionTerm(ctx, existingSub.ID, validityDays, input.Notes, false); err != nil {
-			return nil, false, err
+	sub, err = s.createSubscription(ctx, input)
+	if errors.Is(err, ErrSubscriptionAlreadyExists) {
+		sub, err = s.userSubRepo.GetByUserIDAndGroupID(ctx, input.UserID, input.GroupID)
+		if err != nil {
+			return nil, false, fmt.Errorf("reload concurrent subscription: %w", err)
 		}
-
-		// 失效订阅缓存
-		s.maybeInvalidateAssignmentCaches(input.UserID, input.GroupID, deferCacheInvalidation)
-
-		// 返回更新后的订阅
-		sub, err := s.userSubRepo.GetByID(ctx, existingSub.ID)
-		return sub, true, err // true 表示是续期
+		return sub, false, nil
 	}
-
-	// 没有订阅，创建新订阅
-	sub, err := s.createSubscription(ctx, input)
-	if err != nil {
-		return nil, false, err
-	}
-
-	// 失效订阅缓存
-	s.maybeInvalidateAssignmentCaches(input.UserID, input.GroupID, deferCacheInvalidation)
-
-	return sub, false, nil // false 表示是新建
+	return sub, err == nil, err
 }
 
 func (s *SubscriptionService) maybeInvalidateAssignmentCaches(userID, groupID int64, deferred bool) {
@@ -311,6 +310,10 @@ func (s *SubscriptionService) updateExistingSubscriptionTerm(
 		if assignmentSemantics {
 			isExpired = existingSub.Status == SubscriptionStatusExpired ||
 				(existingSub.Status != SubscriptionStatusSuspended && !existingSub.ExpiresAt.After(now))
+		}
+		// A concurrent assignment may have renewed this row while we waited.
+		if assignmentSemantics && !isExpired {
+			return checkAssignmentConflict(existingSub, &AssignSubscriptionInput{ValidityDays: validityDays, Notes: notes})
 		}
 		newExpiresAt := existingSub.ExpiresAt.AddDate(0, 0, validityDays)
 		if isExpired {
@@ -409,15 +412,8 @@ func appendSubscriptionNotes(existingNotes, newNotes string) string {
 
 // createSubscription 创建新订阅（内部方法）
 func (s *SubscriptionService) createSubscription(ctx context.Context, input *AssignSubscriptionInput) (*UserSubscription, error) {
-	validityDays := input.ValidityDays
-	if validityDays <= 0 {
-		validityDays = 30
-	}
-	if validityDays > MaxValidityDays {
-		validityDays = MaxValidityDays
-	}
-
-	now := time.Now()
+	validityDays := normalizeAssignValidityDays(input.ValidityDays)
+	now := s.now()
 	expiresAt := now.AddDate(0, 0, validityDays)
 	if expiresAt.After(MaxExpiresAt) {
 		expiresAt = MaxExpiresAt
@@ -476,6 +472,9 @@ func (s *SubscriptionService) BulkAssignSubscription(ctx context.Context, input 
 	}
 
 	for _, userID := range input.UserIDs {
+		if _, processed := result.Statuses[userID]; processed {
+			continue
+		}
 		sub, reused, err := s.assignSubscriptionWithReuse(ctx, &AssignSubscriptionInput{
 			UserID:       userID,
 			GroupID:      input.GroupID,
@@ -504,61 +503,35 @@ func (s *SubscriptionService) BulkAssignSubscription(ctx context.Context, input 
 }
 
 func (s *SubscriptionService) assignSubscriptionWithReuse(ctx context.Context, input *AssignSubscriptionInput) (*UserSubscription, bool, error) {
-	// 检查分组是否存在且为订阅类型
-	group, err := s.groupRepo.GetByID(ctx, input.GroupID)
-	if err != nil {
-		return nil, false, fmt.Errorf("group not found: %w", err)
-	}
-	if !group.IsSubscriptionType() {
-		return nil, false, ErrGroupNotSubscriptionType
-	}
-
-	// 检查是否已存在订阅；若已存在，则按幂等成功返回现有订阅
-	exists, err := s.userSubRepo.ExistsByUserIDAndGroupID(ctx, input.UserID, input.GroupID)
+	sub, created, err := s.findOrCreateSubscription(ctx, input)
 	if err != nil {
 		return nil, false, err
 	}
-	if exists {
-		sub, getErr := s.userSubRepo.GetByUserIDAndGroupID(ctx, input.UserID, input.GroupID)
-		if getErr != nil {
-			return nil, false, getErr
-		}
-		now := time.Now()
-		if sub.Status == SubscriptionStatusExpired ||
-			(sub.Status != SubscriptionStatusSuspended && !sub.ExpiresAt.After(now)) {
-			validityDays := normalizeAssignValidityDays(input.ValidityDays)
-			if err := s.updateExistingSubscriptionTerm(ctx, sub.ID, validityDays, input.Notes, true); err != nil {
-				return nil, false, err
-			}
-			s.maybeInvalidateAssignmentCaches(input.UserID, input.GroupID, false)
-			renewed, getErr := s.userSubRepo.GetByID(ctx, sub.ID)
-			return renewed, true, getErr
-		}
-		if conflictReason, conflict := detectAssignSemanticConflict(sub, input); conflict {
-			return nil, false, ErrSubscriptionAssignConflict.WithMetadata(map[string]string{
-				"conflict_reason": conflictReason,
-			})
-		}
-		return sub, true, nil
+	if created {
+		s.maybeInvalidateAssignmentCaches(input.UserID, input.GroupID, false)
+		return sub, false, nil
 	}
-
-	sub, err := s.createSubscription(ctx, input)
-	if err != nil {
+	if sub.Status == SubscriptionStatusExpired ||
+		(sub.Status != SubscriptionStatusSuspended && !sub.ExpiresAt.After(s.now())) {
+		validityDays := normalizeAssignValidityDays(input.ValidityDays)
+		if err := s.updateExistingSubscriptionTerm(ctx, sub.ID, validityDays, input.Notes, true); err != nil {
+			return nil, false, err
+		}
+		s.maybeInvalidateAssignmentCaches(input.UserID, input.GroupID, false)
+		renewed, getErr := s.userSubRepo.GetByID(ctx, sub.ID)
+		return renewed, true, getErr
+	}
+	if err := checkAssignmentConflict(sub, input); err != nil {
 		return nil, false, err
 	}
+	return sub, true, nil
+}
 
-	// 失效订阅缓存
-	s.InvalidateSubCache(input.UserID, input.GroupID)
-	if s.billingCacheService != nil {
-		userID, groupID := input.UserID, input.GroupID
-		go func() {
-			cacheCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			_ = s.billingCacheService.InvalidateSubscription(cacheCtx, userID, groupID)
-		}()
+func checkAssignmentConflict(sub *UserSubscription, input *AssignSubscriptionInput) error {
+	if reason, conflict := detectAssignSemanticConflict(sub, input); conflict {
+		return ErrSubscriptionAssignConflict.WithMetadata(map[string]string{"conflict_reason": reason})
 	}
-
-	return sub, false, nil
+	return nil
 }
 
 func detectAssignSemanticConflict(existing *UserSubscription, input *AssignSubscriptionInput) (string, bool) {
@@ -658,7 +631,7 @@ func (s *SubscriptionService) ExtendSubscription(ctx context.Context, subscripti
 		// of the updates when they write the absolute timestamp.
 		sub, err := s.userSubRepo.GetByIDForUpdate(txCtx, subscriptionID)
 		if err != nil {
-			return ErrSubscriptionNotFound
+			return fmt.Errorf("lock subscription for adjustment: %w", err)
 		}
 
 		// 限制调整天数范围
@@ -1032,7 +1005,7 @@ func (s *SubscriptionService) ValidateAndCheckLimits(sub *UserSubscription, grou
 		sub.MonthlyUsageUSD = 0
 		needsMaintenance = true
 	}
-	if !sub.IsWindowActivated() {
+	if sub.needsWindowActivation(group) {
 		needsMaintenance = true
 	}
 

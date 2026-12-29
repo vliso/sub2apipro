@@ -2,7 +2,11 @@ package repository
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"time"
+
+	entsql "entgo.io/ent/dialect/sql"
 
 	dbent "github.com/Wei-Shaw/sub2api/ent"
 	"github.com/Wei-Shaw/sub2api/ent/group"
@@ -54,7 +58,17 @@ func (r *userSubscriptionRepository) Create(ctx context.Context, sub *service.Us
 	// Keep compatibility with historical behavior: always store notes as a string value.
 	builder.SetNotes(sub.Notes)
 
+	// Keep the parent transaction usable when a concurrent insert wins.
+	// Match the partial unique index from migration 016.
+	builder.OnConflict(
+		entsql.ConflictColumns(usersubscription.FieldUserID, usersubscription.FieldGroupID),
+		entsql.ConflictWhere(entsql.IsNull(usersubscription.FieldDeletedAt)),
+		entsql.DoNothing(),
+	)
 	created, err := builder.Save(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return service.ErrSubscriptionAlreadyExists
+	}
 	if err == nil {
 		applyUserSubscriptionEntityToService(sub, created)
 	}
@@ -370,18 +384,22 @@ func (r *userSubscriptionRepository) UpdateNotes(ctx context.Context, subscripti
 
 func (r *userSubscriptionRepository) ActivateWindows(ctx context.Context, id int64, dailyStart, periodicStart time.Time) error {
 	client := clientFromContext(ctx, r.client)
-	n, err := client.UserSubscription.Update().
-		Where(
-			usersubscription.IDEQ(id),
-			usersubscription.DailyWindowStartIsNil(),
-			usersubscription.WeeklyWindowStartIsNil(),
-			usersubscription.MonthlyWindowStartIsNil(),
-		).
-		SetDailyWindowStart(dailyStart).
-		SetWeeklyWindowStart(periodicStart).
-		SetMonthlyWindowStart(periodicStart).
-		Save(ctx)
-	return r.translateConditionalWindowReset(ctx, client, id, n, err)
+	// A partial manual reset or concurrent activation may have set any
+	// subset of anchors already. Never replace them or clear existing usage.
+	result, err := client.ExecContext(ctx, `
+        UPDATE user_subscriptions
+        SET daily_window_start = COALESCE(daily_window_start, $2),
+            weekly_window_start = COALESCE(weekly_window_start, $3),
+            monthly_window_start = COALESCE(monthly_window_start, $3),
+            updated_at = NOW()
+        WHERE id = $1 AND deleted_at IS NULL
+          AND (daily_window_start IS NULL OR weekly_window_start IS NULL
+               OR monthly_window_start IS NULL)`, id, dailyStart, periodicStart)
+	if err != nil {
+		return translatePersistenceError(err, service.ErrSubscriptionNotFound, nil)
+	}
+	n, err := result.RowsAffected()
+	return r.translateConditionalWindowReset(ctx, client, id, int(n), err)
 }
 
 func (r *userSubscriptionRepository) ResetUsageWindows(ctx context.Context, id int64, resetDaily, resetWeekly, resetMonthly bool, dailyStart, periodicStart time.Time) error {

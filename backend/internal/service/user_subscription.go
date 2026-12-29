@@ -63,8 +63,19 @@ func (s *UserSubscription) daysRemainingAt(now time.Time) int {
 	return days
 }
 
+// Initialize all windows on first use. A partial manual reset only needs
+// maintenance when a configured quota has no anchor.
+func (s *UserSubscription) needsWindowActivation(g *Group) bool {
+	if s.DailyWindowStart == nil && s.WeeklyWindowStart == nil && s.MonthlyWindowStart == nil {
+		return true
+	}
+	return g != nil && ((g.HasDailyLimit() && s.DailyWindowStart == nil) ||
+		(g.HasWeeklyLimit() && s.WeeklyWindowStart == nil) ||
+		(g.HasMonthlyLimit() && s.MonthlyWindowStart == nil))
+}
+
 func (s *UserSubscription) IsWindowActivated() bool {
-	return s.DailyWindowStart != nil || s.WeeklyWindowStart != nil || s.MonthlyWindowStart != nil
+	return s.DailyWindowStart != nil && s.WeeklyWindowStart != nil && s.MonthlyWindowStart != nil
 }
 
 func (s *UserSubscription) HasOneTimeDailyQuota() bool {

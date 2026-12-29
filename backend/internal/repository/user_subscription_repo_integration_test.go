@@ -915,3 +915,85 @@ func (s *UserSubscriptionRepoSuite) TestTxContext_RollbackIsolation() {
 	_, err = repo.GetByID(context.Background(), sub.ID)
 	s.Require().ErrorIs(err, service.ErrSubscriptionNotFound)
 }
+
+func (s *UserSubscriptionRepoSuite) TestActivatePartialWindowsPreservesUsage() {
+	user := s.mustCreateUser("partial@example.com", service.RoleUser)
+	group := s.mustCreateGroup("partial")
+	original := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	sub := s.mustCreateSubscription(user.ID, group.ID, func(c *dbent.UserSubscriptionCreate) {
+		c.SetDailyWindowStart(original).SetWeeklyUsageUsd(3.5).SetMonthlyUsageUsd(5)
+	})
+	now := original.Add(36 * time.Hour)
+	s.Require().NoError(s.repo.ActivateWindows(s.ctx, sub.ID, now.Truncate(24*time.Hour), now))
+	s.Require().NoError(s.repo.ActivateWindows(s.ctx, sub.ID, now, now.Add(time.Hour)))
+	got, err := s.repo.GetByID(s.ctx, sub.ID)
+	s.Require().NoError(err)
+	s.Require().True(got.DailyWindowStart.Equal(original))
+	s.Require().True(got.WeeklyWindowStart.Equal(now))
+	s.Require().True(got.MonthlyWindowStart.Equal(now))
+	s.Require().Equal(3.5, got.WeeklyUsageUSD)
+	s.Require().Equal(5.0, got.MonthlyUsageUSD)
+}
+
+func (s *UserSubscriptionRepoSuite) TestDuplicateInsertDoesNotAbortTransaction() {
+	user := s.mustCreateUser("duplicate@example.com", service.RoleUser)
+	group := s.mustCreateGroup("duplicate")
+	sub := s.mustCreateSubscription(user.ID, group.ID, nil)
+	err := s.repo.Create(s.ctx, &service.UserSubscription{UserID: user.ID, GroupID: group.ID, ExpiresAt: sub.ExpiresAt})
+	s.Require().ErrorIs(err, service.ErrSubscriptionAlreadyExists)
+	got, err := s.repo.GetByUserIDAndGroupID(s.ctx, user.ID, group.ID)
+	s.Require().NoError(err)
+	s.Require().Equal(sub.ID, got.ID)
+}
+
+func (s *UserSubscriptionRepoSuite) TestConcurrentFirstAssignmentAndPurchases() {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	client := testEntClient(s.T())
+	suffix := fmt.Sprint(time.Now().UnixNano())
+	user, err := client.User.Create().SetEmail("assign-" + suffix + "@example.com").SetPasswordHash("test").Save(ctx)
+	s.Require().NoError(err)
+	s.T().Cleanup(func() {
+		_, err := integrationDB.ExecContext(context.Background(), "DELETE FROM users WHERE id = $1", user.ID)
+		s.NoError(err)
+	})
+	group, err := client.Group.Create().SetName("assign-" + suffix).SetSubscriptionType(service.SubscriptionTypeSubscription).Save(ctx)
+	s.Require().NoError(err)
+	s.T().Cleanup(func() {
+		_, err := integrationDB.ExecContext(context.Background(), "DELETE FROM user_subscriptions WHERE user_id = $1 AND group_id = $2", user.ID, group.ID)
+		s.NoError(err)
+		_, err = integrationDB.ExecContext(context.Background(), "DELETE FROM groups WHERE id = $1", group.ID)
+		s.NoError(err)
+	})
+	repo := NewUserSubscriptionRepository(client)
+	svc := service.NewSubscriptionService(NewGroupRepository(client, integrationDB), repo, nil, client, nil)
+	input := service.AssignSubscriptionInput{UserID: user.ID, GroupID: group.ID, ValidityDays: 5}
+	run := func(purchase bool, n int) {
+		start := make(chan struct{})
+		results := make(chan error, n)
+		for range n {
+			go func() {
+				<-start
+				if purchase {
+					_, _, err := svc.AssignOrExtendSubscription(ctx, &input)
+					results <- err
+				} else {
+					_, err := svc.AssignSubscription(ctx, &input)
+					results <- err
+				}
+			}()
+		}
+		close(start)
+		for range n {
+			s.NoError(<-results)
+		}
+	}
+	run(false, 8)
+	sub, err := repo.GetByUserIDAndGroupID(ctx, user.ID, group.ID)
+	s.Require().NoError(err)
+	s.Require().True(sub.ExpiresAt.Equal(sub.StartsAt.AddDate(0, 0, 5)))
+	run(true, 2)
+	renewed, err := repo.GetByID(ctx, sub.ID)
+	s.Require().NoError(err)
+	s.Require().True(renewed.ExpiresAt.Equal(sub.ExpiresAt.AddDate(0, 0, 10)))
+}
