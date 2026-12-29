@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"net"
 	"net/netip"
 	"net/textproto"
 	"net/url"
@@ -1695,8 +1696,16 @@ type GatewaySchedulingConfig struct {
 	FullRebuildIntervalSeconds int `mapstructure:"full_rebuild_interval_seconds"`
 }
 
+// HostPort accepts raw hosts and IPv6 literals already bracketed in legacy configs.
+func HostPort(host string, port int) string {
+	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") && strings.Contains(host, ":") {
+		host = host[1 : len(host)-1]
+	}
+	return net.JoinHostPort(host, strconv.Itoa(port))
+}
+
 func (s *ServerConfig) Address() string {
-	return fmt.Sprintf("%s:%d", s.Host, s.Port)
+	return HostPort(s.Host, s.Port)
 }
 
 // DatabaseConfig 数据库连接配置
@@ -1782,7 +1791,7 @@ type RedisConfig struct {
 }
 
 func (r *RedisConfig) Address() string {
-	return fmt.Sprintf("%s:%d", r.Host, r.Port)
+	return HostPort(r.Host, r.Port)
 }
 
 type OpsConfig struct {
@@ -4114,7 +4123,7 @@ func GetServerAddress() string {
 
 	host := v.GetString("server.host")
 	port := v.GetInt("server.port")
-	return fmt.Sprintf("%s:%d", host, port)
+	return HostPort(host, port)
 }
 
 // GetServerShutdownHardTimeout computes the resident supervisor's SIGKILL safety

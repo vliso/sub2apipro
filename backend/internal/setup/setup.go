@@ -262,7 +262,7 @@ func testDatabaseConnection(cfg *DatabaseConfig, openDatabase postgresDatabaseOp
 // TestRedisConnection tests the Redis connection
 func TestRedisConnection(cfg *RedisConfig) error {
 	opts := &redis.Options{
-		Addr:     fmt.Sprintf("%s:%d", cfg.Host, cfg.Port),
+		Addr:     config.HostPort(cfg.Host, cfg.Port),
 		Username: cfg.Username,
 		Password: cfg.Password,
 		DB:       cfg.DB,

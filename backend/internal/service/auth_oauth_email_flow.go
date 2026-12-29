@@ -146,26 +146,26 @@ func (s *AuthService) RegisterOAuthEmailAccount(
 	}
 
 	if _, err := s.validateOAuthRegistrationInvitation(ctx, invitationCode); err != nil {
-		slog.Error("oauth email register: invitation failed", "email", email, "error", err.Error())
+		slog.WarnContext(ctx, "oauth email register: invitation failed", "stage", "invitation", "signup_source", normalizeOAuthSignupSource(signupSource))
 		return nil, nil, err
 	}
 
 	// 含 +别名 / Gmail 点号 / FQDN 根点变体归一化：该路径同样发放注册赠额，不能被单个收件箱刷号。
 	existsEmail, err := s.existsByEmailOrAlias(ctx, email)
 	if err != nil {
-		slog.Error("oauth email register: ExistsByEmail failed", "email", email, "error", err.Error())
+		slog.ErrorContext(ctx, "oauth email register: ExistsByEmail failed", "stage", "lookup", "signup_source", normalizeOAuthSignupSource(signupSource))
 		return nil, nil, ErrServiceUnavailable
 	}
 	if existsEmail {
 		return nil, nil, ErrEmailExists
 	}
 	if err := s.validateRegistrationEmailQuota(ctx, email); err != nil {
-		slog.Error("oauth email register: policy rejected", "email", email, "error", err.Error())
+		slog.WarnContext(ctx, "oauth email register: policy rejected", "stage", "email_quota", "signup_source", normalizeOAuthSignupSource(signupSource))
 		return nil, nil, err
 	}
 	// 所有本地邀请码/邮箱策略校验通过后再消费一次性邮箱验证码，避免校验失败提前烧毁验证码。
 	if err := s.VerifyOAuthEmailCode(ctx, email, verifyCode); err != nil {
-		slog.Error("oauth email register: verify code failed", "email", email, "error", err.Error())
+		slog.WarnContext(ctx, "oauth email register: verify code failed", "stage", "verify", "signup_source", normalizeOAuthSignupSource(signupSource))
 		return nil, nil, err
 	}
 
@@ -201,7 +201,7 @@ func (s *AuthService) RegisterOAuthEmailAccount(
 		case errors.Is(err, ErrEmailDomainRegistrationLimit):
 			return nil, nil, ErrEmailDomainRegistrationLimit
 		default:
-			slog.Error("oauth email register: userRepo.Create failed", "email", email, "signup_source", signupSource, "error", err.Error())
+			slog.ErrorContext(ctx, "oauth email register: userRepo.Create failed", "stage", "create", "signup_source", normalizeOAuthSignupSource(signupSource))
 			return nil, nil, ErrServiceUnavailable
 		}
 	}

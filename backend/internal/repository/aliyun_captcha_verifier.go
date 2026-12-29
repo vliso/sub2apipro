@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	captcha "github.com/alibabacloud-go/captcha-20230305/client"
 	openapiutil "github.com/alibabacloud-go/darabonba-openapi/v2/utils"
@@ -64,18 +65,20 @@ func (v *aliyunCaptchaVerifier) VerifyCaptcha(ctx context.Context, cred service.
 // 其余错误（网络/超时等）原样返回。
 func normalizeAliyunCaptchaError(err error) error {
 	var teaErr *tea.SDKError
-	if errors.As(err, &teaErr) {
-		return &service.AliyunCaptchaAPIError{
-			Code:    tea.StringValue(teaErr.Code),
-			Message: tea.StringValue(teaErr.Message),
-		}
-	}
 	var daraErr *dara.SDKError
-	if errors.As(err, &daraErr) {
-		return &service.AliyunCaptchaAPIError{
-			Code:    dara.StringValue(daraErr.Code),
-			Message: dara.StringValue(daraErr.Message),
-		}
+	var code, message string
+	switch {
+	case errors.As(err, &teaErr):
+		code, message = tea.StringValue(teaErr.Code), tea.StringValue(teaErr.Message)
+	case errors.As(err, &daraErr):
+		code, message = dara.StringValue(daraErr.Code), dara.StringValue(daraErr.Message)
+	default:
+		return err
 	}
-	return err
+	// The SDK can stringify a missing business code in a proxy response.
+	code = strings.TrimSpace(code)
+	if code == "" || code == "<nil>" {
+		return err
+	}
+	return &service.AliyunCaptchaAPIError{Code: code, Message: message}
 }

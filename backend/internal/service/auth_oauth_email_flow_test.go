@@ -3,8 +3,10 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"testing"
 	"time"
 
@@ -200,6 +202,10 @@ func TestRegisterOAuthEmailAccountRollsBackCreatedUserWhenTokenPairGenerationFai
 }
 
 func TestRegisterOAuthEmailAccount_NonWhitelistDomainLimit(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	userRepo := &userRepoStub{domainCounts: map[string]int{"custom.example": 1}}
 	authService := newOAuthEmailFlowAuthService(
 		userRepo,
@@ -228,6 +234,9 @@ func TestRegisterOAuthEmailAccount_NonWhitelistDomainLimit(t *testing.T) {
 	)
 
 	require.ErrorIs(t, err, ErrEmailDomainRegistrationLimit)
+	require.Contains(t, logs.String(), "stage=email_quota")
+	require.NotContains(t, logs.String(), "second@custom.example")
+	require.NotContains(t, logs.String(), "246810")
 }
 
 func TestRegisterVerifiedOAuthEmailAccount_NonWhitelistDomainLimit(t *testing.T) {

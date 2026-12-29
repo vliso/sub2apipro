@@ -3,11 +3,14 @@ package repository
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/alibabacloud-go/tea/dara"
+	"github.com/alibabacloud-go/tea/tea"
 	"github.com/stretchr/testify/require"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -74,6 +77,10 @@ func TestAliyunCaptchaVerifier_APIErrorNormalized(t *testing.T) {
 }
 
 func TestAliyunCaptchaVerifier_TransportError(t *testing.T) {
+	// The SDK can proxy loopback even when NO_PROXY is set.
+	for _, key := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"} {
+		t.Setenv(key, "")
+	}
 	server := httptest.NewServer(http.NotFoundHandler())
 	endpoint := strings.TrimPrefix(server.URL, "http://")
 	server.Close() // 立即关闭，制造连接失败
@@ -90,4 +97,19 @@ func TestAliyunCaptchaVerifier_TransportError(t *testing.T) {
 	require.Error(t, err)
 	var apiErr *service.AliyunCaptchaAPIError
 	require.False(t, errors.As(err, &apiErr), "transport errors must not be normalized to API errors")
+}
+
+func TestNormalizeCaptchaPreservesTransportErrors(t *testing.T) {
+	for _, code := range []string{"", "  ", "<nil>"} {
+		for _, sdkErr := range []error{
+			&tea.SDKError{StatusCode: tea.Int(503), Code: tea.String(code)},
+			&dara.SDKError{StatusCode: dara.Int(503), Code: dara.String(code)},
+		} {
+			wrapped := fmt.Errorf("upstream: %w", sdkErr)
+			require.Same(t, wrapped, normalizeAliyunCaptchaError(wrapped))
+		}
+	}
+	var apiErr *service.AliyunCaptchaAPIError
+	require.ErrorAs(t, normalizeAliyunCaptchaError(&dara.SDKError{Code: dara.String("InvalidAccessKeyId.NotFound")}), &apiErr)
+	require.Equal(t, "InvalidAccessKeyId.NotFound", apiErr.Code)
 }
