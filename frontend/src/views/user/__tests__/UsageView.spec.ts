@@ -270,6 +270,37 @@ describe('user UsageView', () => {
     wrapper.unmount()
   })
 
+  it('clears stale rows when a new filter fails and ignores obsolete failures', async () => {
+    const wrapper = mountUsageView()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    try {
+      let failOld!: (error: Error) => void
+      query.mockReturnValueOnce(new Promise((_, reject) => { failOld = reject }))
+      vm.filters.model = 'older'
+      vm.applyFilters()
+      query.mockResolvedValueOnce({ items: [{ ...usageLog, id: 2 }], total: 1, pages: 1 })
+      vm.filters.model = 'latest'
+      vm.applyFilters()
+      await flushPromises()
+      failOld(new Error('obsolete response'))
+      await flushPromises()
+      expect(showError).not.toHaveBeenCalled()
+      expect(vm.usageLogs[0].id).toBe(2)
+      expect(vm.pagination.total).toBe(1)
+
+      query.mockRejectedValueOnce(new Error('network failure'))
+      vm.filters.model = 'failed'
+      vm.applyFilters()
+      await flushPromises()
+      expect(vm.usageLogs).toEqual([])
+      expect(vm.pagination.total).toBe(0)
+      expect(showError).toHaveBeenCalledWith('Failed to load')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   it('loads logs, stats, model stats, and snapshot on first render', async () => {
     const wrapper = mountUsageView()
     await flushPromises()
@@ -448,7 +479,7 @@ describe('user UsageView', () => {
       sort_by: 'created_at',
       sort_order: 'desc',
       native_compaction_v2: true,
-    }))
+    }), { signal: expect.any(AbortSignal) })
     expect(clickSpy).toHaveBeenCalled()
     expect(showSuccess).toHaveBeenCalled()
     expect(csvContent.startsWith('\uFEFF')).toBe(true)
@@ -504,8 +535,10 @@ describe('user UsageView', () => {
   })
 
   it('keeps the initial filters, sort, and filename while exporting multiple pages', async () => {
-    const pageResponse = { items: [usageLog], total: 1001, pages: 2 }
-    query.mockResolvedValue(pageResponse)
+    const pageResponse = {
+      items: Array.from({ length: 1000 }, (_, i) => ({ ...usageLog, id: i + 1 })),
+      page: 1, page_size: 1000, total: 1001, pages: 2,
+    }
     const wrapper = mountUsageView()
     await flushPromises()
 
@@ -516,9 +549,10 @@ describe('user UsageView', () => {
     let resolveFirstPage!: (value: typeof pageResponse) => void
     const firstPage = new Promise<typeof pageResponse>((resolve) => { resolveFirstPage = resolve })
     query.mockClear()
-    query.mockImplementation((params, options) =>
-      !options && params.page === 1 ? firstPage : Promise.resolve(pageResponse)
-    )
+    query.mockReturnValueOnce(firstPage)
+    query.mockImplementation((params) => Promise.resolve(params.page === 2
+      ? { ...pageResponse, page: 2, items: [{ ...usageLog, id: 1001 }] }
+      : { items: [usageLog], total: 1, pages: 1 }))
     const originalCreateObjectURL = window.URL.createObjectURL
     const originalRevokeObjectURL = window.URL.revokeObjectURL
     window.URL.createObjectURL = vi.fn(() => 'blob:usage-export')
@@ -552,8 +586,10 @@ describe('user UsageView', () => {
       resolveFirstPage(pageResponse)
       await flushPromises()
 
-      const exportCalls = query.mock.calls.filter((call) => call.length === 1)
-      expect.soft(exportCalls).toEqual([[initialParams], [{ ...initialParams, page: 2 }]])
+      const exportCalls = query.mock.calls.filter(([params]) => params.page_size === 1000)
+      expect(exportCalls.map(([params]) => params)).toEqual([initialParams, { ...initialParams, page: 2 }])
+      expect(exportCalls[1][1].signal).toBe(exportCalls[0][1].signal)
+      expect(exportCalls[1][1].signal.aborted).toBe(false)
       expect.soft(filename).toBe('usage_2026-03-01_to_2026-03-08.csv')
       expect(showSuccess).toHaveBeenCalledWith('Export success')
       expect(showError).not.toHaveBeenCalled()
@@ -562,6 +598,104 @@ describe('user UsageView', () => {
       window.URL.revokeObjectURL = originalRevokeObjectURL
       clickSpy.mockRestore()
       wrapper.unmount()
+    }
+  })
+
+  it('exports new rows from a previously empty list and follows the actual page size', async () => {
+    query.mockResolvedValueOnce({ items: [], total: 0, pages: 1 })
+    const wrapper = mountUsageView()
+    await flushPromises()
+    expect((wrapper.vm as any).pagination.total).toBe(0)
+    query.mockClear()
+    query.mockResolvedValueOnce({ items: [usageLog], page: 1, page_size: 1, total: 2, pages: 2 })
+      .mockResolvedValueOnce({ items: [{ ...usageLog, id: 2, model: 'second-page' }], page: 2, page_size: 1, total: 2, pages: 2 })
+    const originalCreate = URL.createObjectURL
+    const originalRevoke = URL.revokeObjectURL
+    URL.createObjectURL = vi.fn(() => 'blob:usage-export')
+    URL.revokeObjectURL = vi.fn()
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    try {
+      await (wrapper.vm as any).exportToCSV()
+      expect(query.mock.calls.map(([p]) => [p.page, p.page_size])).toEqual([[1, 1000], [2, 1]])
+      const blob = vi.mocked(URL.createObjectURL).mock.calls[0][0] as Blob
+      const reader = new FileReader()
+      const text = new Promise<string>((resolve, reject) => {
+        reader.onload = () => resolve(String(reader.result))
+        reader.onerror = () => reject(reader.error)
+      })
+      reader.readAsText(blob)
+      const lines = (await text).split('\n')
+      expect(lines).toHaveLength(3)
+      expect(lines[1]).toContain('gpt-5.4')
+      expect(lines[2]).toContain('second-page')
+      expect(clickSpy).toHaveBeenCalledTimes(1)
+      expect(showSuccess).toHaveBeenCalledTimes(1)
+    } finally {
+      URL.createObjectURL = originalCreate
+      URL.revokeObjectURL = originalRevoke
+      clickSpy.mockRestore()
+      wrapper.unmount()
+    }
+  })
+
+  it('checks for no records against the export query, not the previous list', async () => {
+    const wrapper = mountUsageView()
+    await flushPromises()
+    query.mockResolvedValueOnce({ items: [], page: 1, page_size: 1000, total: 0, pages: 1 })
+    await (wrapper.vm as any).exportToCSV()
+    expect(showWarning).toHaveBeenCalledWith('No data')
+    expect(showError).not.toHaveBeenCalled()
+    expect(showSuccess).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it.each([
+    ['missing rows', { items: [] }],
+    ['wrong page', { page: 1 }],
+    ['changed page size', { page_size: 2 }],
+    ['changed page count', { pages: 1 }],
+    ['changed total', { total: 3 }],
+  ])('rejects partial exports with %s', async (_, invalid) => {
+    const wrapper = mountUsageView()
+    await flushPromises()
+    const first = { items: [usageLog], page: 1, page_size: 1, total: 2, pages: 2 }
+    query.mockClear()
+    query.mockResolvedValueOnce(first)
+      .mockResolvedValueOnce({ ...first, items: [{ ...usageLog, id: 2 }], page: 2, ...invalid })
+    const originalCreate = URL.createObjectURL
+    URL.createObjectURL = vi.fn(() => 'blob:unexpected')
+    try {
+      await (wrapper.vm as any).exportToCSV()
+      expect(query).toHaveBeenCalledTimes(2)
+      expect(URL.createObjectURL).not.toHaveBeenCalled()
+      expect(showSuccess).not.toHaveBeenCalled()
+      expect(showError).toHaveBeenCalledWith('Export failed')
+      expect((wrapper.vm as any).exporting).toBe(false)
+    } finally {
+      URL.createObjectURL = originalCreate
+      wrapper.unmount()
+    }
+  })
+
+  it('aborts export during a rate-limit wait on unmount without retries or notifications', async () => {
+    const wrapper = mountUsageView()
+    await flushPromises()
+    query.mockClear()
+    query.mockRejectedValueOnce({ status: 429, retry_after_seconds: 2 })
+    vi.useFakeTimers()
+    try {
+      const pending = (wrapper.vm as any).exportToCSV()
+      await vi.advanceTimersByTimeAsync(10)
+      expect(showInfo).toHaveBeenCalledWith('Rate limited')
+      wrapper.unmount()
+      expect(query.mock.calls[0][1].signal.aborted).toBe(true)
+      await vi.advanceTimersByTimeAsync(3000)
+      await pending
+      expect(query).toHaveBeenCalledTimes(1)
+      expect(showError).not.toHaveBeenCalled()
+      expect(showSuccess).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
     }
   })
 

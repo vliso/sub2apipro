@@ -64,7 +64,22 @@ func main() {
 	// Parse command line flags
 	setupMode := flag.Bool("setup", false, "Run setup wizard in CLI mode")
 	showVersion := flag.Bool("version", false, "Show version information")
+	checkUsageOverflow := flag.Bool("check-usage-overflow", false, "Check the usage queue policy before a billing deployment and exit")
 	flag.Parse()
+
+	// Release check only. Do not start setup, connect to the database, or
+	// change the explicitly selected policy of an existing deployment.
+	if *checkUsageOverflow {
+		cfg, err := config.LoadForBootstrap()
+		if err != nil {
+			log.Fatalf("Usage queue preflight could not load configuration: %v", err)
+		}
+		if !strings.EqualFold(strings.TrimSpace(cfg.Gateway.UsageRecord.OverflowPolicy), config.UsageRecordOverflowPolicySync) {
+			log.Fatal("Usage queue preflight failed: billing deployments require gateway.usage_record.overflow_policy=sync")
+		}
+		log.Print("Usage queue preflight passed: gateway.usage_record.overflow_policy=sync")
+		return
+	}
 
 	if *showVersion {
 		log.Printf("VSVE (sub2apipro) %s (commit: %s, built: %s)\n", Version, Commit, Date)

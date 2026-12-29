@@ -157,6 +157,9 @@ docs/*
 !docs/codex-credits.md
 !docs/legal/
 !docs/legal/*.md
+!docs/operations/
+!docs/operations/NAMING_AND_UPSTREAM_SPEC.md
+!docs/operations/naming-and-upstream-spec.html
 !docs/screenshots/
 docs/screenshots/*
 !docs/screenshots/baota/

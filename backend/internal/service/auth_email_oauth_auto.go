@@ -85,10 +85,8 @@ func (s *AuthService) loginOrRegisterVerifiedEmailOAuth(
 	if isReservedEmail(email) {
 		return nil, nil, ErrEmailReserved
 	}
-	// 精确黑名单只拦新建账号（见 createEmailOAuthUser），已有账号能否登录由账号状态决定。
-	if err := s.validateRegistrationEmailSuffixPolicy(ctx, email); err != nil {
-		return nil, nil, err
-	}
+	// 精确黑名单、域名白名单及非白名单域名限量策略仅作用于新建账号（见 createEmailOAuthUser）；
+	// 已有账号能否通过 OAuth 登录由账号状态决定，避免启用白名单后把老用户锁死在门外。
 
 	identityUser, err := s.findEmailOAuthIdentityOwner(ctx, providerType, providerKey, providerSubject)
 	if err != nil {
@@ -159,8 +157,18 @@ func (s *AuthService) createEmailOAuthUser(ctx context.Context, email, username,
 	if s.settingService == nil || !s.settingService.IsRegistrationEnabled(ctx) {
 		return nil, ErrRegDisabled
 	}
-	if s.settingService.IsRegistrationEmailBlacklisted(ctx, email) {
-		return nil, ErrEmailBlocked
+	if err := s.validateRegistrationEmailPreCheck(ctx, email); err != nil {
+		return nil, err
+	}
+	existsEmail, err := s.existsByEmailOrAlias(ctx, email)
+	if err != nil {
+		return nil, ErrServiceUnavailable
+	}
+	if existsEmail {
+		return nil, ErrEmailExists
+	}
+	if err := s.validateRegistrationEmailQuota(ctx, email); err != nil {
+		return nil, err
 	}
 	invitationRedeemCode, err := s.validateOAuthRegistrationInvitation(ctx, invitationCode)
 	if err != nil {
@@ -194,15 +202,25 @@ func (s *AuthService) createEmailOAuthUser(ctx context.Context, email, username,
 		Status:       StatusActive,
 		SignupSource: providerType,
 	}
-	if err := s.createOAuthUser(ctx, user); err != nil {
-		if errors.Is(err, ErrEmailExists) {
+	if err := s.createOAuthUserWithRegistrationEmailGuard(ctx, user); err != nil {
+		switch {
+		case errors.Is(err, ErrEmailExists):
 			existing, loadErr := s.userRepo.GetByEmail(ctx, email)
 			if loadErr != nil {
+				if errors.Is(loadErr, ErrUserNotFound) {
+					// 命中的是不同字面邮箱的别名冲突（如 +tag / Gmail 点号变体），不得归并给他人。
+					return nil, ErrEmailExists
+				}
 				return nil, ErrServiceUnavailable
 			}
 			return existing, nil
+		case errors.Is(err, ErrEmailSuffixNotAllowed):
+			return nil, err
+		case errors.Is(err, ErrEmailDomainRegistrationLimit):
+			return nil, ErrEmailDomainRegistrationLimit
+		default:
+			return nil, ErrServiceUnavailable
 		}
-		return nil, ErrServiceUnavailable
 	}
 	s.postAuthUserBootstrap(ctx, user, providerType, false)
 	s.assignSubscriptions(ctx, user.ID, grantPlan.Subscriptions, "auto assigned by signup defaults")

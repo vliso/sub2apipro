@@ -339,7 +339,7 @@ type PricingService struct {
 
 	// 持久化同步与 7 天全量核价健康状态
 	syncHealth    PricingSyncHealth
-	metaPersistMu sync.Mutex // 串行化元数据落盘，避免在计费读锁/写锁内执行磁盘 I/O
+	auditBaseline pricingAuditBaseline // 仅在 updateMu 下读写，普通刷新保留上次核价基线
 	nowFunc       func() time.Time
 
 	// 停止信号
@@ -394,7 +394,7 @@ func (s *PricingService) Stop() {
 	logger.LegacyPrintf("service.pricing", "%s", "[Pricing] Service stopped")
 }
 
-// startUpdateScheduler 启动定时调度器：每个周期先做远程目录哈希同步（配置了 remote_url 时），
+// startUpdateScheduler 启动定时调度器：核价到期时直接全量同步，否则只检查远程哈希，
 // 再比对 fallback/override 文件指纹做本地热重载（配置了任一文件时）。两者都未配置则不启动。
 func (s *PricingService) startUpdateScheduler() {
 	if s == nil || s.cfg == nil {
@@ -424,10 +424,11 @@ func (s *PricingService) startUpdateScheduler() {
 			select {
 			case <-ticker.C:
 				if remoteEnabled {
-					if err := s.syncWithRemote(); err != nil {
+					if s.GetSyncHealth().WeeklyAuditOverdue {
+						s.runWeeklyAuditIfDue(true)
+					} else if err := s.syncWithRemote(); err != nil {
 						logger.LegacyPrintf("service.pricing", "[Pricing] Sync failed: %v", err)
 					}
-					s.runWeeklyAuditIfDue(remoteEnabled)
 				}
 				if watchCustom {
 					s.reloadIfCustomFilesChanged()
@@ -649,7 +650,10 @@ func (s *PricingService) reloadIfCustomFilesChanged() {
 func (s *PricingService) reloadCustomPricingLayers() error {
 	s.updateMu.Lock()
 	defer s.updateMu.Unlock()
+	return s.reloadCustomPricingLayersLocked()
+}
 
+func (s *PricingService) reloadCustomPricingLayersLocked() error {
 	pricingFile := s.getPricingFilePath()
 	body, err := os.ReadFile(pricingFile)
 	if err != nil {
@@ -659,7 +663,6 @@ func (s *PricingService) reloadCustomPricingLayers() error {
 	if err != nil {
 		return err
 	}
-
 	s.mu.Lock()
 	warnDroppedLongContextLadders(s.pricingData, data)
 	s.pricingData = data
@@ -706,9 +709,28 @@ func (s *PricingService) downloadPricingData() error {
 func (s *PricingService) downloadPricingDataWithHash(remoteHash string) error {
 	s.updateMu.Lock()
 	defer s.updateMu.Unlock()
+	if err := s.downloadPricingDataLocked(remoteHash); err != nil {
+		return err
+	}
+	// 目录已生效。健康元数据写入失败不能让启动流程退回旧的 fallback 目录。
+	_, err := s.commitPricingSyncLocked(false)
+	if err != nil {
+		logger.LegacyPrintf("service.pricing", "[Pricing] Sync metadata failed: %v", err)
+	}
+	return nil
+}
 
+func (s *PricingService) downloadPricingDataLocked(remoteHash string) error {
 	remoteURL, err := s.validatePricingURL(s.cfg.Pricing.RemoteURL)
 	if err != nil {
+		if strings.TrimSpace(s.cfg.Pricing.RemoteURL) != "" {
+			s.recordSyncFailure(err.Error(), false)
+		}
+		return err
+	}
+	if s.remoteClient == nil {
+		err := fmt.Errorf("pricing remote client is unavailable")
+		s.recordSyncFailure(err.Error(), false)
 		return err
 	}
 	logger.LegacyPrintf("service.pricing", "[Pricing] Downloading from %s", remoteURL)
@@ -775,10 +797,7 @@ func (s *PricingService) downloadPricingDataWithHash(remoteHash string) error {
 	}
 
 	// 候选合理性校验：拒绝空目录与异常骤降 (>50%)，防止截断目录覆盖有效生产价卡。
-	s.mu.RLock()
-	existingCount := len(s.pricingData)
-	s.mu.RUnlock()
-	if err := validatePricingCandidateCatalog(existingCount, len(data)); err != nil {
+	if err := validatePricingCandidateCatalog(s.modelCount(), len(data)); err != nil {
 		s.recordSyncFailure(err.Error(), true)
 		return err
 	}
@@ -807,7 +826,6 @@ func (s *PricingService) downloadPricingDataWithHash(remoteHash string) error {
 	s.localHash = dataHashStr // 以正文为准，远端文件不同步时下轮继续重试。
 	s.customFilesHash = customFilesHash
 	s.mu.Unlock()
-	s.recordSyncSuccess(dataHashStr, len(data), false)
 
 	logger.LegacyPrintf("service.pricing", "[Pricing] Downloaded %d models successfully", len(data))
 	return nil
@@ -1110,18 +1128,22 @@ func (s *PricingService) resolvePricingEntries(rawData map[string]json.RawMessag
 		if !ok {
 			return
 		}
+		var entry LiteLLMRawEntry
+		if json.Unmarshal(patch, &entry) == nil && entry.AliasOf != "" {
+			// null 或缺少价格的占位条目不应把运营新增别名提前解析为单侧价卡。
+			// 让两层完整价卡合并后的 mergeOverrideOnlyModels 处理该别名。
+			var base LiteLLMRawEntry
+			if json.Unmarshal(rawData[name], &base) != nil || !base.hasPrice() {
+				return
+			}
+		}
 		merged, valid := mergePricingOverrideEntry(rawData[name], patch)
 		if !valid {
 			logger.LegacyPrintf("service.pricing", "[Pricing] Warning: override entry %q skipped: not a JSON object", name)
 			return
 		}
 		rawData[name] = merged
-		inherited, explicit := flags[name], tokenPriceOverridesFromPatch(patch)
-		flags[name] = tokenPriceOverrides{
-			input:     inherited.input || explicit.input,
-			output:    inherited.output || explicit.output,
-			cacheRead: inherited.cacheRead || explicit.cacheRead,
-		}
+		flags[name] = entry.mergeTokenPriceOverrides(flags[name])
 	}
 	for name := range overrides {
 		if _, ok := rawData[name]; ok && pending[name] == "" {
@@ -1161,19 +1183,12 @@ func (e *LiteLLMRawEntry) hasPrice() bool {
 		e.OutputCostPerImage != nil || e.OutputCostPerImageToken != nil || e.InputCostPerImageToken != nil
 }
 
-func tokenPriceOverridesFromPatch(patch json.RawMessage) tokenPriceOverrides {
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(patch, &fields) != nil {
-		return tokenPriceOverrides{}
-	}
-	explicitRate := func(field string) bool {
-		var rate *float64
-		return json.Unmarshal(fields[field], &rate) == nil && rate != nil && *rate >= 0
-	}
+func (e *LiteLLMRawEntry) mergeTokenPriceOverrides(inherited tokenPriceOverrides) tokenPriceOverrides {
+	explicitRate := func(rate *float64) bool { return rate != nil && *rate >= 0 }
 	return tokenPriceOverrides{
-		input:     explicitRate("input_cost_per_token"),
-		output:    explicitRate("output_cost_per_token"),
-		cacheRead: explicitRate("cache_read_input_token_cost"),
+		input:     inherited.input || explicitRate(e.InputCostPerToken),
+		output:    inherited.output || explicitRate(e.OutputCostPerToken),
+		cacheRead: inherited.cacheRead || explicitRate(e.CacheReadInputTokenCost),
 	}
 }
 
@@ -1211,7 +1226,7 @@ func mergePricingOverrideEntry(base, patch json.RawMessage) (json.RawMessage, bo
 	merged := make(map[string]any, len(patchFields))
 	if len(base) > 0 {
 		// base 非对象时忽略，仅以 patch 为准。
-		if err := json.Unmarshal(base, &merged); err != nil {
+		if err := json.Unmarshal(base, &merged); err != nil || merged == nil {
 			merged = make(map[string]any, len(patchFields))
 		}
 	}
@@ -1229,8 +1244,8 @@ func mergePricingOverrideEntry(base, patch json.RawMessage) (json.RawMessage, bo
 	return out, true
 }
 
-// mergeOverrideOnlyModels 把 override 中目录/回退两层都不存在的模型作为独立条目并入
-// （条目须自带价格字段才能通过有效性过滤），并对最终仍未生效的条目打 WARN：
+// mergeOverrideOnlyModels 先并入 override 独有的独立价卡，再继承别名并应用局部补丁。
+// 对最终仍未生效的条目打 WARN：
 // 模型名拼错、或纯补丁条目落在不存在的模型上时会被静默丢弃，让"已改价/已关阶梯"
 // 的运营预期与实际计费脱节，这里是唯一的哨兵。
 func (s *PricingService) mergeOverrideOnlyModels(data map[string]*LiteLLMModelPricing) map[string]*LiteLLMModelPricing {
@@ -1241,37 +1256,37 @@ func (s *PricingService) mergeOverrideOnlyModels(data map[string]*LiteLLMModelPr
 	if data == nil {
 		data = make(map[string]*LiteLLMModelPricing)
 	}
-	leftover := make(map[string]json.RawMessage)
+	standalone := make(map[string]json.RawMessage)
+	pendingAliases := make(map[string]string)
 	for name, patch := range overrides {
-		if _, ok := data[name]; !ok {
-			leftover[name] = patch
+		if _, ok := data[name]; ok {
+			continue
 		}
-	}
-	if len(leftover) == 0 {
-		return data
+		// 运营新增别名中的价格只是补丁。不能让单侧价格先通过 hasPrice，
+		// 否则另一侧会变成零价，缺失或循环的目标也会被误判为有价。
+		var ref struct {
+			AliasOf string `json:"alias_of"`
+		}
+		if json.Unmarshal(patch, &ref) != nil {
+			continue
+		}
+		if ref.AliasOf != "" {
+			pendingAliases[name] = ref.AliasOf
+		} else {
+			standalone[name] = patch
+		}
 	}
 	// 复用主解析路径（含 above_XXXk 折算与有效性过滤）；resolvePricingEntries
 	// 对已存在条目做的自我修补是幂等的，不会二次改值。
-	if body, err := json.Marshal(leftover); err == nil {
-		if parsed, err := s.parsePricingData(body); err == nil {
-			maps.Copy(data, parsed)
+	if len(standalone) > 0 {
+		if body, err := json.Marshal(standalone); err == nil {
+			if parsed, err := s.parsePricingData(body); err == nil {
+				maps.Copy(data, parsed)
+			}
 		}
 	}
 
 	// 支持在 pricing.override_file 中通过 alias_of 引用目录/回退层已有模型（含链式引用与防循环）。
-	pendingAliases := make(map[string]string)
-	for name, patch := range leftover {
-		if _, ok := data[name]; ok {
-			continue
-		}
-		if !bytes.Contains(patch, []byte(`"alias_of"`)) {
-			continue
-		}
-		var entry LiteLLMRawEntry
-		if json.Unmarshal(patch, &entry) == nil && entry.AliasOf != "" && !entry.hasPrice() {
-			pendingAliases[name] = entry.AliasOf
-		}
-	}
 	for start := range pendingAliases {
 		var path []string
 		target := start
@@ -1293,14 +1308,16 @@ func (s *PricingService) mergeOverrideOnlyModels(data map[string]*LiteLLMModelPr
 			} else {
 				cloned.aliasTarget = target
 			}
-			applyOverrideAliasPatch(&cloned, leftover[name])
+			if !applyOverrideAliasPatch(&cloned, overrides[name]) {
+				break
+			}
 			data[name] = &cloned
 			target = name
 		}
 	}
 
 	var missing []string
-	for name := range leftover {
+	for name := range overrides {
 		if _, ok := data[name]; !ok {
 			missing = append(missing, name)
 		}
@@ -1313,58 +1330,24 @@ func (s *PricingService) mergeOverrideOnlyModels(data map[string]*LiteLLMModelPr
 	return data
 }
 
-// applyOverrideAliasPatch 将 override_file 中 alias_of 条目附带的局部字段覆写合并到克隆的目标价卡。
-func applyOverrideAliasPatch(pricing *LiteLLMModelPricing, patch json.RawMessage) {
-	if pricing == nil || len(patch) == 0 {
-		return
-	}
+// 只在副本上解码，缺省字段保留目标值，显式 0 也会生效。解析失败时调用方丢弃副本。
+func applyOverrideAliasPatch(pricing *LiteLLMModelPricing, patch json.RawMessage) bool {
 	var entry LiteLLMRawEntry
-	if json.Unmarshal(patch, &entry) != nil {
-		return
+	if json.Unmarshal(patch, &entry) != nil || json.Unmarshal(patch, pricing) != nil {
+		return false
 	}
-	if entry.InputCostPerTokenPriority != nil {
-		pricing.InputCostPerTokenPriority = *entry.InputCostPerTokenPriority
-	}
-	if entry.OutputCostPerTokenPriority != nil {
-		pricing.OutputCostPerTokenPriority = *entry.OutputCostPerTokenPriority
+	if entry.InputCostPerToken != nil || entry.OutputCostPerToken != nil {
+		pricing.TokenPricingAbsent = false
 	}
 	if entry.CacheCreationInputTokenCost != nil {
-		pricing.CacheCreationInputTokenCost = *entry.CacheCreationInputTokenCost
 		pricing.CacheCreationInputTokenCostExplicit = true
 	}
-	if entry.CacheCreationInputTokenCostPriority != nil {
-		pricing.CacheCreationInputTokenCostPriority = *entry.CacheCreationInputTokenCostPriority
+	if entry.LongContextInputTokenThreshold == nil && entry.LongContextInputCostMultiplier == nil &&
+		entry.LongContextOutputCostMultiplier == nil {
+		deriveLongContextFromAboveTierFields(patch, pricing)
 	}
-	if entry.CacheCreationInputTokenCostAbove1hr != nil {
-		pricing.CacheCreationInputTokenCostAbove1hr = *entry.CacheCreationInputTokenCostAbove1hr
-	}
-	if entry.CacheReadInputTokenCost != nil {
-		pricing.CacheReadInputTokenCost = *entry.CacheReadInputTokenCost
-	}
-	if entry.CacheReadInputTokenCostPriority != nil {
-		pricing.CacheReadInputTokenCostPriority = *entry.CacheReadInputTokenCostPriority
-	}
-	if entry.LongContextInputTokenThreshold != nil {
-		pricing.LongContextInputTokenThreshold = *entry.LongContextInputTokenThreshold
-	}
-	if entry.LongContextInputCostMultiplier != nil {
-		pricing.LongContextInputCostMultiplier = *entry.LongContextInputCostMultiplier
-	}
-	if entry.LongContextOutputCostMultiplier != nil {
-		pricing.LongContextOutputCostMultiplier = *entry.LongContextOutputCostMultiplier
-	}
-	if entry.CacheReadInputImageTokenCost != nil {
-		pricing.CacheReadInputImageTokenCost = *entry.CacheReadInputImageTokenCost
-	}
-	if entry.CacheStorageCostPerTokenPerHour != nil {
-		pricing.CacheStorageCostPerTokenPerHour = *entry.CacheStorageCostPerTokenPerHour
-	}
-	explicit := tokenPriceOverridesFromPatch(patch)
-	pricing.priceOverrides = tokenPriceOverrides{
-		input:     pricing.priceOverrides.input || explicit.input,
-		output:    pricing.priceOverrides.output || explicit.output,
-		cacheRead: pricing.priceOverrides.cacheRead || explicit.cacheRead,
-	}
+	pricing.priceOverrides = entry.mergeTokenPriceOverrides(pricing.priceOverrides)
+	return true
 }
 
 // buildPricingData 解析目录正文并依次叠加 fallback、override 两层，返回合并结果与
@@ -1392,6 +1375,8 @@ func (s *PricingService) loadPricingData(filePath string) error {
 }
 
 func (s *PricingService) loadPricingBytes(filePath string, data []byte) error {
+	s.updateMu.Lock()
+	defer s.updateMu.Unlock()
 	// 冷启动仍按原有策略加载可用目录，单个损坏的可选层只告警并跳过。
 	// 已有运行中快照时，远端刷新和本地热重载另行严格校验后再替换。
 	pricingData, customFilesHash, err := s.buildPricingData(data)
@@ -1403,6 +1388,10 @@ func (s *PricingService) loadPricingBytes(filePath string, data []byte) error {
 	hash := sha256.Sum256(data)
 	hashStr := hex.EncodeToString(hash[:])
 
+	// 升级前的元数据没有费率基线。以首次加载的有效本地目录作为对比起点。
+	if len(s.auditBaseline) == 0 && len(pricingData) > 0 {
+		s.auditBaseline = snapshotAuditRates(pricingData)
+	}
 	s.mu.Lock()
 	warnDroppedLongContextLadders(s.pricingData, pricingData)
 	s.pricingData = pricingData

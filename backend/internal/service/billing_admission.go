@@ -148,7 +148,7 @@ func (s *BillingAdmissionService) EvaluateTokenAdmission(ctx context.Context, in
 
 	// 若全局目录为空且无分组/渠道独立价卡，则判定为计费目录不可用 (503)
 	if (resolved == nil || (resolved.Source != PricingSourceGroup && resolved.Source != PricingSourceChannel)) &&
-		s.billingService.pricingService != nil && s.billingService.pricingService.GetSyncHealth().ModelCount == 0 {
+		s.billingService.pricingService != nil && s.billingService.pricingService.modelCount() == 0 {
 		return BillingAdmissionDecision{
 			Action:        BillingAdmissionReject,
 			ReasonCode:    BillingAdmissionReasonBillingUnavailable,

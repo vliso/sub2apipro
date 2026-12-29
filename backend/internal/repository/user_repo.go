@@ -1344,6 +1344,28 @@ func (r *userRepository) UpdateEmailWithAliasGuard(
 	email string,
 	passwordHash string,
 ) error {
+	return r.updateEmailWithAliasGuard(ctx, userID, email, passwordHash, "")
+}
+
+// UpdateEmailWithAliasGuardAndDomainLimit 在邮箱别名互斥的基础上，原子校验非白名单主域名
+// 不被其他未删除用户占用（允许当前用户在其已占用的同一主域名内换绑）。
+func (r *userRepository) UpdateEmailWithAliasGuardAndDomainLimit(
+	ctx context.Context,
+	userID int64,
+	email string,
+	passwordHash string,
+	domain string,
+) error {
+	return r.updateEmailWithAliasGuard(ctx, userID, email, passwordHash, normalizeEmailDomain(domain))
+}
+
+func (r *userRepository) updateEmailWithAliasGuard(
+	ctx context.Context,
+	userID int64,
+	email string,
+	passwordHash string,
+	domainLimit string,
+) error {
 	if userID <= 0 {
 		return service.ErrUserNotFound
 	}
@@ -1356,17 +1378,35 @@ func (r *userRepository) UpdateEmailWithAliasGuard(
 	}
 	client := tx.Client()
 
+	lockKeys := []string{
+		normalizedEmailUniquenessLockKey(email),
+		emailAliasUniquenessLockKey(email),
+	}
+	if domainLimit != "" {
+		lockKeys = append(lockKeys, registrationEmailDomainLockKey(domainLimit))
+	}
 	releaseEmailLock, err := lockRepositoryScopedKeys(
 		ctx,
 		client,
 		txAwareSQLExecutor(ctx, r.sql, r.client),
-		normalizedEmailUniquenessLockKey(email),
-		emailAliasUniquenessLockKey(email),
+		lockKeys...,
 	)
 	if err != nil {
 		return err
 	}
 	defer releaseEmailLock()
+
+	if domainLimit != "" {
+		otherCount, err := client.User.Query().
+			Where(dbuser.IDNEQ(userID), userEmailDomainPredicate(domainLimit)).
+			Count(ctx)
+		if err != nil {
+			return err
+		}
+		if otherCount > 0 {
+			return service.ErrEmailDomainRegistrationLimit
+		}
+	}
 
 	ownerID, exists, err := emailAliasOwnerIDWithClient(ctx, client, email, userID)
 	if err != nil {

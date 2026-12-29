@@ -77,7 +77,7 @@ function extractRegistrationEmailDomain(email: string): string {
   if (raw.indexOf('@', atIndex + 1) !== -1) {
     return ''
   }
-  return raw.slice(atIndex + 1)
+  return raw.slice(atIndex + 1).replace(/\.+$/, '')
 }
 
 export function isRegistrationEmailSuffixAllowed(

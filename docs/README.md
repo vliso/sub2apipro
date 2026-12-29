@@ -18,6 +18,11 @@
 - [宝塔反向代理调优](../deploy/baota/README.md) — Nginx SSE 流式反代与上线验收清单
 - [Docker 镜像与环境说明](../deploy/DOCKER.md) — GHCR 私有镜像拉取、卷挂载与健康检查
 
+## 平台运营与智能体对接规范
+
+- [平台命名规范与智能体上游对接手册（Markdown 权威版）](operations/NAMING_AND_UPSTREAM_SPEC.md) — 分组/渠道/账号命名规则、三层计费倍率口径、AI 对接新上游 6 步 SOP、Prompt 与 YAML 草案模板及可持续更新约定
+- [平台命名规范与上游对接手册（HTML 离线查阅版）](operations/naming-and-upstream-spec.html) — 支持本地浏览器离线打开、关键词搜索、深浅色切换与一键命名生成器
+
 ## 核心专项说明
 
 - [计费与支付配置指南（中文）](PAYMENT_CN.md) / [Payment Guide (EN)](PAYMENT.md) — 易支付 V1/V2、官方支付宝与微信、Stripe、Airwallex、多服务商排序、迁移 260 退役与 Webhook 安全

@@ -1,0 +1,864 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VSVE 命名规范与上游对接手册 · v1.0.0</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --surface-subtle: #f1f5f9;
+      --border: #e2e8f0;
+      --border-strong: #cbd5e1;
+      --text: #0f172a;
+      --text-secondary: #475569;
+      --text-muted: #64748b;
+      --accent: #0f172a;
+      --accent-soft: #e2e8f0;
+      --ok-bg: #ecfdf5;
+      --ok-border: #a7f3d0;
+      --ok-text: #065f46;
+      --bad-bg: #fef2f2;
+      --bad-border: #fecaca;
+      --bad-text: #991b1b;
+      --warn-bg: #fffbeb;
+      --warn-border: #fde68a;
+      --warn-text: #92400e;
+      --code-bg: #f1f5f9;
+      --code-text: #0f172a;
+      --radius: 10px;
+      --shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+    }
+
+    [data-theme="dark"] {
+      --bg: #0b1120;
+      --surface: #111827;
+      --surface-subtle: #1e293b;
+      --border: #1f2937;
+      --border-strong: #334155;
+      --text: #f1f5f9;
+      --text-secondary: #cbd5e1;
+      --text-muted: #94a3b8;
+      --accent: #f8fafc;
+      --accent-soft: #1e293b;
+      --ok-bg: rgba(16, 185, 129, 0.12);
+      --ok-border: rgba(16, 185, 129, 0.35);
+      --ok-text: #6ee7b7;
+      --bad-bg: rgba(239, 68, 68, 0.12);
+      --bad-border: rgba(239, 68, 68, 0.35);
+      --bad-text: #fca5a5;
+      --warn-bg: rgba(245, 158, 11, 0.12);
+      --warn-border: rgba(245, 158, 11, 0.35);
+      --warn-text: #fcd34d;
+      --code-bg: #1e293b;
+      --code-text: #e2e8f0;
+      --shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+      font-size: 14px;
+    }
+
+    .layout {
+      display: grid;
+      grid-template-columns: 248px 1fr;
+      min-height: 100vh;
+    }
+
+    .sidebar {
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      overflow-y: auto;
+      background: var(--surface);
+      border-right: 1px solid var(--border);
+      padding: 20px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand-title { font-weight: 700; font-size: 15px; letter-spacing: -0.01em; }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      background: var(--surface-subtle);
+      color: var(--text-secondary);
+      border: 1px solid var(--border);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+
+    .nav-group-label {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-muted);
+      margin: 8px 8px 4px;
+    }
+    .nav a {
+      display: block;
+      padding: 6px 10px;
+      border-radius: 7px;
+      color: var(--text-secondary);
+      text-decoration: none;
+      font-size: 13px;
+      transition: background 0.15s, color 0.15s;
+    }
+    .nav a:hover {
+      background: var(--surface-subtle);
+      color: var(--text);
+    }
+
+    .sidebar-footer {
+      margin-top: auto;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--text-muted);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .main {
+      max-width: 1020px;
+      width: 100%;
+      margin: 0 auto;
+      padding: 28px 32px 72px;
+    }
+
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 24px;
+      padding-bottom: 18px;
+      border-bottom: 1px solid var(--border);
+    }
+    .topbar h1 { margin: 0; font-size: 22px; letter-spacing: -0.02em; }
+    .topbar-sub { color: var(--text-secondary); font-size: 13px; margin-top: 4px; }
+
+    .controls { display: flex; align-items: center; gap: 8px; }
+    .search-input, select, input[type="text"] {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      padding: 7px 10px;
+      font-size: 13px;
+      outline: none;
+    }
+    .search-input:focus, select:focus, input[type="text"]:focus {
+      border-color: var(--text);
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    .btn:hover { background: var(--surface-subtle); }
+    .btn-primary {
+      background: var(--accent);
+      color: var(--bg);
+      border-color: var(--accent);
+    }
+    .btn-primary:hover { opacity: 0.9; background: var(--accent); }
+
+    section {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 22px 24px;
+      margin-bottom: 20px;
+      box-shadow: var(--shadow);
+    }
+    section.hidden-by-search { display: none; }
+
+    h2 {
+      margin: 0 0 12px;
+      font-size: 17px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    h3 { margin: 18px 0 8px; font-size: 14px; color: var(--text); }
+    p { margin: 6px 0 10px; color: var(--text-secondary); }
+
+    .alert {
+      padding: 10px 14px;
+      border-radius: 8px;
+      border: 1px solid var(--warn-border);
+      background: var(--warn-bg);
+      color: var(--warn-text);
+      font-size: 13px;
+      margin: 12px 0;
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+    .grid-4 {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    .card-mini {
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px 14px;
+    }
+    .card-mini strong { display: block; font-size: 13px; margin-bottom: 4px; }
+    .card-mini span { font-size: 12px; color: var(--text-secondary); }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 10px 0;
+      font-size: 13px;
+    }
+    th, td {
+      text-align: left;
+      padding: 9px 10px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    th {
+      font-weight: 600;
+      color: var(--text-secondary);
+      background: var(--surface-subtle);
+      font-size: 12px;
+    }
+
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      background: var(--code-bg);
+      color: var(--code-text);
+      padding: 2px 6px;
+      border-radius: 5px;
+    }
+    .pill-ok {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: var(--ok-bg);
+      border: 1px solid var(--ok-border);
+      color: var(--ok-text);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+    }
+    .pill-bad {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: var(--bad-bg);
+      border: 1px solid var(--bad-border);
+      color: var(--bad-text);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      text-decoration: line-through;
+    }
+
+    .code-block {
+      position: relative;
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px 14px;
+      margin: 10px 0;
+      overflow-x: auto;
+    }
+    .code-block pre {
+      margin: 0;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      line-height: 1.55;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .copy-btn {
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      padding: 4px 8px;
+      font-size: 11px;
+    }
+
+    .gen-row {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .gen-field label {
+      display: block;
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-bottom: 4px;
+    }
+    .gen-field select, .gen-field input { width: 100%; }
+    .gen-output {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .gen-result {
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .gen-result-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+    .gen-result-val {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+      word-break: break-all;
+    }
+
+    .checklist { list-style: none; padding: 0; margin: 8px 0; }
+    .checklist li {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      padding: 6px 0;
+      border-bottom: 1px dashed var(--border);
+      font-size: 13px;
+    }
+    .checklist li:last-child { border-bottom: none; }
+    .checklist input[type="checkbox"] { margin-top: 3px; }
+
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      background: var(--accent);
+      color: var(--bg);
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 500;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s;
+    }
+    .toast.show { opacity: 1; }
+
+    @media (max-width: 900px) {
+      .layout { grid-template-columns: 1fr; }
+      .sidebar { position: static; height: auto; border-right: none; border-bottom: 1px solid var(--border); }
+      .main { padding: 18px 16px 48px; }
+      .grid-2, .grid-4, .gen-row, .gen-output { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-title">VSVE 运营命名规范</span>
+        <span class="badge">v1.0.0</span>
+      </div>
+      <nav class="nav">
+        <div class="nav-group-label">快速工具</div>
+        <a href="#generator">命名生成器（一键复制）</a>
+
+        <div class="nav-group-label">核心规范</div>
+        <a href="#principles">1. 核心设计原则</a>
+        <a href="#groups">2. 分组命名（面向用户）</a>
+        <a href="#channels">3. 渠道命名（面向管理员）</a>
+        <a href="#accounts">4. 账号命名（面向管理员）</a>
+        <a href="#billing">5. 三层计费与倍率速查</a>
+
+        <div class="nav-group-label">智能体协作</div>
+        <a href="#sop">6. AI 对接新上游 6 步 SOP</a>
+        <a href="#prompt">7. AI 标准指令与模板</a>
+        <a href="#governance">8. 可持续更新与变更日志</a>
+      </nav>
+      <div class="sidebar-footer">
+        <div>权威信源：<code>NAMING_AND_UPSTREAM_SPEC.md</code></div>
+        <div>适用版本：<code>sub2apipro v2.1.6+</code></div>
+        <div>最后更新：2026-12-28</div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <div class="topbar">
+        <div>
+          <h1>VSVE 平台命名规范与智能体上游对接手册</h1>
+          <div class="topbar-sub">前后台解耦 · 分组清爽面向用户 · 渠道与账号清晰溯源 · 可持续供 AI / 智能体复用</div>
+        </div>
+        <div class="controls">
+          <input id="searchBox" class="search-input" type="text" placeholder="搜索规则、字段、示例..." />
+          <button id="themeBtn" class="btn" type="button">切换深色</button>
+        </div>
+      </div>
+
+      <div class="alert">
+        <strong>安全红线：</strong>本手册与同目录 MD 文件随 Git 仓库同步。<strong>严禁</strong>写入任何真实 API Key、上游后台密码、Cookie 或真实采购底价账本；在方案草案中一律使用 <code>&lt;API_KEY_REDACTED&gt;</code> 占位。
+      </div>
+
+      <!-- Interactive Generator -->
+      <section id="generator" data-searchable>
+        <h2>命名生成器 <span class="badge">按规范即时生成</span></h2>
+        <div class="gen-row">
+          <div class="gen-field">
+            <label for="genPlatform">平台 / 系列</label>
+            <select id="genPlatform">
+              <option value="openai|GPT 系列">OpenAI / GPT 系列</option>
+              <option value="anthropic|Claude">Anthropic / Claude</option>
+              <option value="gemini|Gemini">Google / Gemini</option>
+              <option value="deepseek|DeepSeek">DeepSeek</option>
+              <option value="grok|Grok">xAI / Grok</option>
+              <option value="glm|GLM">智谱 / GLM</option>
+              <option value="kimi|Kimi">月之暗面 / Kimi</option>
+              <option value="minimax|MiniMax">MiniMax</option>
+              <option value="composite|国产模型聚合">国产模型聚合</option>
+              <option value="video|视频">视频模型</option>
+            </select>
+          </div>
+          <div class="gen-field">
+            <label for="genTier">分组定位 / 档位</label>
+            <select id="genTier">
+              <option value="">通用主分组（无标签）</option>
+              <option value="【特惠】">【特惠】</option>
+              <option value="【稳定】">【稳定】</option>
+              <option value="【企业】">【企业】</option>
+              <option value="【生图】">【生图】</option>
+              <option value="【按次】">【按次】</option>
+              <option value="【按秒】">【按秒】</option>
+              <option value="（限 CC 客户端）">（限 CC 客户端）</option>
+            </select>
+          </div>
+          <div class="gen-field">
+            <label for="genSource">上游代号（仅后台可见）</label>
+            <input id="genSource" type="text" value="pool" placeholder="如 pool / ag / magpie / relayA" />
+          </div>
+          <div class="gen-field">
+            <label for="genType">账号类型 & 序号</label>
+            <div style="display:flex; gap:6px;">
+              <select id="genType" style="flex:1;">
+                <option value="oauth">oauth (号池)</option>
+                <option value="key">key (按量/中转)</option>
+                <option value="sub">sub (包月订阅)</option>
+                <option value="free">free (免费池)</option>
+              </select>
+              <input id="genSeq" type="text" value="01" style="width:58px;" />
+            </div>
+          </div>
+        </div>
+        <div class="gen-output">
+          <div class="gen-result">
+            <div class="gen-result-head">
+              <span>分组名（面向用户）</span>
+              <button class="btn" type="button" onclick="copyText('outGroup')">复制</button>
+            </div>
+            <div class="gen-result-val" id="outGroup">GPT 系列</div>
+          </div>
+          <div class="gen-result">
+            <div class="gen-result-head">
+              <span>渠道名（面向管理员）</span>
+              <button class="btn" type="button" onclick="copyText('outChannel')">复制</button>
+            </div>
+            <div class="gen-result-val" id="outChannel">openai-pool-main</div>
+          </div>
+          <div class="gen-result">
+            <div class="gen-result-head">
+              <span>账号名（面向管理员）</span>
+              <button class="btn" type="button" onclick="copyText('outAccount')">复制</button>
+            </div>
+            <div class="gen-result-val" id="outAccount">openai-pool-oauth-01</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 1. Principles -->
+      <section id="principles" data-searchable>
+        <h2>1. 核心设计原则</h2>
+        <div class="grid-4">
+          <div class="card-mini">
+            <strong>前后台彻底解耦</strong>
+            <span>分组名只写给用户看的模型系列与档位；上游站名、号池代号一律放渠道与账号名。</span>
+          </div>
+          <div class="card-mini">
+            <strong>克制分组防碎片化</strong>
+            <span>常规一厂一组，国产模型优先聚合；仅明确有质量档位、爆款特惠或限端时拆分。</span>
+          </div>
+          <div class="card-mini">
+            <strong>少改单价多用倍率</strong>
+            <span>文本模型走官方目录价 × 分组倍率；仅缺价模型、按次生图/视频配渠道自定义价。</span>
+          </div>
+          <div class="card-mini">
+            <strong>成本倍率如实填</strong>
+            <span>自有号池/包月池填 <code>0</code>；按量上游填真实拿货倍率，避免后台假倒挂。</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. Groups -->
+      <section id="groups" data-searchable>
+        <h2>2. 分组命名规范（面向用户）</h2>
+        <p>格式：<code>&lt;系列名&gt;</code> · <code>&lt;系列名&gt;【&lt;档位/卖点&gt;】</code> · <code>&lt;系列名&gt;（&lt;使用限制&gt;）</code> · <code>&lt;模型展示名&gt;【特惠】</code></p>
+        <table>
+          <thead>
+            <tr>
+              <th>场景</th>
+              <th>推荐命名</th>
+              <th>禁止命名</th>
+              <th>说明</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>OpenAI 通用主组</td>
+              <td><span class="pill-ok">GPT 系列</span></td>
+              <td><span class="pill-bad">OpenAI / gpt测试组</span></td>
+              <td>统一系列口径，更易理解</td>
+            </tr>
+            <tr>
+              <td>爆款单模型特惠</td>
+              <td><span class="pill-ok">GPT-6.3-Astra【特惠】</span></td>
+              <td><span class="pill-bad">astra低价反重力</span></td>
+              <td>单拎引流款，不拉低主组利润</td>
+            </tr>
+            <tr>
+              <td>Claude 限客户端</td>
+              <td><span class="pill-ok">Claude（限 CC 客户端）</span></td>
+              <td><span class="pill-bad">claude-ccmax-毛子</span></td>
+              <td>限制写进圆括号，隐藏上游来源</td>
+            </tr>
+            <tr>
+              <td>Gemini 主组</td>
+              <td><span class="pill-ok">Gemini</span></td>
+              <td><span class="pill-bad">gemini反重力</span></td>
+              <td>去掉内部号池代号</td>
+            </tr>
+            <tr>
+              <td>国产模型聚合</td>
+              <td><span class="pill-ok">国产模型聚合</span></td>
+              <td><span class="pill-bad">DeepSeek系列智能路由</span></td>
+              <td>聚合 DeepSeek/GLM/Kimi/MiniMax</td>
+            </tr>
+            <tr>
+              <td>单独国产厂商</td>
+              <td><span class="pill-ok">DeepSeek</span> / <span class="pill-ok">MiniMax</span></td>
+              <td><span class="pill-bad">DeppSeek</span> / <span class="pill-bad">MinMax</span></td>
+              <td>严格校验官方英文拼写</td>
+            </tr>
+            <tr>
+              <td>视频模型</td>
+              <td><span class="pill-ok">视频【按次】</span> / <span class="pill-ok">视频【按秒】</span></td>
+              <td><span class="pill-bad">seedance中转</span></td>
+              <td>按计费方式清晰区分</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <!-- 3. Channels -->
+      <section id="channels" data-searchable>
+        <h2>3. 渠道命名与计费基准规范（面向管理员）</h2>
+        <p>标准格式：<code>&lt;平台代码&gt;-&lt;上游来源&gt;-&lt;用途/特征&gt;</code>（连字符分隔、无空格）。</p>
+        <div class="grid-2">
+          <div class="card-mini">
+            <strong>推荐渠道名示例</strong>
+            <span>
+              <code>openai-pool-main</code> · <code>openai-official-key</code><br />
+              <code>gemini-antigravity-text</code> · <code>gemini-antigravity-image</code><br />
+              <code>deepseek-router-auto</code> · <code>cn-aggregate-relay</code>
+            </span>
+          </div>
+          <div class="card-mini">
+            <strong>计费基准（billing_model_source）选择</strong>
+            <span>
+              • 智能路由（<code>auto/*</code>）且上游返回规范 model 名 → <strong>按上游响应模型计费</strong><br />
+              • 上游返回私有前缀/怪异后缀 → <strong>以渠道映射后的模型计费</strong> 或 <strong>以请求模型计费</strong>
+            </span>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. Accounts -->
+      <section id="accounts" data-searchable>
+        <h2>4. 账号命名规范（面向管理员）</h2>
+        <p>标准格式：<code>&lt;平台代码&gt;-&lt;上游代号&gt;-&lt;类型&gt;-&lt;两位序号&gt;</code>（类型：<code>oauth</code> / <code>key</code> / <code>sub</code> / <code>free</code>）。</p>
+        <p>示例：<code>openai-pool-oauth-01</code> · <code>openai-relayA-key-01</code> · <code>gemini-ag-oauth-01</code> · <code>deepseek-magpie-key-01</code></p>
+      </section>
+
+      <!-- 5. Billing -->
+      <section id="billing" data-searchable>
+        <h2>5. 三层计费与倍率速查</h2>
+        <div class="code-block">
+          <pre>用户实际扣费 = 模型基准价（渠道自定义价优先，否则官方目录价） × 分组倍率（或用户专属倍率） × 峰谷倍率
+账号统计成本 = 模型统计价 × 账号计费倍率
+账面毛利     = 用户实际扣费 - 账号统计成本</pre>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>配置项</th>
+              <th>位置</th>
+              <th>影响用户扣费/广场？</th>
+              <th>规范填写</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>渠道自定义价</strong></td>
+              <td>渠道管理 → 模型定价</td>
+              <td><strong>是</strong>（覆盖官方基准价）</td>
+              <td>常规留空；仅缺价模型、按次生图/视频、特殊阶梯价配置</td>
+            </tr>
+            <tr>
+              <td><strong>分组倍率</strong></td>
+              <td>分组管理 → 编辑分组</td>
+              <td><strong>是</strong>（卖价倍率）</td>
+              <td>决定用户实付和模型广场折后价</td>
+            </tr>
+            <tr>
+              <td><strong>高峰时段倍率</strong></td>
+              <td>分组 / 渠道设置</td>
+              <td><strong>是</strong>（按时段叠加）</td>
+              <td>拥堵线路按需开启（如工作日 09:00–12:00 / 14:00–18:00）</td>
+            </tr>
+            <tr>
+              <td><strong>账号计费倍率</strong></td>
+              <td>账号管理 → 编辑账号</td>
+              <td><strong>否</strong>（仅后台算成本）</td>
+              <td><strong>自有号池/包月填 <code>0</code></strong>；按量中转填真实拿货倍率（如 <code>0.2</code>）</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <!-- 6. SOP -->
+      <section id="sop" data-searchable>
+        <h2>6. AI / 智能体对接新上游 6 步 SOP</h2>
+        <table>
+          <thead>
+            <tr>
+              <th style="width:84px;">步骤</th>
+              <th>动作要求</th>
+              <th>产出 / 校验点</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Step 1</strong></td>
+              <td>只读调研上游（模型广场 / 定价 / 文档）</td>
+              <td>协议端点、精确 Model ID、拿货折算倍率、限端约束</td>
+            </tr>
+            <tr>
+              <td><strong>Step 2</strong></td>
+              <td>按规范生成《上游接入方案草案》</td>
+              <td>分组/渠道/账号命名合规、无倒挂、标出本地缺价模型</td>
+            </tr>
+            <tr>
+              <td><strong>Step 3</strong></td>
+              <td>脱敏检查</td>
+              <td>零真实 Key / 密码 / Cookie 落盘</td>
+            </tr>
+            <tr>
+              <td><strong>Step 4</strong></td>
+              <td>管理员确认后按顺序录入</td>
+              <td>先渠道定价 → 再账号（含成本倍率） → 再关联分组</td>
+            </tr>
+            <tr>
+              <td><strong>Step 5</strong></td>
+              <td>发 1 条低成本测试请求完成 5 项验收</td>
+              <td>见下方可勾选验收清单</td>
+            </tr>
+            <tr>
+              <td><strong>Step 6</strong></td>
+              <td>有新规则/新平台时沉淀回规范</td>
+              <td>先改 MD 再同步本 HTML，同步递增版本号</td>
+            </tr>
+          </tbody>
+        </table>
+        <h3>上线前 5 项验收清单（可直接勾选）</h3>
+        <ul class="checklist">
+          <li><input type="checkbox" /> <span>目标模型端到端返回 200 且流式 SSE 输出正常</span></li>
+          <li><input type="checkbox" /> <span>使用记录中绿色「实际」符合 <code>基准价 × 分组倍率</code>，无 <code>¥0.0000</code> 漏计费</span></li>
+          <li><input type="checkbox" /> <span>使用记录中橙色 <code>A</code>「成本」符合账号计费倍率（号池为 0，按量按真实拿货倍率）</span></li>
+          <li><input type="checkbox" /> <span>前台模型广场正常显示模型、折后价与分组标签，无上游站名或内部词泄露</span></li>
+          <li><input type="checkbox" /> <span>运维监控无新增「未定价模型」「成本倒挂」P0 告警</span></li>
+        </ul>
+      </section>
+
+      <!-- 7. Prompt -->
+      <section id="prompt" data-searchable>
+        <h2>7. 给 AI 对接新上游的标准指令（一键复制）</h2>
+        <div class="code-block">
+          <button class="btn copy-btn" type="button" onclick="copyText('aiPromptCode')">复制指令</button>
+          <pre id="aiPromptCode">请先阅读项目规范文档 `docs/operations/NAMING_AND_UPSTREAM_SPEC.md`，然后帮我以只读方式调研以下上游站点：
+- 上游站点：&lt;填入网址，如 https://example.com&gt;
+- 我的采购模式：&lt;自有号池(倍率0) / 按量采购(拿货约0.2x) / 包月订阅&gt;
+- 计划接入的模型范围：&lt;如 GPT-6.3-Astra、Claude、国产模型等&gt;
+
+要求：
+1. 严格按照规范的 6 步 SOP 执行，输出标准《上游接入方案草案》（YAML 格式）；
+2. 给出建议的分组归属（优先复用现有分组，命名面向用户、不暴露上游名）、渠道名、账号名、计费基准、账号计费倍率与分组卖价倍率；
+3. 检查目标模型在本地定价表里是否缺价，若缺价给出需要填写的渠道自定义价；
+4. 明确标出是否存在成本倒挂风险或客户端限制；
+5. 严禁记录任何真实 API Key 或敏感凭据。</pre>
+        </div>
+      </section>
+
+      <!-- 8. Governance -->
+      <section id="governance" data-searchable>
+        <h2>8. 可持续更新与变更日志</h2>
+        <p><strong>维护约定</strong>：修改规范时先改权威文件 <code>docs/operations/NAMING_AND_UPSTREAM_SPEC.md</code>，再同步更新本 HTML，并按语义化版本递增（<code>PATCH</code> 补示例 / <code>MINOR</code> 增词表或规则 / <code>MAJOR</code> 命名格式变更）。</p>
+        <table>
+          <thead>
+            <tr>
+              <th style="width:90px;">版本</th>
+              <th style="width:120px;">日期</th>
+              <th>变更摘要</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>v1.0.0</code></td>
+              <td>2026-12-28</td>
+              <td>初始版本：确立分组/渠道/账号命名规范、三层计费倍率口径、AI 上游对接 6 步 SOP、一键命名生成器与标准 Prompt 模板。</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast" class="toast">已复制到剪贴板</div>
+
+  <script>
+    const themeBtn = document.getElementById('themeBtn');
+    const savedTheme = localStorage.getItem('vsve_spec_theme');
+    if (savedTheme === 'dark') {
+      document.documentElement.setAttribute('data-theme', 'dark');
+      themeBtn.textContent = '切换浅色';
+    }
+    themeBtn.addEventListener('click', () => {
+      const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+      if (isDark) {
+        document.documentElement.removeAttribute('data-theme');
+        localStorage.setItem('vsve_spec_theme', 'light');
+        themeBtn.textContent = '切换深色';
+      } else {
+        document.documentElement.setAttribute('data-theme', 'dark');
+        localStorage.setItem('vsve_spec_theme', 'dark');
+        themeBtn.textContent = '切换浅色';
+      }
+    });
+
+    const genPlatform = document.getElementById('genPlatform');
+    const genTier = document.getElementById('genTier');
+    const genSource = document.getElementById('genSource');
+    const genType = document.getElementById('genType');
+    const genSeq = document.getElementById('genSeq');
+
+    function slugify(val, fallback) {
+      const cleaned = (val || '').trim().toLowerCase().replace(/[^a-z0-9\u4e00-\u9fa5_-]+/g, '-').replace(/^-+|-+$/g, '');
+      return cleaned || fallback;
+    }
+
+    function updateGenerator() {
+      const [code, series] = genPlatform.value.split('|');
+      const tier = genTier.value;
+      const source = slugify(genSource.value, 'pool');
+      const accType = genType.value;
+      const seq = (genSeq.value || '01').trim().padStart(2, '0');
+
+      const channelUsage = tier.includes('生图') ? 'image' : tier.includes('按次') ? 'per-req' : tier.includes('按秒') ? 'per-sec' : tier.includes('稳定') ? 'stable' : tier.includes('企业') ? 'enterprise' : 'main';
+
+      document.getElementById('outGroup').textContent = series + tier;
+      document.getElementById('outChannel').textContent = `${code}-${source}-${channelUsage}`;
+      document.getElementById('outAccount').textContent = `${code}-${source}-${accType}-${seq}`;
+    }
+
+    [genPlatform, genTier, genSource, genType, genSeq].forEach(el => {
+      el.addEventListener('input', updateGenerator);
+      el.addEventListener('change', updateGenerator);
+    });
+    updateGenerator();
+
+    function copyText(id) {
+      const text = document.getElementById(id).textContent;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(showToast);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        showToast();
+      }
+    }
+
+    function showToast() {
+      const t = document.getElementById('toast');
+      t.classList.add('show');
+      setTimeout(() => t.classList.remove('show'), 1600);
+    }
+
+    document.getElementById('searchBox').addEventListener('input', (e) => {
+      const q = e.target.value.trim().toLowerCase();
+      document.querySelectorAll('section[data-searchable]').forEach(sec => {
+        if (!q || sec.textContent.toLowerCase().includes(q)) {
+          sec.classList.remove('hidden-by-search');
+        } else {
+          sec.classList.add('hidden-by-search');
+        }
+      });
+    });
+  </script>
+</body>
+</html>

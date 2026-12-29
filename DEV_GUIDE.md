@@ -1,6 +1,6 @@
 # VSVE 开发与架构指南 (DEV_GUIDE)
 
-> 本文档说明 VSVE 的目录、构建与开发约定。最新反馈修复与验收见 [12 月 26 日反馈记录](./docs/FEEDBACK_2026_12_26.md) 与 [上线反馈评审与回归记录](./docs/ONLINE_FEEDBACK_REVIEW_CN.md)；**代码推送与发布必须严格执行 [推送与发布标准操作流程（SOP）](./docs/PUSH_AND_RELEASE_SOP.md)**；完整索引见 [文档索引](./docs/README.md)。
+> 本文档说明 VSVE 的目录、构建与开发约定。最新反馈修复与验收见 [12 月 26 日反馈记录](./docs/FEEDBACK_2026_12_26.md) 与 [上线反馈评审与回归记录](./docs/ONLINE_FEEDBACK_REVIEW_CN.md)；**代码推送与发布必须严格执行 [推送与发布标准操作流程（SOP）](./docs/PUSH_AND_RELEASE_SOP.md)**；分组/渠道/账号命名与智能体对接上游遵循 [平台命名规范与智能体上游对接手册](./docs/operations/NAMING_AND_UPSTREAM_SPEC.md)；完整索引见 [文档索引](./docs/README.md)。
 
 ---
 

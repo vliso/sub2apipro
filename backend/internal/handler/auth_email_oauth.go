@@ -178,6 +178,10 @@ func (h *AuthHandler) emailOAuthCallbackWithProfile(
 		redirectOAuthError(c, frontendCallback, infraerrors.Reason(err), infraerrors.Message(err), "")
 		return
 	} else if shouldCreate {
+		if policyErr := h.authService.ValidateEmailOAuthRegistrationAllowed(c.Request.Context(), profile.Email, provider); policyErr != nil {
+			redirectOAuthError(c, frontendCallback, infraerrors.Reason(policyErr), infraerrors.Message(policyErr), "")
+			return
+		}
 		if pendingErr := h.createEmailOAuthRegistrationPendingSession(c, provider, frontendCallback, redirectTo, profile); pendingErr != nil {
 			redirectOAuthError(c, frontendCallback, infraerrors.Reason(pendingErr), infraerrors.Message(pendingErr), "")
 			return

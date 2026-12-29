@@ -125,6 +125,9 @@ func (s *AuthService) RegisterOAuthEmailAccount(
 	if isReservedEmail(email) {
 		return nil, nil, ErrEmailReserved
 	}
+	if err := s.validateRegistrationEmailPreCheck(ctx, email); err != nil {
+		return nil, nil, err
+	}
 	if err := s.VerifyOAuthEmailCode(ctx, email, verifyCode); err != nil {
 		slog.Error("oauth email register: verify code failed", "email", email, "error", err.Error())
 		return nil, nil, err
@@ -171,6 +174,8 @@ func (s *AuthService) RegisterOAuthEmailAccount(
 		switch {
 		case errors.Is(err, ErrEmailExists):
 			return nil, nil, ErrEmailExists
+		case errors.Is(err, ErrEmailSuffixNotAllowed):
+			return nil, nil, err
 		case errors.Is(err, ErrEmailDomainRegistrationLimit):
 			return nil, nil, ErrEmailDomainRegistrationLimit
 		default:
@@ -220,6 +225,9 @@ func (s *AuthService) RegisterVerifiedOAuthEmailAccount(
 	if strings.TrimSpace(password) == "" {
 		return nil, nil, infraerrors.BadRequest("PASSWORD_REQUIRED", "password is required")
 	}
+	if err := s.validateRegistrationEmailPreCheck(ctx, email); err != nil {
+		return nil, nil, err
+	}
 	if _, err := s.validateOAuthRegistrationInvitation(ctx, invitationCode); err != nil {
 		return nil, nil, err
 	}
@@ -262,6 +270,8 @@ func (s *AuthService) RegisterVerifiedOAuthEmailAccount(
 		switch {
 		case errors.Is(err, ErrEmailExists):
 			return nil, nil, ErrEmailExists
+		case errors.Is(err, ErrEmailSuffixNotAllowed):
+			return nil, nil, err
 		case errors.Is(err, ErrEmailDomainRegistrationLimit):
 			return nil, nil, ErrEmailDomainRegistrationLimit
 		default:

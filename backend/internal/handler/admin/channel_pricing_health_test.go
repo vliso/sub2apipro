@@ -244,6 +244,45 @@ func TestChannelHandler_GetPricingHealth_ClassifiesAnomalies(t *testing.T) {
 	require.Equal(t, http.StatusTooManyRequests, syncW2.Code)
 }
 
+func TestChannelHandler_CacheOnlyIncreaseReachesHealth(t *testing.T) {
+	remote := &stubPricingRemoteClient{body: []byte(`{"model":{"input_cost_per_token":1e-6,"cache_read_input_token_cost":1e-7}}`)}
+	pricing := service.NewPricingService(&config.Config{Pricing: config.PricingConfig{
+		DataDir: t.TempDir(), RemoteURL: "https://example.com/prices.json",
+	}}, remote)
+	require.NoError(t, pricing.ForceUpdate())
+	remote.body = []byte(`{"model":{"input_cost_per_token":1e-6,"cache_read_input_token_cost":3e-7}}`)
+	r := gin.New()
+	handler := NewChannelHandler(nil, nil, pricing)
+	r.POST("/audit", handler.TriggerPricingAuditSync)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/audit", nil))
+	require.Equal(t, http.StatusOK, w.Code)
+	var response struct {
+		Data struct {
+			Health PricingHealthResponse `json:"health"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
+	health := response.Data.Health
+	require.Equal(t, 1, health.Summary.PriceIncreasedModels)
+	require.Len(t, health.Anomalies, 1)
+	require.Contains(t, health.Anomalies[0].Detail, "cache_read")
+	require.Len(t, health.PriceChanges, 1)
+	require.Equal(t, []service.PricingRateChange{{Field: "cache_read", Old: 1e-7, New: 3e-7, Direction: "increased"}}, health.PriceChanges[0].RateChanges)
+	require.NotContains(t, w.Body.String(), "audited_rates")
+}
+
+func TestChannelHandler_AuditWithoutSourceCannotReturnSuccess(t *testing.T) {
+	pricing := service.NewPricingService(&config.Config{Pricing: config.PricingConfig{DataDir: t.TempDir()}}, nil)
+	r := gin.New()
+	handler := NewChannelHandler(nil, nil, pricing)
+	r.POST("/audit", handler.TriggerPricingAuditSync)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/audit", nil))
+	require.Equal(t, http.StatusServiceUnavailable, w.Code)
+	require.True(t, pricing.GetSyncHealth().WeeklyAuditOverdue)
+}
+
 func TestPricingHealthEffectiveRates(t *testing.T) {
 	pos, zero := 0.00001, 0.0
 	max := 100

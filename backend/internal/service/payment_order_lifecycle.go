@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
@@ -31,6 +33,7 @@ const (
 	checkPaidResultQueryFailed = "query_failed"
 
 	pendingPaymentReconcileLimit = 20
+	pendingPaymentCursorKey      = "payment_pending_reconcile_cursor"
 
 	// paymentExpiryQueryRetryWindow bounds how long the expiry job keeps a
 	// timed-out order pending while the upstream status query keeps failing.
@@ -145,6 +148,10 @@ func (s *PaymentService) cancelCore(ctx context.Context, o *dbent.PaymentOrder, 
 	if err != nil {
 		return "", fmt.Errorf("update order status: %w", err)
 	}
+	if c == 0 && fs == OrderStatusExpired {
+		// A concurrent notification/cancellation already advanced the order.
+		return "", nil
+	}
 	if c > 0 {
 		auditAction := "ORDER_CANCELLED"
 		if fs == OrderStatusExpired {
@@ -165,18 +172,21 @@ func (s *PaymentService) reconcilePaid(ctx context.Context, o *dbent.PaymentOrde
 
 func (s *PaymentService) checkPaidWithOptions(ctx context.Context, o *dbent.PaymentOrder, opts checkPaidOptions) string {
 	prov, err := s.getOrderProvider(ctx, o)
-	if err != nil {
-		return ""
+	if err != nil || prov == nil {
+		return checkPaidResultQueryFailed
 	}
 	queryRef := paymentOrderQueryReference(o, prov)
 	if queryRef == "" {
-		return ""
+		return checkPaidResultQueryFailed
 	}
 	finishProviderCall := servertiming.ObserveDependency(ctx, "payment")
 	resp, err := prov.QueryOrder(ctx, queryRef)
 	finishProviderCall()
 	if err != nil {
 		slog.Warn("query upstream failed", "orderID", o.ID, "error", err)
+		return checkPaidResultQueryFailed
+	}
+	if resp == nil {
 		return checkPaidResultQueryFailed
 	}
 	if resp.Status == payment.ProviderStatusPaid {
@@ -190,7 +200,7 @@ func (s *PaymentService) checkPaidWithOptions(ctx context.Context, o *dbent.Paym
 			slog.Warn("query upstream returned invalid paid amount", "orderID", o.ID, "queryRef", queryRef, "paid", resp.Amount)
 			retriedResp, retryOK := requeryPaidOrderOnce(ctx, prov, queryRef)
 			if !retryOK {
-				return ""
+				return checkPaidResultQueryFailed
 			}
 			resp = retriedResp
 		}
@@ -211,6 +221,11 @@ func (s *PaymentService) checkPaidWithOptions(ctx context.Context, o *dbent.Paym
 			// Still return already_paid — order was paid, fulfillment can be retried
 		}
 		return checkPaidResultAlreadyPaid
+	}
+	switch resp.Status {
+	case payment.ProviderStatusPending, payment.ProviderStatusFailed, payment.ProviderStatusRefunded:
+	default:
+		return checkPaidResultQueryFailed
 	}
 	if !opts.cancelIfUnpaid {
 		return ""
@@ -317,11 +332,60 @@ func (s *PaymentService) VerifyOrderByOutTradeNo(ctx context.Context, outTradeNo
 	return o, nil
 }
 
+// The leader can change between ticks. Freeze the creation cutoff at the start
+// of each sweep and seek by immutable ID, including orders with tied timestamps.
+type pendingPaymentCursor struct {
+	Through time.Time
+	ID      int64
+}
+
+func (s *PaymentService) loadPendingPaymentCursor(ctx context.Context) (pendingPaymentCursor, error) {
+	if s.configService == nil || s.configService.settingRepo == nil {
+		return s.reconcileCursor, nil
+	}
+	raw, err := s.configService.settingRepo.GetValue(ctx, pendingPaymentCursorKey)
+	if err != nil && !errors.Is(err, ErrSettingNotFound) {
+		return pendingPaymentCursor{}, fmt.Errorf("load pending payment cursor: %w", err)
+	}
+	var cursor pendingPaymentCursor
+	if raw != "" && json.Unmarshal([]byte(raw), &cursor) != nil {
+		slog.Warn("invalid pending payment cursor, restarting reconciliation")
+		return pendingPaymentCursor{}, nil
+	}
+	return cursor, nil
+}
+
+func (s *PaymentService) savePendingPaymentCursor(ctx context.Context, cursor pendingPaymentCursor) error {
+	if s.configService == nil || s.configService.settingRepo == nil {
+		s.reconcileCursor = cursor
+		return nil
+	}
+	raw, err := json.Marshal(cursor)
+	if err != nil {
+		return err
+	}
+	// Preserve attempted work even if a slow provider exhausted the query budget.
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+	defer cancel()
+	if err := s.configService.settingRepo.Set(saveCtx, pendingPaymentCursorKey, string(raw)); err != nil {
+		return fmt.Errorf("save pending payment cursor: %w", err)
+	}
+	return nil
+}
+
 // ReconcilePendingPaymentOrders actively checks recent pending Alipay and WeChat
 // orders so missed provider notifications do not wait until order expiry to fulfill.
 func (s *PaymentService) ReconcilePendingPaymentOrders(ctx context.Context) (int, error) {
+	if !s.reconcileMu.TryLock() {
+		return 0, nil
+	}
+	defer s.reconcileMu.Unlock()
+	cursor, err := s.loadPendingPaymentCursor(ctx)
+	if err != nil {
+		return 0, err
+	}
 	now := time.Now()
-	orders, err := s.entClient.PaymentOrder.Query().
+	base := s.entClient.PaymentOrder.Query().
 		Where(
 			paymentorder.StatusEQ(OrderStatusPending),
 			paymentorder.ExpiresAtGT(now),
@@ -336,20 +400,46 @@ func (s *PaymentService) ReconcilePendingPaymentOrders(ctx context.Context) (int
 				paymentorder.ProviderKeyHasPrefix(payment.TypeAlipay+"_"),
 			),
 		).
-		Order(dbent.Asc(paymentorder.FieldCreatedAt)).
-		Limit(pendingPaymentReconcileLimit).
-		All(ctx)
+		Order(dbent.Asc(paymentorder.FieldID)).
+		Limit(pendingPaymentReconcileLimit + 1)
+	q := base.Clone()
+	through := now
+	if cursor.ID != 0 {
+		through = cursor.Through
+		q.Where(paymentorder.IDGT(cursor.ID))
+	}
+	orders, err := q.Where(paymentorder.CreatedAtLTE(through)).All(ctx)
+	if err == nil && len(orders) == 0 && cursor.ID != 0 {
+		// The unvisited tail may have completed or expired since the last tick.
+		through = now
+		orders, err = base.Where(paymentorder.CreatedAtLTE(through)).All(ctx)
+	}
 	if err != nil {
 		return 0, fmt.Errorf("query pending payment orders: %w", err)
 	}
 
-	recovered := 0
-	for _, order := range orders {
+	recovered, attempted := 0, 0
+	for _, order := range orders[:min(len(orders), pendingPaymentReconcileLimit)] {
+		if ctx.Err() != nil {
+			break
+		}
 		if s.reconcilePaid(ctx, order) == checkPaidResultAlreadyPaid {
 			recovered++
 		}
+		attempted++
 	}
-	return recovered, nil
+	var next pendingPaymentCursor
+	if attempted < len(orders) {
+		if attempted == 0 {
+			return recovered, ctx.Err()
+		}
+		last := orders[attempted-1]
+		next = pendingPaymentCursor{Through: through, ID: last.ID}
+	}
+	if next != cursor {
+		err = s.savePendingPaymentCursor(ctx, next)
+	}
+	return recovered, errors.Join(ctx.Err(), err)
 }
 
 // VerifyOrderPublic returns the currently persisted public order state without
@@ -397,10 +487,22 @@ func (s *PaymentService) ExpireTimedOutOrders(ctx context.Context) (int, error) 
 		return 0, fmt.Errorf("query expired: %w", err)
 	}
 	n := 0
+	failed := 0
+	var firstErr error
 	for _, o := range orders {
+		if ctx.Err() != nil {
+			break
+		}
 		// Check upstream payment status before expiring — the user may have
 		// paid just before timeout and the webhook hasn't arrived yet.
-		outcome, _ := s.cancelCore(ctx, o, OrderStatusExpired, "system", "order expired")
+		outcome, err := s.cancelCore(ctx, o, OrderStatusExpired, "system", "order expired")
+		if err != nil {
+			failed++
+			if firstErr == nil {
+				firstErr = fmt.Errorf("order %d: %w", o.ID, err)
+			}
+			continue
+		}
 		if outcome == checkPaidResultAlreadyPaid {
 			slog.Info("order was paid during expiry", "orderID", o.ID)
 			continue
@@ -409,11 +511,14 @@ func (s *PaymentService) ExpireTimedOutOrders(ctx context.Context) (int, error) 
 			slog.Warn("upstream query failed, keeping order pending for the next expiry run", "orderID", o.ID)
 			continue
 		}
-		if outcome != "" {
+		if outcome == checkPaidResultCancelled {
 			n++
 		}
 	}
-	return n, nil
+	if failed > 0 {
+		firstErr = fmt.Errorf("failed to expire %d orders: %w", failed, firstErr)
+	}
+	return n, errors.Join(ctx.Err(), firstErr)
 }
 
 // getOrderProvider creates a provider using the order's original instance config.
@@ -428,6 +533,9 @@ func (s *PaymentService) getOrderProvider(ctx context.Context, o *dbent.PaymentO
 	}
 	if !paymentOrderAllowsRegistryFallback(o) {
 		return nil, fmt.Errorf("order %d provider instance is unresolved", o.ID)
+	}
+	if s.registry == nil {
+		return nil, fmt.Errorf("payment provider registry unavailable")
 	}
 	providerKey := paymentOrderFallbackProviderKey(s.registry, o)
 	if providerKey == "" {
@@ -471,6 +579,9 @@ func paymentOrderFallbackProviderKey(registry *payment.Registry, order *dbent.Pa
 func (s *PaymentService) createProviderFromInstance(ctx context.Context, inst *dbent.PaymentProviderInstance) (payment.Provider, error) {
 	if inst == nil {
 		return nil, fmt.Errorf("payment provider instance is missing")
+	}
+	if s.loadBalancer == nil {
+		return nil, fmt.Errorf("payment provider configuration unavailable")
 	}
 
 	cfg, err := s.loadBalancer.GetInstanceConfig(ctx, int64(inst.ID))

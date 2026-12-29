@@ -135,6 +135,43 @@ describe('PricingHealthPanel', () => {
     expect(showSuccessMock).toHaveBeenCalledTimes(1)
   })
 
+  it('shows cache and image deltas with the correct units alongside legacy token rows', async () => {
+    getPricingHealthMock.mockResolvedValueOnce({
+      ...sampleHealth,
+      price_changes: [
+        ...sampleHealth.price_changes,
+        {
+          model: 'new-model',
+          direction: 'increased',
+          rate_changes: [
+            { field: 'cache_read', old: 1e-7, new: 3e-7, direction: 'increased' },
+            { field: 'per_image', old: 0.04, new: 0.03, direction: 'decreased' }
+          ]
+        }
+      ]
+    })
+    const wrapper = mount(PricingHealthPanel, {
+      global: {
+        stubs: {
+          Icon: true,
+          BaseDialog: { props: ['show'], template: '<div v-if="show"><slot /></div>' }
+        }
+      }
+    })
+    await flushPromises()
+    await wrapper.get('[data-testid="pricing-health-diffs-btn"]').trigger('click')
+    const rows = wrapper.findAll('tbody tr')
+    expect(rows).toHaveLength(3)
+    expect(rows[0].text()).toContain('gpt-5.4')
+    expect(rows[1].text()).toContain('rates.cache_read')
+    expect(rows[1].text()).toContain('$0.1/1M')
+    expect(rows[1].text()).toContain('$0.3/1M')
+    expect(rows[2].text()).toContain('$0.03')
+    expect(rows[2].text()).not.toContain('/1M')
+    expect(rows[2].text()).toContain('dirDecreased')
+    wrapper.unmount()
+  })
+
   it('opens anomaly modal and emits edit-channel when clicking edit action', async () => {
     const wrapper = mount(PricingHealthPanel, {
       global: {

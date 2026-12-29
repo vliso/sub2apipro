@@ -210,6 +210,7 @@ export async function syncPricingModels(platform: string): Promise<SyncPricingMo
 
 export interface PricingPriceChange {
   model: string
+  rate_changes?: Array<{ field: string; old: number; new: number; direction: 'increased' | 'decreased' }>
   old_input_price: number
   new_input_price: number
   old_output_price: number

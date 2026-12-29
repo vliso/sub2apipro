@@ -164,11 +164,19 @@ func (h *ChannelHandler) buildPricingHealth(ctx context.Context) (*PricingHealth
 			summary.PriceIncreasedModels++
 			oldIn, newIn := change.OldInputPrice, change.NewInputPrice
 			oldOut, newOut := change.OldOutputPrice, change.NewOutputPrice
+			detail := fmt.Sprintf("catalog rate increased: input %.6g -> %.6g, output %.6g -> %.6g", oldIn, newIn, oldOut, newOut)
+			if len(change.RateChanges) > 0 {
+				fields := make([]string, 0, len(change.RateChanges))
+				for _, rate := range change.RateChanges {
+					fields = append(fields, fmt.Sprintf("%s %.6g -> %.6g", rate.Field, rate.Old, rate.New))
+				}
+				detail = "catalog rate increased: " + strings.Join(fields, ", ")
+			}
 			anomalies = append(anomalies, PricingHealthAnomaly{
 				Model:                change.Model,
 				IssueType:            "price_increased",
 				Severity:             "P1",
-				Detail:               fmt.Sprintf("catalog rate increased: input %.6g -> %.6g, output %.6g -> %.6g", oldIn, newIn, oldOut, newOut),
+				Detail:               detail,
 				ReferenceSource:      "audit_diff",
 				ChannelInputPrice:    &newIn,
 				ChannelOutputPrice:   &newOut,

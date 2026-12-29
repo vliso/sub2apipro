@@ -350,6 +350,7 @@ const applyErrorFilters = () => {
 }
 
 let abortController: AbortController | null = null
+let exportController: AbortController | null = null
 let chartReqSeq = 0
 let statsReqSeq = 0
 let errorReqSeq = 0
@@ -481,9 +482,10 @@ const loadLogs = async () => {
       pagination.total = res.total
     }
   } catch (error: any) {
-    if (error?.name !== 'AbortError' && error?.code !== 'ERR_CANCELED') {
-      appStore.showError(t('usage.failedToLoad'))
-    }
+    if (controller.signal.aborted || error?.name === 'AbortError' || error?.code === 'ERR_CANCELED') return
+    usageLogs.value = []
+    pagination.total = 0
+    appStore.showError(t('usage.failedToLoad'))
   } finally {
     if (abortController === controller) loading.value = false
   }
@@ -719,42 +721,59 @@ const EXPORT_PAGE_SIZE = 1000
 const EXPORT_RATE_LIMIT_MAX_RETRIES = 3
 const EXPORT_RATE_LIMIT_MAX_WAIT_SECONDS = 60
 
+function waitForExportRetry(ms: number, signal: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', cancel)
+      resolve()
+    }, ms)
+    const cancel = () => {
+      clearTimeout(timer)
+      reject(signal.reason)
+    }
+    if (signal.aborted) cancel()
+    else signal.addEventListener('abort', cancel, { once: true })
+  })
+}
+
 // 导出逐页请求计入按用户的重查询限流；429 时按 Retry-After 等待后重试同一页。
-const queryExportPage = async (params: UsageQueryParams) => {
+const queryExportPage = async (params: UsageQueryParams, signal: AbortSignal) => {
   for (let attempt = 0; ; attempt++) {
+    if (signal.aborted) throw signal.reason
     try {
-      return await usageAPI.query(params)
+      return await usageAPI.query(params, { signal })
     } catch (error: any) {
-      if (error?.status !== 429 || attempt >= EXPORT_RATE_LIMIT_MAX_RETRIES) throw error
+      if (signal.aborted || error?.status !== 429 || attempt >= EXPORT_RATE_LIMIT_MAX_RETRIES) throw error
       const waitSeconds = Math.min(
         Math.max(error.retry_after_seconds ?? EXPORT_RATE_LIMIT_MAX_WAIT_SECONDS, 1),
         EXPORT_RATE_LIMIT_MAX_WAIT_SECONDS
       )
       appStore.showInfo(t('usage.exportRateLimited', { seconds: waitSeconds }))
-      await new Promise((resolve) => setTimeout(resolve, waitSeconds * 1000))
+      await waitForExportRetry(waitSeconds * 1000, signal)
     }
   }
 }
 
 const exportToCSV = async () => {
-  if (pagination.total === 0) {
-    appStore.showWarning(t('usage.noDataToExport'))
-    return
-  }
+  if (exporting.value) return
+  exportController = new AbortController()
+  const { signal } = exportController
   exporting.value = true
   appStore.showInfo(t('usage.preparingExport'))
   try {
-    const allLogs: UsageLog[] = []
+    // 列表可能已过时。冻结筛选和排序，以导出首页的实际分页信息为准。
     const exportParams = buildUsageListParams(1, EXPORT_PAGE_SIZE)
-    const totalPages = Math.ceil(pagination.total / EXPORT_PAGE_SIZE)
-    for (let page = 1; page <= totalPages; page++) {
-      const response = await queryExportPage({ ...exportParams, page })
-      allLogs.push(...response.items)
+    const first = await queryExportPage(exportParams, signal)
+    if (signal.aborted) return
+    const { total, page_size: pageSize = EXPORT_PAGE_SIZE } = first
+    if (!Number.isSafeInteger(total) || total < 0 || !Number.isSafeInteger(pageSize) || pageSize < 1) {
+      throw new Error('Invalid usage export pagination')
     }
-    if (allLogs.length === 0) {
+    if (total === 0 && first.items.length === 0) {
       appStore.showWarning(t('usage.noDataToExport'))
       return
     }
+    const totalPages = Math.max(1, Math.ceil(total / pageSize))
     const headers = [
       'Time',
       'API Key Name',
@@ -774,7 +793,7 @@ const exportToCSV = async () => {
       'First Token (ms)',
       'Duration (ms)',
     ]
-    const rows = allLogs.map((log) => [
+    const csvRow = (log: UsageLog) => [
       log.created_at,
       log.api_key?.name || '',
       log.model,
@@ -792,23 +811,42 @@ const exportToCSV = async () => {
       log.total_cost.toFixed(8),
       log.first_token_ms ?? '',
       log.duration_ms ?? '',
-    ].map(escapeCSVValue))
-    const csvContent = [
-      headers.map(escapeCSVValue).join(','),
-      ...rows.map((row) => row.join(',')),
-    ].join('\n')
-    const blob = new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8;' })
+    ].map(escapeCSVValue).join(',')
+    const parts = ['\uFEFF', headers.map(escapeCSVValue).join(',')]
+    for (let page = 1; page <= totalPages; page++) {
+      const response = page === 1
+        ? first
+        : await queryExportPage({ ...exportParams, page, page_size: pageSize }, signal)
+      if (signal.aborted) return
+      // 偏移分页中途发生变化或缺页时，不能把不完整的 CSV 当作成功结果。
+      const expectedRows = Math.min(pageSize, total - (page - 1) * pageSize)
+      if (
+        response.total !== total ||
+        response.total_is_lower_bound ||
+        (response.page != null && response.page !== page) ||
+        (response.page_size != null && response.page_size !== pageSize) ||
+        (response.pages != null && response.pages !== totalPages) ||
+        response.items.length !== expectedRows
+      ) {
+        throw new Error('Inconsistent usage export page')
+      }
+      parts.push('\n', response.items.map(csvRow).join('\n'))
+    }
+    const blob = new Blob(parts, { type: 'text/csv;charset=utf-8;' })
     const url = window.URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = `usage_${exportParams.start_date}_to_${exportParams.end_date}.csv`
-    link.click()
-    window.URL.revokeObjectURL(url)
+    try {
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `usage_${exportParams.start_date}_to_${exportParams.end_date}.csv`
+      link.click()
+    } finally {
+      window.URL.revokeObjectURL(url)
+    }
     appStore.showSuccess(t('usage.exportSuccess'))
-  } catch (error) {
-    console.error('CSV Export failed:', error)
-    appStore.showError(t('usage.exportFailed'))
+  } catch {
+    if (!signal.aborted) appStore.showError(t('usage.exportFailed'))
   } finally {
+    exportController = null
     exporting.value = false
   }
 }
@@ -1019,6 +1057,7 @@ onMounted(() => {
 onUnmounted(() => {
   ++errorReqSeq
   abortController?.abort()
+  exportController?.abort()
   document.removeEventListener('click', handleColumnClickOutside)
 })
 

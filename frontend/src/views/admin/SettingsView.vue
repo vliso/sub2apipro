@@ -11053,6 +11053,8 @@ const registrationEmailSuffixWhitelistSeparatorKeys = new Set([
   "Tab",
 ]);
 
+const registrationEmailSuffixWhitelistSeparatorRe = /[\s,，]+/;
+
 function removeRegistrationEmailSuffixWhitelistTag(suffix: string) {
   registrationEmailSuffixWhitelistTags.value =
     registrationEmailSuffixWhitelistTags.value.filter(
@@ -11060,28 +11062,49 @@ function removeRegistrationEmailSuffixWhitelistTag(suffix: string) {
     );
 }
 
-function addRegistrationEmailSuffixWhitelistTag(raw: string) {
+function addRegistrationEmailSuffixWhitelistTag(raw: string): boolean {
   const suffix = normalizeRegistrationEmailSuffixDomain(raw);
-  if (
-    !isRegistrationEmailSuffixDomainValid(suffix) ||
-    registrationEmailSuffixWhitelistTags.value.includes(suffix)
-  ) {
-    return;
+  if (!isRegistrationEmailSuffixDomainValid(suffix)) {
+    return false;
   }
-  registrationEmailSuffixWhitelistTags.value = [
-    ...registrationEmailSuffixWhitelistTags.value,
-    suffix,
-  ];
+  if (!registrationEmailSuffixWhitelistTags.value.includes(suffix)) {
+    registrationEmailSuffixWhitelistTags.value = [
+      ...registrationEmailSuffixWhitelistTags.value,
+      suffix,
+    ];
+  }
+  return true;
 }
 
-function commitRegistrationEmailSuffixWhitelistDraft() {
-  if (!registrationEmailSuffixWhitelistDraft.value) {
-    return;
+function commitRegistrationEmailSuffixWhitelistDraft(): boolean {
+  const rawDraft = registrationEmailSuffixWhitelistDraft.value.trim();
+  if (!rawDraft) {
+    registrationEmailSuffixWhitelistDraft.value = "";
+    return true;
   }
-  addRegistrationEmailSuffixWhitelistTag(
-    registrationEmailSuffixWhitelistDraft.value,
-  );
+  const invalidTokens: string[] = [];
+  for (const token of rawDraft.split(registrationEmailSuffixWhitelistSeparatorRe)) {
+    const trimmed = token.trim();
+    if (!trimmed) {
+      continue;
+    }
+    const parsed = parseRegistrationEmailSuffixWhitelistInput(trimmed);
+    if (parsed.length === 1 && addRegistrationEmailSuffixWhitelistTag(parsed[0])) {
+      continue;
+    }
+    invalidTokens.push(trimmed);
+  }
+  if (invalidTokens.length > 0) {
+    registrationEmailSuffixWhitelistDraft.value = invalidTokens.join(" ");
+    appStore.showError(
+      t("admin.settings.registration.emailSuffixWhitelistInvalid", {
+        invalid: invalidTokens.join(", "),
+      }),
+    );
+    return false;
+  }
   registrationEmailSuffixWhitelistDraft.value = "";
+  return true;
 }
 
 function handleRegistrationEmailSuffixWhitelistDraftInput() {
@@ -11119,9 +11142,25 @@ function handleRegistrationEmailSuffixWhitelistPaste(event: ClipboardEvent) {
     return;
   }
   event.preventDefault();
-  const tokens = parseRegistrationEmailSuffixWhitelistInput(text);
-  for (const token of tokens) {
-    addRegistrationEmailSuffixWhitelistTag(token);
+  const invalidTokens: string[] = [];
+  for (const token of text.trim().split(registrationEmailSuffixWhitelistSeparatorRe)) {
+    const trimmed = token.trim();
+    if (!trimmed) {
+      continue;
+    }
+    const parsed = parseRegistrationEmailSuffixWhitelistInput(trimmed);
+    if (parsed.length === 1 && addRegistrationEmailSuffixWhitelistTag(parsed[0])) {
+      continue;
+    }
+    invalidTokens.push(trimmed);
+  }
+  if (invalidTokens.length > 0) {
+    registrationEmailSuffixWhitelistDraft.value = invalidTokens.join(" ");
+    appStore.showError(
+      t("admin.settings.registration.emailSuffixWhitelistInvalid", {
+        invalid: invalidTokens.join(", "),
+      }),
+    );
   }
 }
 
@@ -12056,6 +12095,10 @@ async function saveSettings() {
       (!Number.isFinite(oauthSchedulingRate) || oauthSchedulingRate < 0)
     ) {
       appStore.showError(t("admin.settings.openaiExperimentalScheduler.oauthRateInvalid"));
+      return;
+    }
+
+    if (!commitRegistrationEmailSuffixWhitelistDraft()) {
       return;
     }
 

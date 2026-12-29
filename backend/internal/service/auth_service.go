@@ -215,6 +215,11 @@ func (s *AuthService) RegisterWithUsernameAndVerification(ctx context.Context, u
 	if isReservedEmail(email) {
 		return "", nil, ErrEmailReserved
 	}
+	// 先做不查用户表的静态邮箱策略预检（黑名单 / 严格白名单 / 白名单非空时的畸形域名），
+	// 防止未开邮件验证时通过非白名单邮箱枚举用户名、邀请码、邮箱存在性，或白白消耗验证码。
+	if err := s.validateRegistrationEmailPreCheck(ctx, email); err != nil {
+		return "", nil, err
+	}
 	if err := s.ensureUsernameAvailable(ctx, cleanedUsername); err != nil {
 		return "", nil, err
 	}
@@ -301,6 +306,8 @@ func (s *AuthService) RegisterWithUsernameAndVerification(ctx context.Context, u
 			return "", nil, ErrEmailExists
 		case isUsernameUniquePersistenceError(err):
 			return "", nil, ErrUsernameExists
+		case errors.Is(err, ErrEmailSuffixNotAllowed):
+			return "", nil, err
 		case errors.Is(err, ErrEmailDomainRegistrationLimit):
 			return "", nil, ErrEmailDomainRegistrationLimit
 		case errors.Is(err, ErrInvitationCodeInvalid):
@@ -1344,10 +1351,10 @@ func (s *AuthService) validateRegistrationEmailSuffixPolicy(ctx context.Context,
 	return nil
 }
 
-// validateRegistrationEmailQuota 精确黑名单命中直接拒绝；保留白名单为空时的全放行行为；
-// 配置白名单后，非白名单域名默认直接拒绝（严格白名单模式）；仅当域名限量注册开关开启时，
-// 非白名单域名每个最多允许一个账户。
-func (s *AuthService) validateRegistrationEmailQuota(ctx context.Context, email string) error {
+// validateRegistrationEmailPreCheck 执行不依赖用户表计数的邮箱静态策略预检：
+// 精确黑名单直接拒绝；白名单非空且未开启域名限量注册时直接拒绝非白名单域名；
+// 白名单非空且开启域名限量注册时仍提前拒绝无法解析域名的畸形邮箱。
+func (s *AuthService) validateRegistrationEmailPreCheck(ctx context.Context, email string) error {
 	if s.settingService == nil {
 		return nil
 	}
@@ -1360,6 +1367,59 @@ func (s *AuthService) validateRegistrationEmailQuota(ctx context.Context, email 
 	}
 	if !s.settingService.IsRegistrationEmailDomainQuotaEnabled(ctx) {
 		return buildEmailSuffixNotAllowedError(whitelist)
+	}
+	if RegistrationEmailDomain(email) == "" {
+		return buildEmailSuffixNotAllowedError(whitelist)
+	}
+	return nil
+}
+
+// ValidateEmailOAuthRegistrationAllowed 在 OAuth 首次回调准备创建待完成注册会话前，
+// 提前校验站点是否开放注册、邮箱是否保留/别名冲突，以及黑名单/白名单/域名限量策略，
+// 避免为被拒绝的邮箱创建无意义的 pending_auth_sessions 并让用户白填表单。
+func (s *AuthService) ValidateEmailOAuthRegistrationAllowed(ctx context.Context, email, signupSource string) error {
+	if s == nil {
+		return ErrServiceUnavailable
+	}
+	if s.settingService == nil || (!s.settingService.IsRegistrationEnabled(ctx) && !s.canBypassRegistrationDisabledForOAuth(ctx, signupSource)) {
+		return ErrRegDisabled
+	}
+	email = strings.TrimSpace(strings.ToLower(email))
+	if email == "" || len(email) > 255 {
+		return infraerrors.BadRequest("INVALID_EMAIL", "invalid email")
+	}
+	if _, err := mail.ParseAddress(email); err != nil {
+		return infraerrors.BadRequest("INVALID_EMAIL", "invalid email")
+	}
+	if isReservedEmail(email) {
+		return ErrEmailReserved
+	}
+	if err := s.validateRegistrationEmailPreCheck(ctx, email); err != nil {
+		return err
+	}
+	existsEmail, err := s.existsByEmailOrAlias(ctx, email)
+	if err != nil {
+		return ErrServiceUnavailable
+	}
+	if existsEmail {
+		return ErrEmailExists
+	}
+	return s.validateRegistrationEmailQuota(ctx, email)
+}
+
+// validateRegistrationEmailQuota 精确黑名单命中直接拒绝；保留白名单为空时的全放行行为；
+// 配置白名单后，非白名单域名默认直接拒绝（严格白名单模式）；仅当域名限量注册开关开启时，
+// 非白名单域名每个最多允许一个账户。
+func (s *AuthService) validateRegistrationEmailQuota(ctx context.Context, email string) error {
+	if err := s.validateRegistrationEmailPreCheck(ctx, email); err != nil {
+		return err
+	}
+	if s.settingService == nil {
+		return nil
+	}
+	whitelist := s.settingService.GetRegistrationEmailSuffixWhitelist(ctx)
+	if !IsRegistrationEmailSuffixLimited(email, whitelist) {
+		return nil
 	}
 
 	domain := RegistrationEmailDomain(email)
@@ -1384,6 +1444,32 @@ func (s *AuthService) validateRegistrationEmailQuota(ctx context.Context, email 
 		return ErrEmailDomainRegistrationLimit
 	}
 	return nil
+}
+
+// createOAuthUserWithRegistrationEmailGuard 在 OAuth 自动建号路径上复用用户名冲突重试，
+// 同时执行原子级的邮箱别名去重、严格白名单兜底与非白名单域名限量锁。
+func (s *AuthService) createOAuthUserWithRegistrationEmailGuard(ctx context.Context, user *User) error {
+	base, err := ValidateRegistrationUsername(user.Username)
+	if err != nil {
+		base = "user"
+	}
+	user.Username = base
+	for attempt := 0; attempt < 5; attempt++ {
+		err = s.createUserWithRegistrationEmailGuard(ctx, user)
+		if !errors.Is(err, ErrUsernameExists) {
+			return err
+		}
+		tag, randomErr := randomHexString(6)
+		if randomErr != nil {
+			return ErrServiceUnavailable
+		}
+		prefix := base
+		if len(prefix) > 19 {
+			prefix = prefix[:19]
+		}
+		user.Username = prefix + "_" + tag
+	}
+	return ErrUsernameExists
 }
 
 func (s *AuthService) createUserWithRegistrationEmailGuard(ctx context.Context, user *User) error {

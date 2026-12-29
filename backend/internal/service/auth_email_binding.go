@@ -37,10 +37,10 @@ func (s *AuthService) BindEmailIdentity(
 	if strings.TrimSpace(password) == "" {
 		return nil, ErrPasswordRequired
 	}
-	if err := s.VerifyOAuthEmailCode(ctx, normalizedEmail, verifyCode); err != nil {
+	if err := s.validateRegistrationEmailPreCheck(ctx, normalizedEmail); err != nil {
 		return nil, err
 	}
-	if err := s.validateRegistrationEmailPolicy(ctx, normalizedEmail); err != nil {
+	if err := s.VerifyOAuthEmailCode(ctx, normalizedEmail, verifyCode); err != nil {
 		return nil, err
 	}
 
@@ -59,6 +59,9 @@ func (s *AuthService) BindEmailIdentity(
 	}
 
 	if err := s.ensureEmailIdentityAvailableForUser(ctx, currentUser, normalizedEmail); err != nil {
+		return nil, err
+	}
+	if err := s.validateEmailBindingQuota(ctx, currentUser, normalizedEmail); err != nil {
 		return nil, err
 	}
 
@@ -107,7 +110,7 @@ func (s *AuthService) SendEmailIdentityBindCode(ctx context.Context, userID int6
 	if isReservedEmail(normalizedEmail) {
 		return ErrEmailReserved
 	}
-	if err := s.validateRegistrationEmailPolicy(ctx, normalizedEmail); err != nil {
+	if err := s.validateRegistrationEmailPreCheck(ctx, normalizedEmail); err != nil {
 		return err
 	}
 	if s.emailService == nil {
@@ -122,6 +125,9 @@ func (s *AuthService) SendEmailIdentityBindCode(ctx context.Context, userID int6
 	}
 
 	if err := s.ensureEmailIdentityAvailableForUser(ctx, currentUser, normalizedEmail); err != nil {
+		return err
+	}
+	if err := s.validateEmailBindingQuota(ctx, currentUser, normalizedEmail); err != nil {
 		return err
 	}
 
@@ -187,10 +193,57 @@ func hasBindableEmailIdentitySubject(email string) bool {
 	return normalized != "" && !isReservedEmail(normalized)
 }
 
+// validateEmailBindingQuota 在换绑/首次绑定真实邮箱时遵循与注册一致的策略：
+// 黑名单直接拒绝；白名单非空且关闭域名限量时直接拒绝；开启域名限量时允许绑定无人占用的
+// 非白名单主域名，或允许当前用户在其自己已占用的同一主域名下换绑。
+func (s *AuthService) validateEmailBindingQuota(ctx context.Context, currentUser *User, email string) error {
+	if err := s.validateRegistrationEmailPreCheck(ctx, email); err != nil {
+		return err
+	}
+	if s.settingService == nil {
+		return nil
+	}
+	whitelist := s.settingService.GetRegistrationEmailSuffixWhitelist(ctx)
+	if !IsRegistrationEmailSuffixLimited(email, whitelist) {
+		return nil
+	}
+	domain := RegistrationEmailDomain(email)
+	if domain == "" {
+		return buildEmailSuffixNotAllowedError(whitelist)
+	}
+	quotaRepo, ok := s.userRepo.(RegistrationEmailDomainRepository)
+	if !ok {
+		if s.entClient != nil {
+			return ErrServiceUnavailable
+		}
+		return nil
+	}
+	count, err := quotaRepo.CountUsersByEmailDomain(ctx, domain)
+	if err != nil {
+		logger.LegacyPrintf("service.auth", "[Auth] Failed to count bind email domain %s: %v", domain, err)
+		return ErrServiceUnavailable
+	}
+	if currentUser != nil && RegistrationEmailDomain(currentUser.Email) == domain {
+		if count > 1 {
+			return ErrEmailDomainRegistrationLimit
+		}
+		return nil
+	}
+	if count > 0 {
+		return ErrEmailDomainRegistrationLimit
+	}
+	return nil
+}
+
 // emailIdentityAliasGuardRepository 是主邮箱替换所需的事务内原子仓储能力，
 // 用于关闭服务层前置查重与实际写入之间的并发窗口。
 type emailIdentityAliasGuardRepository interface {
 	UpdateEmailWithAliasGuard(ctx context.Context, userID int64, email string, passwordHash string) error
+}
+
+// emailIdentityAliasDomainGuardRepository 扩展邮箱换绑事务锁，覆盖非白名单主域名单户限额。
+type emailIdentityAliasDomainGuardRepository interface {
+	UpdateEmailWithAliasGuardAndDomainLimit(ctx context.Context, userID int64, email string, passwordHash string, domain string) error
 }
 
 func (s *AuthService) updateBoundEmailIdentityTx(
@@ -232,12 +285,33 @@ func (s *AuthService) updateBoundEmailIdentityWithClient(
 		return ErrServiceUnavailable
 	}
 
-	guard, ok := s.userRepo.(emailIdentityAliasGuardRepository)
-	if !ok {
-		return ErrServiceUnavailable
+	whitelist := []string{}
+	if s.settingService != nil {
+		whitelist = s.settingService.GetRegistrationEmailSuffixWhitelist(ctx)
 	}
-	if err := guard.UpdateEmailWithAliasGuard(ctx, currentUser.ID, email, hashedPassword); err != nil {
-		return err
+	if IsRegistrationEmailSuffixLimited(email, whitelist) {
+		if s.settingService == nil || !s.settingService.IsRegistrationEmailDomainQuotaEnabled(ctx) {
+			return buildEmailSuffixNotAllowedError(whitelist)
+		}
+		domain := RegistrationEmailDomain(email)
+		if domain == "" {
+			return buildEmailSuffixNotAllowedError(whitelist)
+		}
+		domainGuard, ok := s.userRepo.(emailIdentityAliasDomainGuardRepository)
+		if !ok {
+			return ErrServiceUnavailable
+		}
+		if err := domainGuard.UpdateEmailWithAliasGuardAndDomainLimit(ctx, currentUser.ID, email, hashedPassword, domain); err != nil {
+			return err
+		}
+	} else {
+		guard, ok := s.userRepo.(emailIdentityAliasGuardRepository)
+		if !ok {
+			return ErrServiceUnavailable
+		}
+		if err := guard.UpdateEmailWithAliasGuard(ctx, currentUser.ID, email, hashedPassword); err != nil {
+			return err
+		}
 	}
 
 	oldEmail := currentUser.Email

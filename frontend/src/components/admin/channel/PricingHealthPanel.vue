@@ -174,13 +174,13 @@
           </tr>
         </thead>
         <tbody>
-          <tr v-for="item in health.price_changes" :key="item.model">
+          <tr v-for="item in priceRows" :key="item.key">
             <td class="font-mono text-xs font-medium text-gray-950 dark:text-white">{{ item.model }}</td>
             <td class="vsve-mono-num font-mono text-xs text-gray-500 dark:text-dark-400">
-              {{ formatPerMillion(item.old_input_price) }} / {{ formatPerMillion(item.old_output_price) }}
+              {{ item.previous }}
             </td>
             <td class="vsve-mono-num font-mono text-xs text-gray-950 dark:text-white">
-              {{ formatPerMillion(item.new_input_price) }} / {{ formatPerMillion(item.new_output_price) }}
+              {{ item.current }}
             </td>
             <td>
               <span
@@ -407,6 +407,34 @@ function formatPerMillion(perToken: number): string {
   return `$${perM < 0.01 ? perM.toFixed(4) : perM.toFixed(2)}`
 }
 
+function formatRate(field: string, value: number): string {
+  if (field === 'long_threshold') return value ? `${value} tokens` : '—'
+  if (field.endsWith('_multiplier')) return value ? `×${value}` : '—'
+  if (field === 'per_image') return `$${value}`
+  const price = Number((value * 1_000_000).toPrecision(10))
+  return `$${price}/1M${field === 'cache_storage_hour' ? '/h' : ''}`
+}
+
+// 每个字段显示自己的计价单位和方向。旧的核价记录只含输入和输出价。
+const priceRows = computed(() => (health.value?.price_changes ?? []).flatMap(item => {
+  if (!item.rate_changes?.length) {
+    return [{
+      key: JSON.stringify([item.model]),
+      model: item.model,
+      previous: `${formatPerMillion(item.old_input_price)} / ${formatPerMillion(item.old_output_price)} (/1M)`,
+      current: `${formatPerMillion(item.new_input_price)} / ${formatPerMillion(item.new_output_price)} (/1M)`,
+      direction: item.direction
+    }]
+  }
+  return item.rate_changes.map(rate => ({
+    key: JSON.stringify([item.model, rate.field]),
+    model: `${item.model} · ${t('admin.channels.health.rates.' + rate.field)}`,
+    previous: formatRate(rate.field, rate.old),
+    current: formatRate(rate.field, rate.new),
+    direction: rate.direction
+  }))
+}))
+
 let healthSeq = 0
 
 async function loadHealth() {
@@ -439,14 +467,14 @@ async function handleAuditNow() {
       health.value = res.health
       loadError.value = ''
     }
-    if (res.audit_result.remote_sync_skipped) {
-      appStore.showSuccess(t('admin.channels.health.auditRemoteSkipped'))
-    } else if (res.audit_result.price_increase_count > 0) {
+    if (res.audit_result.price_increase_count > 0) {
       appStore.showSuccess(
         t('admin.channels.health.auditSuccessWithIncrease', {
           count: res.audit_result.price_increase_count
         })
       )
+    } else if (res.audit_result.remote_sync_skipped) {
+      appStore.showSuccess(t('admin.channels.health.auditRemoteSkipped'))
     } else {
       appStore.showSuccess(
         t('admin.channels.health.auditSuccess', {
