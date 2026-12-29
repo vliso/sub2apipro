@@ -228,6 +228,7 @@ import { useI18n } from 'vue-i18n'
 import { usePaymentStore } from '@/stores/payment'
 import { useAppStore } from '@/stores'
 import { paymentAPI } from '@/api/payment'
+import { isPaymentConfirmed } from './orderStatus'
 import { extractI18nErrorMessage } from '@/utils/apiError'
 import { getPaymentPopupFeatures, isBuiltInAlipayMethod, isBuiltInWxpayMethod } from '@/components/payment/providerConfig'
 import { currencySymbol, formatPaymentAmount, normalizePaymentCurrency } from '@/components/payment/currency'
@@ -344,10 +345,6 @@ function formatGatewayAmount(value: number, currency?: string | null): string {
   return formatPaymentAmount(value, currency || paymentCurrency.value, localeCode.value)
 }
 
-function isSuccessStatus(status: string | null | undefined): boolean {
-  return status === 'COMPLETED' || status === 'PAID' || status === 'RECHARGING'
-}
-
 function reopenPopup() {
   if (props.payUrl) {
     const win = window.open(props.payUrl, 'paymentPopup', getPaymentPopupFeatures())
@@ -428,10 +425,10 @@ async function pollStatus() {
     let order = await paymentStore.pollOrderStatus(props.orderId)
     if (!order) return
     // 已进入终态则不再处理迟到的响应。
-    if (outcome.value) return
+    if (outcome.value || pollTimer === null) return
     order = await tryRecoverPendingOrder(order)
-    if (outcome.value) return
-    if (isSuccessStatus(order.status)) {
+    if (outcome.value || pollTimer === null) return
+    if (isPaymentConfirmed(order.status)) {
       cleanup()
       paidOrder.value = order
       setOutcome('success')
@@ -451,7 +448,7 @@ async function pollStatus() {
 function startCountdown(seconds: number) {
   remainingSeconds.value = Math.max(0, seconds)
   const deadline = Date.now() + remainingSeconds.value * 1000
-  if (remainingSeconds.value <= 0) { setOutcome('expired'); return }
+  if (!Number.isFinite(seconds) || remainingSeconds.value <= 0) { setOutcome('expired'); return }
   countdownTimer = setInterval(() => {
     remainingSeconds.value = Math.max(0, Math.floor((deadline - Date.now()) / 1000))
     if (remainingSeconds.value <= 0) { setOutcome('expired'); cleanup() }
@@ -462,8 +459,14 @@ async function handleCancel() {
   if (!props.orderId || cancelling.value) return
   cancelling.value = true
   try {
-    await paymentAPI.cancelOrder(props.orderId)
+    const response = await paymentAPI.cancelOrder(props.orderId)
+    if (outcome.value || pollTimer === null) return
     cleanup()
+    if (response.data.message === 'already_paid') {
+      setOutcome('success')
+      emit('success')
+      return
+    }
     setOutcome('cancelled')
   } catch (err: unknown) {
     appStore.showError(extractI18nErrorMessage(err, t, 'payment.errors', t('common.error')))
@@ -490,12 +493,14 @@ if (props.expiresAt) {
   seconds = Math.floor((new Date(props.expiresAt).getTime() - Date.now()) / 1000)
 }
 startCountdown(seconds)
-pollTimer = setInterval(pollStatus, 3000)
-renderQR()
+if (!outcome.value) {
+  pollTimer = setInterval(pollStatus, 3000)
+  renderQR()
+}
 
 watch([() => qrUrl.value, showQRCode], () => renderQR())
 onMounted(() => {
-  if (!isMobileAlipayDeepLink.value) return
+  if (outcome.value || !isMobileAlipayDeepLink.value) return
   alipayLauncher = createAlipayDeepLinkLauncher({
     qrCode: qrUrl.value,
     document,

@@ -162,6 +162,52 @@ describe('StripePaymentView', () => {
     expect(stripeInstance.confirmAlipayPayment).toHaveBeenCalledWith('pi_secret_42', expect.any(Object))
   })
 
+  it('returns to a recoverable error state if payment storage is blocked', async () => {
+    const storage = vi.spyOn(Storage.prototype, 'getItem').mockImplementationOnce(() => {
+      throw new DOMException('blocked', 'SecurityError')
+    })
+    try {
+      const wrapper = mountView()
+      await flushPromises()
+      expect(wrapper.find('.animate-spin').exists()).toBe(false)
+      expect(wrapper.text()).toContain('payment.stripeStorageUnavailable')
+      expect(loadStripe).not.toHaveBeenCalled()
+      expect(getOrder).not.toHaveBeenCalled()
+      await wrapper.get('button').trigger('click')
+      expect(routerPush).toHaveBeenCalledWith('/purchase')
+    } finally {
+      storage.mockRestore()
+    }
+  })
+
+  it.each([
+    ['FAILED', 'payment.result.failed'],
+    ['CANCELLED', 'payment.status.cancelled'],
+    ['EXPIRED', 'payment.qr.expired'],
+  ])('removes the QR and stops polling after %s', async (status, message) => {
+    vi.useFakeTimers()
+    routeState.query.method = 'wechat_pay'
+    stripeInstance.confirmWechatPayPayment.mockResolvedValueOnce({
+      paymentIntent: {
+        status: 'requires_action',
+        next_action: { wechat_pay_display_qr_code: { image_data_url: 'data:image/png;base64,test' } },
+      },
+    })
+    paymentStore.pollOrderStatus.mockResolvedValueOnce(null).mockResolvedValueOnce({ status })
+    const wrapper = mountView()
+    await flushPromises()
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(wrapper.find('img').exists()).toBe(true)
+    await vi.advanceTimersByTimeAsync(9000)
+    expect(paymentStore.pollOrderStatus).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('img').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('payment.qr.waitingPayment')
+    expect(wrapper.text()).toContain(message)
+    expect(wrapper.text()).toContain('payment.result.backToRecharge')
+    expect(routerPush).not.toHaveBeenCalled()
+  })
+
   it('ignores a client secret supplied in the URL query', async () => {
     window.localStorage.clear()
     routeState.query = { order_id: '42', client_secret: 'pi_other_secret', method: 'alipay' }

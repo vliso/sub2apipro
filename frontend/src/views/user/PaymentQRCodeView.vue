@@ -1,18 +1,18 @@
 <template>
   <AppLayout>
     <div class="mx-auto flex max-w-md flex-col items-center space-y-6 py-8">
-      <h2 class="text-xl font-semibold text-gray-900 dark:text-white">
+      <h2 v-if="!terminalError" class="text-xl font-semibold text-gray-900 dark:text-white">
         {{ qrUrl ? scanTitle : t('payment.qr.payInNewWindow') }}
       </h2>
-      <div v-if="qrUrl" class="rounded-xl bg-white p-5 ring-1 ring-[var(--vsve-kumo-hairline)]">
+      <div v-if="qrUrl && !terminalError" class="rounded-xl bg-white p-5 ring-1 ring-[var(--vsve-kumo-hairline)]">
         <canvas ref="qrCanvas" class="mx-auto"></canvas>
       </div>
       <!-- Scan prompt for QR code -->
-      <p v-if="qrUrl && !expired && scanHint" class="text-center text-sm text-gray-500 dark:text-gray-400">
+      <p v-if="qrUrl && !terminalError && scanHint" class="text-center text-sm text-gray-500 dark:text-gray-400">
         {{ scanHint }}
       </p>
-      <div v-if="expired" class="text-center">
-        <p class="text-lg font-medium text-red-500">{{ t('payment.qr.expired') }}</p>
+      <div v-if="terminalError" class="text-center">
+        <p role="alert" class="text-lg font-medium text-red-500">{{ t(terminalError) }}</p>
         <button class="btn btn-primary mt-4" @click="router.push('/purchase')">{{ t('payment.result.backToRecharge') }}</button>
       </div>
       <div v-else class="text-center">
@@ -20,12 +20,12 @@
         <p class="mt-1 text-2xl font-bold tabular-nums text-gray-900 dark:text-white">{{ countdownDisplay }}</p>
         <p class="mt-2 text-sm text-gray-400 dark:text-gray-500">{{ t('payment.qr.waitingPayment') }}</p>
       </div>
-      <a v-if="payUrl && !qrUrl && !expired" :href="payUrl" target="_blank" rel="noopener noreferrer"
+      <a v-if="payUrl && !qrUrl && !terminalError" :href="payUrl" target="_blank" rel="noopener noreferrer"
         class="btn btn-primary w-full py-3">
         {{ t('payment.qr.openPayWindow') }}
       </a>
       <!-- Cancel button -->
-      <button v-if="!expired && orderId" class="btn btn-secondary w-full" :disabled="cancelling" @click="handleCancel">
+      <button v-if="!terminalError && orderId" class="btn btn-secondary w-full" :disabled="cancelling" @click="handleCancel">
         {{ cancelling ? t('common.processing') : t('payment.qr.cancelOrder') }}
       </button>
     </div>
@@ -33,12 +33,13 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
+import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import { usePaymentStore } from '@/stores/payment'
 import { paymentAPI } from '@/api/payment'
+import { isPaymentConfirmed, paymentTerminalErrors } from '@/components/payment/orderStatus'
 import { extractI18nErrorMessage } from '@/utils/apiError'
 import { useAppStore } from '@/stores'
 import { isBuiltInAlipayMethod, isBuiltInWxpayMethod } from '@/components/payment/providerConfig'
@@ -57,12 +58,13 @@ const qrUrl = ref('')
 const payUrl = ref('')
 const orderId = ref(0)
 const remainingSeconds = ref(0)
-const expired = ref(false)
+const terminalError = ref('')
 const cancelling = ref(false)
 const paymentType = ref('')
 
 let pollTimer: ReturnType<typeof setInterval> | null = null
 let countdownTimer: ReturnType<typeof setInterval> | null = null
+let deadline = 0
 
 const countdownDisplay = computed(() => {
   const m = Math.floor(remainingSeconds.value / 60)
@@ -103,7 +105,7 @@ async function renderQR() {
     errorCorrectionLevel: logoSrc ? 'M' : 'L',
   })
 
-  if (!logoSrc) return
+  if (!logoSrc || !qrCanvas.value) return
 
   // Draw logo in center of QR code
   const canvas = qrCanvas.value
@@ -111,8 +113,8 @@ async function renderQR() {
   if (!ctx) return
 
   const img = new Image()
-  img.src = logoSrc
   img.onload = () => {
+    if (qrCanvas.value !== canvas) return
     const logoSize = 48
     const x = (canvas.width - logoSize) / 2
     const y = (canvas.height - logoSize) / 2
@@ -130,11 +132,12 @@ async function renderQR() {
     // Draw logo
     ctx.drawImage(img, x, y, logoSize, logoSize)
   }
+  img.src = logoSrc
 }
 
 let pollInFlight = false
 async function pollStatus() {
-  if (!orderId.value) return
+  if (pollTimer === null || !updateCountdown()) return
   // 防重入：接口响应慢于 3 秒轮询间隔时避免并发重叠请求与重复跳转。
   if (pollInFlight) return
   pollInFlight = true
@@ -142,73 +145,77 @@ async function pollStatus() {
     const order = await paymentStore.pollOrderStatus(orderId.value)
     if (!order) return
     // 定时器已被 cleanup 清除时不再执行终态跳转（响应可能在 cleanup 后才回来）。
-    if (!pollTimer) return
-    if (order.status === 'COMPLETED' || order.status === 'PAID') {
+    if (pollTimer === null || !updateCountdown()) return
+    const status = String(order.status || '').trim().toUpperCase()
+    if (isPaymentConfirmed(status)) {
       cleanup()
       router.push({ path: '/payment/result', query: { order_id: String(orderId.value), status: 'success' } })
-    } else if (order.status === 'EXPIRED' || order.status === 'CANCELLED' || order.status === 'FAILED') {
-      cleanup()
-      expired.value = true
+      return
     }
+    const message = paymentTerminalErrors.get(status)
+    if (message) stopWithError(message)
   } finally {
     pollInFlight = false
   }
 }
 
-function startCountdown(seconds: number) {
-  remainingSeconds.value = Math.max(0, seconds)
-  const deadline = Date.now() + remainingSeconds.value * 1000
-  if (remainingSeconds.value <= 0) {
-    expired.value = true
-    return
-  }
-  countdownTimer = setInterval(() => {
-    remainingSeconds.value = Math.max(0, Math.floor((deadline - Date.now()) / 1000))
-    if (remainingSeconds.value <= 0) {
-      expired.value = true
-      cleanup()
-    }
-  }, 1000)
+function stopWithError(message: string) {
+  cleanup()
+  terminalError.value = message
+}
+
+function updateCountdown() {
+  remainingSeconds.value = Math.max(0, Math.ceil((deadline - Date.now()) / 1000))
+  if (remainingSeconds.value > 0) return true
+  stopWithError('payment.qr.expired')
+  return false
 }
 
 async function handleCancel() {
   if (!orderId.value || cancelling.value) return
   cancelling.value = true
   try {
-    await paymentAPI.cancelOrder(orderId.value)
+    const response = await paymentAPI.cancelOrder(orderId.value)
+    if (pollTimer === null) return
     cleanup()
+    if (response.data.message === 'already_paid') {
+      router.push({ path: '/payment/result', query: { order_id: String(orderId.value), status: 'success' } })
+      return
+    }
     router.push('/purchase')
   } catch (err: unknown) {
-    appStore.showError(extractI18nErrorMessage(err, t, 'payment.errors', t('common.error')))
+    if (pollTimer !== null) appStore.showError(extractI18nErrorMessage(err, t, 'payment.errors', t('common.error')))
   } finally {
     cancelling.value = false
   }
 }
 
 function cleanup() {
-  if (pollTimer) { clearInterval(pollTimer); pollTimer = null }
-  if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = null }
+  if (pollTimer !== null) { clearInterval(pollTimer); pollTimer = null }
+  if (countdownTimer !== null) { clearInterval(countdownTimer); countdownTimer = null }
 }
 
-watch(qrUrl, () => renderQR())
-
 onMounted(() => {
-  orderId.value = Number(route.query.order_id) || 0
+  const id = Number(route.query.order_id)
+  const raw = route.query.expires_at
+  deadline = raw == null || raw === ''
+    ? Date.now() + 30 * 60_000
+    : typeof raw === 'string' ? Date.parse(raw) : NaN
+  if (!Number.isSafeInteger(id) || id <= 0 || !Number.isFinite(deadline)) {
+    stopWithError('payment.qr.invalidLink')
+    return
+  }
+  if (!updateCountdown()) return
+  orderId.value = id
   qrUrl.value = String(route.query.qr || '')
   payUrl.value = String(route.query.pay_url || '')
   paymentType.value = String(route.query.payment_type || '')
 
-  // Calculate countdown from expiresAt
-  const expiresAtStr = String(route.query.expires_at || '')
-  let seconds = 30 * 60 // fallback: 30 minutes
-  if (expiresAtStr) {
-    const expiresAt = new Date(expiresAtStr)
-    const now = new Date()
-    seconds = Math.floor((expiresAt.getTime() - now.getTime()) / 1000)
-  }
-  startCountdown(seconds)
+  countdownTimer = setInterval(updateCountdown, 1000)
   pollTimer = setInterval(pollStatus, 3000)
-  renderQR()
+  void renderQR().catch(() => {
+    if (pollTimer !== null) stopWithError('payment.qr.renderFailed')
+  })
 })
 
 onUnmounted(() => cleanup())

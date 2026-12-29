@@ -3,7 +3,7 @@
     <!-- QR Code + Polling State -->
     <div v-if="!success" class="flex flex-col items-center space-y-4">
       <!-- QR Code mode -->
-      <template v-if="qrUrl">
+      <template v-if="qrUrl && !expired">
         <div class="rounded-2xl bg-white p-4 shadow-sm dark:bg-dark-800">
           <canvas ref="qrCanvas" class="mx-auto"></canvas>
         </div>
@@ -12,7 +12,7 @@
         </p>
       </template>
       <!-- Popup window waiting mode (no QR code) -->
-      <template v-else>
+      <template v-else-if="!expired">
         <div class="flex flex-col items-center py-4">
           <div class="h-10 w-10 animate-spin rounded-full border-4 border-primary-500 border-t-transparent"></div>
           <p class="mt-4 text-sm text-gray-500 dark:text-gray-400">{{ t('payment.qr.payInNewWindowHint') }}</p>
@@ -78,6 +78,7 @@ import Icon from '@/components/icons/Icon.vue'
 import { usePaymentStore } from '@/stores/payment'
 import { useAppStore } from '@/stores'
 import { paymentAPI } from '@/api/payment'
+import { isPaymentConfirmed } from './orderStatus'
 import { extractI18nErrorMessage } from '@/utils/apiError'
 import { getPaymentPopupFeatures, isBuiltInAlipayMethod, isBuiltInWxpayMethod } from '@/components/payment/providerConfig'
 import type { PaymentOrder } from '@/types/payment'
@@ -208,7 +209,7 @@ async function pollStatus() {
     order = await tryRecoverPendingOrder(order)
     if (session !== pollSession || targetOrderId !== props.orderId) return
     const status = String(order.status || '').trim().toUpperCase()
-    if (status === 'COMPLETED' || status === 'PAID') {
+    if (isPaymentConfirmed(status)) {
       cleanup()
       paidOrder.value = order
       success.value = true
@@ -250,7 +251,7 @@ async function tryRecoverPendingOrder(order: PaymentOrder): Promise<PaymentOrder
 function startCountdown(seconds: number) {
   remainingSeconds.value = Math.max(0, seconds)
   const deadline = Date.now() + remainingSeconds.value * 1000
-  if (remainingSeconds.value <= 0) {
+  if (!Number.isFinite(seconds) || remainingSeconds.value <= 0) {
     expired.value = true
     return
   }
@@ -265,15 +266,23 @@ function startCountdown(seconds: number) {
 
 async function handleCancel() {
   if (!props.orderId || cancelling.value) return
+  const session = pollSession
   cancelling.value = true
   try {
-    await paymentAPI.cancelOrder(props.orderId)
+    const response = await paymentAPI.cancelOrder(props.orderId)
+    if (session !== pollSession) return
     cleanup()
+    if (response.data.message === 'already_paid') {
+      success.value = true
+      emit('success')
+      return
+    }
     emit('close')
   } catch (err: unknown) {
+    if (session !== pollSession) return
     appStore.showError(extractI18nErrorMessage(err, t, 'payment.errors', t('common.error')))
   } finally {
-    cancelling.value = false
+    if (session === pollSession) cancelling.value = false
   }
 }
 
@@ -311,6 +320,7 @@ function init() {
     seconds = Math.floor((expiresAt.getTime() - Date.now()) / 1000)
   }
   startCountdown(seconds)
+  if (expired.value) return
   pollTimer = setInterval(pollStatus, 3000)
   renderQR()
 }
@@ -322,9 +332,7 @@ watch(() => props.show, (isOpen) => {
   } else {
     cleanup()
   }
-})
-
-watch(qrUrl, () => renderQR())
+}, { immediate: true })
 
 onUnmounted(() => cleanup())
 </script>

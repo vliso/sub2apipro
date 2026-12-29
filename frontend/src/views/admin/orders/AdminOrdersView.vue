@@ -228,7 +228,11 @@ async function showOrderDetail(order: PaymentOrder) {
 }
 
 async function handleCancelOrder(order: PaymentOrder) {
-  try { await adminPaymentAPI.cancelOrder(order.id); appStore.showSuccess(t('payment.admin.orderCancelled')); loadOrders() }
+  try {
+    const response = await adminPaymentAPI.cancelOrder(order.id)
+    appStore.showSuccess(t(response.data.message === 'already_paid' ? 'payment.status.paid' : 'payment.admin.orderCancelled'))
+    loadOrders()
+  }
   catch (err: unknown) { appStore.showError(extractI18nErrorMessage(err, t, 'payment.errors', t('common.error'))) }
 }
 

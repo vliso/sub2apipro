@@ -107,7 +107,7 @@ export const adminPaymentAPI = {
 
   /** Cancel an order (admin) */
   cancelOrder(id: number) {
-    return apiClient.post(`/admin/payment/orders/${id}/cancel`)
+    return apiClient.post<{ message: 'cancelled' | 'already_paid' }>(`/admin/payment/orders/${id}/cancel`)
   },
 
   /** Retry recharge for a failed order */

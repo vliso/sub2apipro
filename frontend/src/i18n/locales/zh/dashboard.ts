@@ -564,6 +564,7 @@ export default {
     noRecords: '未找到使用记录，请尝试调整筛选条件。',
     statsUnavailable: '用量统计暂不可用',
     failedToLoad: '加载使用记录失败',
+    failedToLoadGroups: '加载分组筛选项失败',
     noDataToExport: '没有可导出的数据',
     exportSuccess: '使用数据导出成功',
     exportFailed: '使用数据导出失败',

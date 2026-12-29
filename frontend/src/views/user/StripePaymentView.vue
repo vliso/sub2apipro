@@ -97,6 +97,7 @@ import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { usePaymentStore } from '@/stores/payment'
 import { paymentAPI } from '@/api/payment'
+import { isPaymentConfirmed, paymentTerminalErrors } from '@/components/payment/orderStatus'
 import { extractI18nErrorMessage } from '@/utils/apiError'
 import { isMobileDevice } from '@/utils/device'
 import { formatPaymentAmount, normalizePaymentCurrency } from '@/components/payment/currency'
@@ -138,9 +139,15 @@ onMounted(async () => {
   const resumeToken = typeof route.query.resume_token === 'string' ? route.query.resume_token : undefined
   // client_secret 只从本浏览器下单时写入的恢复快照读取，且快照订单必须与 URL 订单一致：
   // 不信任 URL 中的 client_secret，避免页面展示的订单与实际收款的 PaymentIntent 被拼接错绑。
-  const restored = typeof window !== 'undefined'
-    ? readPaymentRecoverySnapshot(window.localStorage.getItem(PAYMENT_RECOVERY_STORAGE_KEY), { resumeToken })
-    : null
+  let restored: ReturnType<typeof readPaymentRecoverySnapshot>
+  try {
+    const raw = window.localStorage.getItem(PAYMENT_RECOVERY_STORAGE_KEY)
+    restored = readPaymentRecoverySnapshot(raw, { resumeToken })
+  } catch {
+    initError.value = t('payment.stripeStorageUnavailable')
+    loading.value = false
+    return
+  }
   const clientSecret = orderId && restored?.orderId === orderId ? restored.clientSecret : ''
 
   if (!orderId || !clientSecret) {
@@ -300,13 +307,18 @@ function startPolling() {
       const o = await paymentStore.pollOrderStatus(orderId)
       if (disposed || !o) return
       const status = String(o.status || '').trim().toUpperCase()
-      if (status === 'COMPLETED' || status === 'PAID') {
+      if (isPaymentConfirmed(status)) {
         stopPolling()
         stripeSuccess.value = true
         wechatQrUrl.value = ''
         scheduleClose()
-      } else if (status === 'EXPIRED' || status === 'CANCELLED' || status === 'FAILED') {
+        return
+      }
+      const messageKey = paymentTerminalErrors.get(status)
+      if (messageKey) {
         stopPolling()
+        wechatQrUrl.value = ''
+        stripeError.value = t(messageKey)
       }
     } catch {
       // Preserve polling across transient network errors

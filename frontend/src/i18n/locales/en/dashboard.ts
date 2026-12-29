@@ -559,6 +559,7 @@ export default {
     noRecords: 'No usage records found. Try adjusting your filters.',
     statsUnavailable: 'Usage statistics unavailable',
     failedToLoad: 'Failed to load usage logs',
+    failedToLoadGroups: 'Failed to load group filters',
     noDataToExport: 'No data to export',
     exportSuccess: 'Usage data exported successfully',
     exportFailed: 'Failed to export usage data',

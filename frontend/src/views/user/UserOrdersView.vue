@@ -83,7 +83,7 @@
 <script setup lang="ts">
 import { formatSiteMoney } from '@/composables/useSiteCurrency'
 withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false })
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { useAppStore } from '@/stores'
@@ -119,7 +119,11 @@ const statusFilters = computed(() => [
   { value: 'REFUNDED', label: t('payment.status.refunded') },
 ])
 
+let orderSeq = 0
+onUnmounted(() => { ++orderSeq })
+
 async function fetchOrders() {
+  const seq = ++orderSeq
   loading.value = true
   try {
     const res = await paymentAPI.getMyOrders({
@@ -127,12 +131,16 @@ async function fetchOrders() {
       page_size: pagination.page_size,
       status: currentFilter.value || undefined,
     })
+    if (seq !== orderSeq) return
     orders.value = res.data.items || []
     pagination.total = res.data.total || 0
   } catch (err: unknown) {
+    if (seq !== orderSeq) return
+    orders.value = []
+    pagination.total = 0
     appStore.showError(extractI18nErrorMessage(err, t, 'payment.errors', t('common.error')))
   } finally {
-    loading.value = false
+    if (seq === orderSeq) loading.value = false
   }
 }
 
@@ -145,8 +153,8 @@ async function confirmCancel() {
   if (!cancelTargetId.value) return
   actionLoading.value = true
   try {
-    await paymentAPI.cancelOrder(cancelTargetId.value)
-    appStore.showSuccess(t('common.success'))
+    const response = await paymentAPI.cancelOrder(cancelTargetId.value)
+    appStore.showSuccess(t(response.data.message === 'already_paid' ? 'payment.status.paid' : 'common.success'))
     cancelTargetId.value = null
     await fetchOrders()
   } catch (err: unknown) {

@@ -239,7 +239,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { FeatureFlags, resolveFeatureFlag } from '@/utils/featureFlags'
@@ -366,8 +366,9 @@ const getLast24HoursRangeDates = () => {
 }
 
 const getGranularityForRange = (start: string, end: string): 'day' | 'hour' => {
-  const startTime = new Date(`${start}T00:00:00`).getTime()
-  const endTime = new Date(`${end}T00:00:00`).getTime()
+  // Compare calendar dates independently of local DST changes.
+  const startTime = Date.parse(`${start}T00:00:00Z`)
+  const endTime = Date.parse(`${end}T00:00:00Z`)
   return Math.ceil((endTime - startTime) / (1000 * 60 * 60 * 24)) <= 1 ? 'hour' : 'day'
 }
 
@@ -598,11 +599,10 @@ const resetFilters = () => {
     billing_mode: null,
   }
   granularity.value = getGranularityForRange(range.start, range.end)
-  applyFilters()
   if (activeTab.value === 'errors') {
     errorFilter.value = { model: '', category: '', api_key_id: null, status_code: null }
-    applyErrorFilters()
   }
+  applyFilters()
 }
 
 const onDateRangeChange = (range: { startDate: string; endDate: string; preset: string | null }) => {
@@ -628,10 +628,10 @@ function applyQuickRange(range: UsageQuickRange): void {
     onDateRangeChange({ startDate: r.start, endDate: r.end, preset: range })
     return
   }
-  const now = Date.now()
-  const end = formatLocalDate(new Date(now))
-  const days = range === '30d' ? 29 : 6
-  const start = formatLocalDate(new Date(now - days * 86400000))
+  const date = new Date()
+  const end = formatLocalDate(date)
+  date.setDate(date.getDate() - (range === '30d' ? 29 : 6))
+  const start = formatLocalDate(date)
   onDateRangeChange({ startDate: start, endDate: end, preset: range })
 }
 
@@ -973,16 +973,14 @@ const loadApiKeys = async () => {
 }
 
 const loadFilterOptions = async () => {
-  try {
-    const [keys, availableGroups] = await Promise.all([
-      loadApiKeys(),
-      userGroupsAPI.getAvailable(),
-    ])
-    apiKeys.value = keys
-    groups.value = availableGroups
-  } catch (error) {
-    console.error('Failed to load usage filter options:', error)
-  }
+  const [keys, availableGroups] = await Promise.allSettled([
+    loadApiKeys(),
+    userGroupsAPI.getAvailable(),
+  ])
+  if (keys.status === 'fulfilled') apiKeys.value = keys.value
+  else appStore.showError(t('keys.failedToLoad'))
+  if (availableGroups.status === 'fulfilled') groups.value = availableGroups.value
+  else appStore.showError(t('usage.failedToLoadGroups'))
 }
 
 const resetErrorRows = () => {
@@ -1068,7 +1066,4 @@ onUnmounted(() => {
   document.removeEventListener('click', handleColumnClickOutside)
 })
 
-watch(endpointDistributionSource, () => {
-  // Endpoint source switching is handled by the chart component using already loaded stats.
-})
 </script>

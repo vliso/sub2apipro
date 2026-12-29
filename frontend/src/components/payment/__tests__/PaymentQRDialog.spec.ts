@@ -77,6 +77,53 @@ describe('PaymentQRDialog currency display & polling guards', () => {
     vi.useRealTimers()
   })
 
+  async function mountActivePayment(expiresAt = '2099-01-01T12:30:00Z') {
+    const wrapper = mount(PaymentQRDialog, {
+      props: {
+        show: false,
+        orderId: 42,
+        qrCode: '',
+        expiresAt,
+        paymentType: 'alipay',
+      },
+      global: {
+        stubs: {
+          BaseDialog: {
+            props: ['show'],
+            template: '<div v-if="show"><slot /><slot name="footer" /></div>',
+          },
+          Icon: true,
+        },
+      },
+    })
+
+    await wrapper.setProps({ show: true })
+    await flushPromises()
+    return wrapper
+  }
+
+  it('shows payment instead of cancellation when the webhook wins', async () => {
+    cancelOrder.mockResolvedValue({ data: { message: 'already_paid' } })
+    const wrapper = await mountActivePayment()
+    const cancel = wrapper.findAll('button').find(button => button.text() === 'payment.qr.cancelOrder')
+    expect(cancel).toBeDefined()
+    await cancel!.trigger('click')
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(wrapper.emitted('success')).toHaveLength(1)
+    expect(wrapper.emitted('close')).toBeUndefined()
+    expect(pollOrderStatus).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('payment.result.success')
+  })
+
+  it.each(['bad-date', '2000-01-01T00:00:00Z'])('does not start timers on invalid or expired deadline %s', async expiresAt => {
+    const wrapper = await mountActivePayment(expiresAt)
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(wrapper.text()).not.toContain('NaN')
+    expect(pollOrderStatus).not.toHaveBeenCalled()
+    expect(toCanvas).not.toHaveBeenCalled()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   it('uses order currency for pay_amount and USD for credited amount', async () => {
     const wrapper = mount(PaymentQRDialog, {
       props: {

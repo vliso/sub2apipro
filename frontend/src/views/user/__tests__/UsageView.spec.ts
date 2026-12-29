@@ -164,7 +164,7 @@ function mountUsageView() {
         UserErrorRequestsTable: { name: 'UserErrorRequestsTable', props: ['rows', 'total', 'loading'], template: '<div />' },
         ModelDistributionChart: chartStub,
         GroupDistributionChart: chartStub,
-        EndpointDistributionChart: chartStub,
+        EndpointDistributionChart: { ...chartStub, name: 'EndpointDistributionChart', props: ['source'] },
         TokenUsageTrend: chartStub,
       },
     },
@@ -215,6 +215,89 @@ describe('user UsageView', () => {
     listMyErrorRequests.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 20, pages: 0 })
     list.mockResolvedValue({ items: [{ id: 1, name: 'demo-key' }], total: 1, page: 1, page_size: 100, pages: 1 })
     getAvailable.mockResolvedValue([{ id: 1, name: 'default' }])
+  })
+
+  it.each([
+    ['groups', 'demo-key', 'usage.failedToLoadGroups'],
+    ['keys', 'default', 'keys.failedToLoad'],
+  ])('retains the other filter if loading %s fails', async (failed, retained, message) => {
+    const request = failed === 'groups' ? getAvailable : list
+    request.mockRejectedValueOnce(new Error('offline'))
+    const wrapper = mountUsageView()
+    await flushPromises()
+    const options = wrapper.findAllComponents(Select).flatMap(item => item.props('options') as SelectOption[])
+    expect(options).toContainEqual({ value: 1, label: retained })
+    expect(showError).toHaveBeenCalledTimes(1)
+    expect(showError).toHaveBeenCalledWith(message)
+    wrapper.unmount()
+  })
+
+  it('resets the error filters before requesting the first page exactly once', async () => {
+    const wrapper = mountUsageView()
+    await flushPromises()
+    await wrapper.findAll('button').find(button => button.text() === 'Error records')!.trigger('click')
+    await flushPromises()
+    const model = wrapper.findAllComponents(Select).find(select =>
+      select.props('placeholder') === 'usage.errors.modelPlaceholder')!
+    model.vm.$emit('update:modelValue', 'previous-model')
+    model.vm.$emit('change', 'previous-model')
+    await flushPromises()
+    expect(listMyErrorRequests).toHaveBeenLastCalledWith(expect.objectContaining({ model: 'previous-model' }))
+    for (let i = 0; i < 2; i++) {
+      listMyErrorRequests.mockClear()
+      await wrapper.findAll('button').find(button => button.text() === 'Reset')!.trigger('click')
+      await flushPromises()
+      expect(listMyErrorRequests).toHaveBeenCalledTimes(1)
+      expect(listMyErrorRequests).toHaveBeenCalledWith(expect.objectContaining({ page: 1, model: undefined }))
+    }
+    wrapper.unmount()
+  })
+
+  // Run with TZ=America/New_York for the DST transition cases.
+  it.each([
+    ['7d', '2026-03-10T00:30:00', '2026-03-04'],
+    ['30d', '2026-03-10T00:30:00', '2026-02-09'],
+    ['7d', '2026-11-03T23:30:00', '2026-10-28'],
+    ['30d', '2026-11-03T23:30:00', '2026-10-05'],
+    ['30d', '2026-01-01T00:00:00', '2025-12-03'],
+  ])('counts %s by local calendar dates ending at %s', async (range, now, start) => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(now))
+    const wrapper = mountUsageView()
+    try {
+      await flushPromises()
+      wrapper.getComponent({ name: 'VsveSegmentedTabs' }).vm.$emit('update:modelValue', range)
+      await flushPromises()
+      expect(query.mock.calls.at(-1)?.[0]).toMatchObject({ start_date: start, end_date: now.slice(0, 10) })
+    } finally {
+      wrapper.unmount()
+      vi.useRealTimers()
+    }
+  })
+
+  it('uses hourly buckets for adjacent calendar dates including a clock change', async () => {
+    const wrapper = mountUsageView()
+    await flushPromises()
+    wrapper.getComponent(DateRangePicker).vm.$emit('change', {
+      startDate: '2026-11-01', endDate: '2026-11-02', preset: null,
+    })
+    await flushPromises()
+    expect(getDashboardSnapshotV2.mock.calls.at(-1)?.[0].granularity).toBe('hour')
+    wrapper.unmount()
+  })
+
+  it('updates the endpoint chart source without requesting another snapshot', async () => {
+    const wrapper = mountUsageView()
+    await flushPromises()
+    const chart = wrapper.getComponent({ name: 'EndpointDistributionChart' })
+    for (const source of ['upstream', 'path', 'inbound']) {
+      chart.vm.$emit('update:source', source)
+      await flushPromises()
+      expect(chart.props('source')).toBe(source)
+    }
+    expect(getStats).toHaveBeenCalledTimes(1)
+    expect(getDashboardSnapshotV2).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
   })
 
   it('invalidates the summary when the key changes and recovers on refresh', async () => {
