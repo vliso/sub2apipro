@@ -2368,20 +2368,20 @@ func (s *BillingService) calculatePerRequestCost(resolved *ResolvedPricing, inpu
 		units = float64(count)
 	}
 
-	var unitPrice float64
-
+	// Only a missing price falls through to the next tier. Zero means free.
+	var matched *float64
 	if input.SizeTier != "" {
-		unitPrice = input.Resolver.GetRequestTierPrice(resolved, input.SizeTier)
+		matched = requestTierPrice(resolved, input.SizeTier)
 	}
-
-	if unitPrice == 0 {
+	if matched == nil {
 		totalContext := input.Tokens.InputTokens + input.Tokens.CacheCreationTokens + input.Tokens.CacheReadTokens
-		unitPrice = input.Resolver.GetRequestTierPriceByContext(resolved, totalContext)
+		if iv := FindMatchingInterval(resolved.RequestTiers, totalContext); iv != nil {
+			matched = iv.PerRequestPrice
+		}
 	}
-
-	// 回退到默认按次价格
-	if unitPrice == 0 {
-		unitPrice = resolved.DefaultPerRequestPrice
+	unitPrice := resolved.DefaultPerRequestPrice
+	if matched != nil {
+		unitPrice = *matched
 	}
 
 	totalCost := unitPrice * units

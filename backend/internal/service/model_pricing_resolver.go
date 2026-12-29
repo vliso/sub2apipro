@@ -481,12 +481,20 @@ func intervalToModelPricing(iv *PricingInterval, base *ModelPricing, chPricing *
 	return pricing
 }
 
-// GetRequestTierPrice 根据层级标签获取按次价格
-func (r *ModelPricingResolver) GetRequestTierPrice(resolved *ResolvedPricing, tierLabel string) float64 {
+// requestTierPrice returns nil for a miss. An explicit zero is a free tier.
+func requestTierPrice(resolved *ResolvedPricing, tierLabel string) *float64 {
 	for _, tier := range resolved.RequestTiers {
 		if tier.TierLabel == tierLabel && tier.PerRequestPrice != nil {
-			return *tier.PerRequestPrice
+			return tier.PerRequestPrice
 		}
+	}
+	return nil
+}
+
+// GetRequestTierPrice 根据层级标签获取按次价格
+func (r *ModelPricingResolver) GetRequestTierPrice(resolved *ResolvedPricing, tierLabel string) float64 {
+	if price := requestTierPrice(resolved, tierLabel); price != nil {
+		return *price
 	}
 	return 0
 }
