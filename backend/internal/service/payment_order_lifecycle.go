@@ -111,10 +111,17 @@ func cancelRateLimitWindowStart(cfg *PaymentConfig) time.Time {
 	}
 }
 
+func orderReadError(err error) error {
+	if dbent.IsNotFound(err) {
+		return infraerrors.NotFound("NOT_FOUND", "order not found")
+	}
+	return fmt.Errorf("read order: %w", err)
+}
+
 func (s *PaymentService) CancelOrder(ctx context.Context, orderID, userID int64) (string, error) {
 	o, err := s.entClient.PaymentOrder.Get(ctx, orderID)
 	if err != nil {
-		return "", infraerrors.NotFound("NOT_FOUND", "order not found")
+		return "", orderReadError(err)
 	}
 	if o.UserID != userID {
 		return "", infraerrors.Forbidden("FORBIDDEN", "no permission for this order")
@@ -128,12 +135,27 @@ func (s *PaymentService) CancelOrder(ctx context.Context, orderID, userID int64)
 func (s *PaymentService) AdminCancelOrder(ctx context.Context, orderID int64) (string, error) {
 	o, err := s.entClient.PaymentOrder.Get(ctx, orderID)
 	if err != nil {
-		return "", infraerrors.NotFound("NOT_FOUND", "order not found")
+		return "", orderReadError(err)
 	}
 	if o.Status != OrderStatusPending {
 		return "", infraerrors.BadRequest("INVALID_STATUS", "order cannot be cancelled in current status")
 	}
 	return s.cancelCore(ctx, o, OrderStatusCancelled, "admin", "admin cancelled order")
+}
+
+// A webhook or another cancellation can finish while the provider request runs.
+func (s *PaymentService) cancellationOutcome(ctx context.Context, id int64, fallback error) (string, error) {
+	latest, err := s.entClient.PaymentOrder.Get(ctx, id)
+	if err != nil {
+		return "", orderReadError(err)
+	}
+	switch latest.Status {
+	case OrderStatusPaid, OrderStatusRecharging, OrderStatusCompleted:
+		return checkPaidResultAlreadyPaid, nil
+	case OrderStatusCancelled:
+		return checkPaidResultCancelled, nil
+	}
+	return "", fallback
 }
 
 func (s *PaymentService) cancelCore(ctx context.Context, o *dbent.PaymentOrder, fs, op, ad string) (string, error) {
@@ -145,11 +167,15 @@ func (s *PaymentService) cancelCore(ctx context.Context, o *dbent.PaymentOrder, 
 			if fs == OrderStatusExpired && time.Since(o.ExpiresAt) < paymentExpiryQueryRetryWindow {
 				return checkPaidResultQueryFailed, nil
 			}
+			if fs == OrderStatusExpired {
+				slog.WarnContext(ctx, "expiring order after payment verification retry window", "orderID", o.ID)
+				ad = "order expired after verification retry window; reconciliation required"
+			}
 			if fs == OrderStatusCancelled {
-				return "", infraerrors.ServiceUnavailable(
+				return s.cancellationOutcome(ctx, o.ID, infraerrors.ServiceUnavailable(
 					"PAYMENT_STATUS_UNCONFIRMED",
 					"unable to confirm payment status with provider, please retry cancellation later",
-				)
+				))
 			}
 		}
 	}
@@ -162,15 +188,7 @@ func (s *PaymentService) cancelCore(ctx context.Context, o *dbent.PaymentOrder, 
 			// A concurrent notification/cancellation already advanced the order.
 			return "", nil
 		}
-		if latest, getErr := s.entClient.PaymentOrder.Get(ctx, o.ID); getErr == nil {
-			switch latest.Status {
-			case OrderStatusPaid, OrderStatusRecharging, OrderStatusCompleted:
-				return checkPaidResultAlreadyPaid, nil
-			case OrderStatusCancelled:
-				return checkPaidResultCancelled, nil
-			}
-		}
-		return "", infraerrors.Conflict("ORDER_STATUS_CHANGED", "order status has already changed")
+		return s.cancellationOutcome(ctx, o.ID, infraerrors.Conflict("ORDER_STATUS_CHANGED", "order status has already changed"))
 	}
 	auditAction := "ORDER_CANCELLED"
 	if fs == OrderStatusExpired {
@@ -241,7 +259,10 @@ func (s *PaymentService) checkPaidWithOptions(ctx context.Context, o *dbent.Paym
 		return checkPaidResultAlreadyPaid
 	}
 	switch resp.Status {
-	case payment.ProviderStatusPending, payment.ProviderStatusFailed, payment.ProviderStatusRefunded:
+	case payment.ProviderStatusFailed, payment.ProviderStatusRefunded:
+		// These are terminal states. Closing again may return an already-closed error.
+		return ""
+	case payment.ProviderStatusPending:
 	default:
 		return checkPaidResultQueryFailed
 	}
@@ -250,8 +271,12 @@ func (s *PaymentService) checkPaidWithOptions(ctx context.Context, o *dbent.Paym
 	}
 	if cp, ok := prov.(payment.CancelableProvider); ok {
 		finishProviderCall := servertiming.ObserveDependency(ctx, "payment")
-		_ = cp.CancelPayment(ctx, queryRef)
+		closeErr := cp.CancelPayment(ctx, queryRef)
 		finishProviderCall()
+		if closeErr != nil {
+			slog.WarnContext(ctx, "payment close unconfirmed", "event", "payment_close_unconfirmed", "orderID", o.ID, "provider", prov.ProviderKey())
+			return checkPaidResultQueryFailed
+		}
 	}
 	return ""
 }
@@ -331,7 +356,7 @@ func (s *PaymentService) VerifyOrderByOutTradeNo(ctx context.Context, outTradeNo
 		Where(paymentorder.OutTradeNo(outTradeNo)).
 		Only(ctx)
 	if err != nil {
-		return nil, infraerrors.NotFound("NOT_FOUND", "order not found")
+		return nil, orderReadError(err)
 	}
 	if o.UserID != userID {
 		return nil, infraerrors.Forbidden("FORBIDDEN", "no permission for this order")
@@ -472,7 +497,7 @@ func (s *PaymentService) VerifyOrderPublic(ctx context.Context, outTradeNo strin
 		Where(paymentorder.OutTradeNo(outTradeNo)).
 		Only(ctx)
 	if err != nil {
-		return nil, infraerrors.NotFound("NOT_FOUND", "order not found")
+		return nil, orderReadError(err)
 	}
 	return o, nil
 }

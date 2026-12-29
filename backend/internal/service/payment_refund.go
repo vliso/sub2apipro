@@ -183,7 +183,7 @@ func (s *PaymentService) RequestRefund(ctx context.Context, oid, uid int64, reas
 func (s *PaymentService) validateRefundRequest(ctx context.Context, oid, uid int64) (*dbent.PaymentOrder, error) {
 	o, err := s.entClient.PaymentOrder.Get(ctx, oid)
 	if err != nil {
-		return nil, infraerrors.NotFound("NOT_FOUND", "order not found")
+		return nil, orderReadError(err)
 	}
 	if o.UserID != uid {
 		return nil, infraerrors.Forbidden("FORBIDDEN", "no permission")
@@ -431,7 +431,7 @@ func (s *PaymentService) finishRefund(ctx context.Context, p *RefundPlan, resp *
 func (s *PaymentService) QueryAndFinalizeRefund(ctx context.Context, oid int64) (*RefundResult, error) {
 	o, err := s.entClient.PaymentOrder.Get(ctx, oid)
 	if err != nil {
-		return nil, infraerrors.NotFound("NOT_FOUND", "order not found")
+		return nil, orderReadError(err)
 	}
 	if o.Status != OrderStatusRefundPending {
 		return nil, infraerrors.BadRequest("INVALID_STATUS", "only refund pending orders can be finalized")

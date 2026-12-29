@@ -267,7 +267,7 @@ func (s *PaymentService) rejectUnsupportedOrderType(ctx context.Context, o *dben
 func (s *PaymentService) ExecuteBalanceFulfillment(ctx context.Context, oid int64) error {
 	o, err := s.entClient.PaymentOrder.Get(ctx, oid)
 	if err != nil {
-		return infraerrors.NotFound("NOT_FOUND", "order not found")
+		return orderReadError(err)
 	}
 	if o.OrderType != payment.OrderTypeBalance {
 		return infraerrors.BadRequest("INVALID_ORDER_TYPE", "order is not a balance order")
@@ -552,7 +552,7 @@ func (s *PaymentService) sendSubscriptionPurchaseSuccessNotification(ctx context
 func (s *PaymentService) ExecuteSubscriptionFulfillment(ctx context.Context, oid int64) error {
 	o, err := s.entClient.PaymentOrder.Get(ctx, oid)
 	if err != nil {
-		return infraerrors.NotFound("NOT_FOUND", "order not found")
+		return orderReadError(err)
 	}
 	if o.Status == OrderStatusCompleted {
 		return nil
@@ -914,7 +914,7 @@ func (s *PaymentService) markFailed(ctx context.Context, oid int64, lease *payme
 func (s *PaymentService) RetryFulfillment(ctx context.Context, oid int64) error {
 	o, err := s.entClient.PaymentOrder.Get(ctx, oid)
 	if err != nil {
-		return infraerrors.NotFound("NOT_FOUND", "order not found")
+		return orderReadError(err)
 	}
 	if o.PaidAt == nil {
 		return infraerrors.BadRequest("INVALID_STATUS", "order is not paid")

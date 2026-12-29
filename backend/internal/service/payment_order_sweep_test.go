@@ -11,6 +11,7 @@ import (
 
 	dbent "github.com/Wei-Shaw/sub2api/ent"
 	"github.com/Wei-Shaw/sub2api/internal/payment"
+	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/stretchr/testify/require"
 )
 
@@ -226,4 +227,83 @@ func TestExpireTimedOutOrders_B02_RotatesCursorSoBrokenHeadDoesNotStarveTail(t *
 	require.NoError(t, err)
 	require.Equal(t, 2, expired)
 	require.Equal(t, []string{orders[expireTimedOutBatchLimit].OutTradeNo, orders[expireTimedOutBatchLimit+1].OutTradeNo}, p.queries)
+}
+
+type failingCloseProvider struct {
+	*sweepPaymentProvider
+	onClose func()
+}
+
+func (p *failingCloseProvider) CancelPayment(context.Context, string) error {
+	p.cancelCalls++
+	if p.onClose != nil {
+		p.onClose()
+	}
+	return errors.New("close unavailable")
+}
+
+func TestCancelOrderUnconfirmedClose(t *testing.T) {
+	ctx := context.Background()
+	s, p, orders := newPaymentSweep(t, 2, time.Now().Add(time.Hour))
+	provider := &failingCloseProvider{sweepPaymentProvider: p}
+	s.registry.Register(provider)
+	result, err := s.CancelOrder(ctx, orders[0].ID, orders[0].UserID)
+	require.Empty(t, result)
+	require.Equal(t, 503, infraerrors.Code(err))
+	require.Equal(t, "PAYMENT_STATUS_UNCONFIRMED", infraerrors.Reason(err))
+	latest, err := s.entClient.PaymentOrder.Get(ctx, orders[0].ID)
+	require.NoError(t, err)
+	require.Equal(t, OrderStatusPending, latest.Status)
+	provider.onClose = func() { require.NoError(t, orders[1].Update().SetStatus(OrderStatusCompleted).Exec(ctx)) }
+	result, err = s.AdminCancelOrder(ctx, orders[1].ID)
+	require.NoError(t, err)
+	require.Equal(t, checkPaidResultAlreadyPaid, result)
+	require.Equal(t, 2, p.cancelCalls)
+	// A later retry sees the upstream order already closed.
+	p.resp.Status = payment.ProviderStatusFailed
+	result, err = s.CancelOrder(ctx, orders[0].ID, orders[0].UserID)
+	require.NoError(t, err)
+	require.Equal(t, checkPaidResultCancelled, result)
+	require.Equal(t, 2, p.cancelCalls)
+}
+
+func TestExpireOrderUnconfirmedCloseRetryWindow(t *testing.T) {
+	for _, age := range []time.Duration{time.Minute, 2 * time.Hour} {
+		t.Run(age.String(), func(t *testing.T) {
+			s, p, _ := newPaymentSweep(t, 1, time.Now().Add(-age))
+			s.registry.Register(&failingCloseProvider{sweepPaymentProvider: p})
+			n, err := s.ExpireTimedOutOrders(context.Background())
+			require.NoError(t, err)
+			require.Equal(t, age > paymentExpiryQueryRetryWindow, n == 1)
+			require.Equal(t, 1, p.cancelCalls)
+		})
+	}
+}
+
+func TestPaymentOrderReadErrors(t *testing.T) {
+	s, _, orders := newPaymentSweep(t, 1, time.Now().Add(time.Hour))
+	o := orders[0]
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := s.CancelOrder(ctx, o.ID, o.UserID)
+	require.ErrorIs(t, err, context.Canceled)
+	_, err = s.AdminCancelOrder(ctx, o.ID)
+	require.ErrorIs(t, err, context.Canceled)
+	_, err = s.VerifyOrderByOutTradeNo(ctx, o.OutTradeNo, o.UserID)
+	require.ErrorIs(t, err, context.Canceled)
+	_, err = s.VerifyOrderPublic(ctx, o.OutTradeNo)
+	require.ErrorIs(t, err, context.Canceled)
+	_, err = s.GetOrder(ctx, o.ID, o.UserID)
+	require.ErrorIs(t, err, context.Canceled)
+	_, err = s.GetOrderByID(ctx, o.ID)
+	require.ErrorIs(t, err, context.Canceled)
+	_, err = s.validateRefundRequest(ctx, o.ID, o.UserID)
+	require.ErrorIs(t, err, context.Canceled)
+	_, err = s.QueryAndFinalizeRefund(ctx, o.ID)
+	require.ErrorIs(t, err, context.Canceled)
+	require.ErrorIs(t, s.ExecuteBalanceFulfillment(ctx, o.ID), context.Canceled)
+	require.ErrorIs(t, s.ExecuteSubscriptionFulfillment(ctx, o.ID), context.Canceled)
+	require.ErrorIs(t, s.RetryFulfillment(ctx, o.ID), context.Canceled)
+	_, err = s.AdminCancelOrder(context.Background(), o.ID+1)
+	require.Equal(t, 404, infraerrors.Code(err))
 }

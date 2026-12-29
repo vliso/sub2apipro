@@ -981,7 +981,7 @@ func normalizePaymentRedirectPath(path string) string {
 func (s *PaymentService) GetOrder(ctx context.Context, orderID, userID int64) (*dbent.PaymentOrder, error) {
 	o, err := s.entClient.PaymentOrder.Get(ctx, orderID)
 	if err != nil {
-		return nil, infraerrors.NotFound("NOT_FOUND", "order not found")
+		return nil, orderReadError(err)
 	}
 	if o.UserID != userID {
 		return nil, infraerrors.Forbidden("FORBIDDEN", "no permission for this order")
@@ -992,7 +992,7 @@ func (s *PaymentService) GetOrder(ctx context.Context, orderID, userID int64) (*
 func (s *PaymentService) GetOrderByID(ctx context.Context, orderID int64) (*dbent.PaymentOrder, error) {
 	o, err := s.entClient.PaymentOrder.Get(ctx, orderID)
 	if err != nil {
-		return nil, infraerrors.NotFound("NOT_FOUND", "order not found")
+		return nil, orderReadError(err)
 	}
 	return o, nil
 }
