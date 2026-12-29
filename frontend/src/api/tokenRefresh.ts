@@ -125,10 +125,23 @@ async function waitForPeerRefresh(
 }
 
 function persistTokenPair(tokens: RefreshTokenResponse): void {
+  const expiresAtMs = Date.now() + tokens.expires_in * 1000
   localStorage.setItem(AUTH_TOKEN_KEY, tokens.access_token)
-  localStorage.setItem(TOKEN_EXPIRES_AT_KEY, String(Date.now() + tokens.expires_in * 1000))
+  localStorage.setItem(TOKEN_EXPIRES_AT_KEY, String(expiresAtMs))
   // The rotating refresh token is written last so other tabs can treat its change as a commit marker.
   localStorage.setItem(REFRESH_TOKEN_KEY, tokens.refresh_token)
+  if (typeof window !== 'undefined' && typeof CustomEvent === 'function') {
+    window.dispatchEvent(
+      new CustomEvent('auth-tokens-refreshed', {
+        detail: {
+          access_token: tokens.access_token,
+          refresh_token: tokens.refresh_token,
+          expires_in: tokens.expires_in,
+          expires_at_ms: expiresAtMs
+        }
+      })
+    )
+  }
 }
 
 async function requestTokenPair(

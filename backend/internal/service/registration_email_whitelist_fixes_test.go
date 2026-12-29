@@ -234,3 +234,108 @@ func TestRegisterAndOAuthFlow_PreserveEmailSuffixNotAllowedOnGuardRace(t *testin
 		require.Equal(t, "@qq.com", infraerrors.FromError(err).Metadata["allowed_suffixes"])
 	})
 }
+
+func TestB06AndB08_SendVerifyCodePreCheck_OAuthRPMLimit_AndBindVerifyCodePreserved(t *testing.T) {
+	settingRepo := &settingRepoStub{
+		values: map[string]string{
+			SettingKeyRegistrationEnabled:                 "true",
+			SettingKeyRegistrationEmailSuffixWhitelist:    `["@qq.com"]`,
+			SettingKeyRegistrationEmailDomainQuotaEnabled: "false",
+			SettingKeyDefaultUserRPMLimit:                 "35",
+		},
+	}
+	cfg := &config.Config{
+		JWT: config.JWTConfig{
+			Secret:                   "test-secret",
+			ExpireHour:               1,
+			AccessTokenExpireMinutes: 60,
+			RefreshTokenExpireDays:   7,
+		},
+		Default: config.DefaultConfig{
+			UserBalance:     1.0,
+			UserConcurrency: 1,
+		},
+	}
+	settingSvc := NewSettingService(settingRepo, cfg)
+
+	// B-08a: SendVerifyCode & SendVerifyCodeAsync reject non-whitelist BEFORE querying user existence (prevents enumeration)
+	userRepo := &trackingUsernameEmailUserRepoStub{
+		userRepoStub: userRepoStub{
+			nextID: 100,
+			usersByEmail: map[string]*User{
+				"boss@corp.com": {ID: 1, Email: "boss@corp.com", Status: StatusActive},
+			},
+		},
+	}
+	cacheStub := &trackingEmailCacheStub{
+		emailCacheStub: emailCacheStub{
+			data: &VerificationCodeData{
+				Code:      "654321",
+				CreatedAt: time.Now().UTC(),
+				ExpiresAt: time.Now().UTC().Add(15 * time.Minute),
+			},
+		},
+	}
+	emailSvc := NewEmailService(settingRepo, cacheStub)
+	svc := NewAuthService(
+		nil,
+		userRepo,
+		&redeemCodeRepoStub{},
+		&refreshTokenCacheStub{},
+		cfg,
+		settingSvc,
+		emailSvc,
+		nil,
+		nil,
+		nil,
+		nil,
+		nil,
+		nil,
+	)
+
+	err := svc.SendVerifyCode(context.Background(), "boss@corp.com")
+	require.ErrorIs(t, err, ErrEmailSuffixNotAllowed)
+	_, err = svc.SendVerifyCodeAsync(context.Background(), "boss@corp.com")
+	require.ErrorIs(t, err, ErrEmailSuffixNotAllowed)
+
+	// B-06a: RegisterOAuthEmailAccount applies configured default RPMLimit
+	_, createdUser, err := svc.RegisterOAuthEmailAccount(
+		context.Background(),
+		"newuser@qq.com",
+		"password-123",
+		"654321",
+		"",
+		"oidc",
+	)
+	require.NoError(t, err)
+	require.NotNil(t, createdUser)
+	require.Equal(t, 35, createdUser.RPMLimit)
+
+	// B-08b: BindEmailIdentity with wrong current password does NOT burn the email verification code
+	hash, hashErr := svc.HashPassword("correct-password")
+	require.NoError(t, hashErr)
+	existing := &User{
+		ID:           200,
+		Email:        "old@qq.com",
+		PasswordHash: hash,
+		Status:       StatusActive,
+	}
+	userRepo.usersByID = map[int64]*User{200: existing}
+	cacheStub.data = &VerificationCodeData{
+		Code:      "888999",
+		CreatedAt: time.Now().UTC(),
+		ExpiresAt: time.Now().UTC().Add(15 * time.Minute),
+	}
+	cacheStub.getCalls = 0
+	cacheStub.deleteCalls = 0
+
+	_, err = svc.BindEmailIdentity(context.Background(), 200, "bound@qq.com", "888999", "wrong-password")
+	require.ErrorIs(t, err, ErrPasswordIncorrect)
+	require.Zero(t, cacheStub.deleteCalls, "wrong current password must not consume verification code")
+	require.NotNil(t, cacheStub.data, "verification code must remain intact for retry")
+
+	// Retrying with the exact same verification code and correct password succeeds
+	updated, err := svc.BindEmailIdentity(context.Background(), 200, "bound@qq.com", "888999", "correct-password")
+	require.NoError(t, err)
+	require.Equal(t, "bound@qq.com", updated.Email)
+}

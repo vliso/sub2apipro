@@ -189,11 +189,17 @@
   font-weight: 500 !important;
   text-shadow: none !important;
   border-radius: 6px !important;
-  cursor: pointer !important;
+  cursor: pointer;
   transition: all 0.2s !important;
   border: 1px solid transparent !important;
   line-height: 1.2 !important;
   white-space: nowrap !important; /* Force no wrap */
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .theme-tour-popover button:not(:disabled) {
+    cursor: var(--vsve-cursor-link, pointer) !important;
+  }
 }
 
 .theme-tour-popover .driver-popover-next-btn {

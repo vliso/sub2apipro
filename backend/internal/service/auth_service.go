@@ -372,6 +372,9 @@ func (s *AuthService) SendVerifyCode(ctx context.Context, email string, locale .
 	if isReservedEmail(email) {
 		return ErrEmailReserved
 	}
+	if err := s.validateRegistrationEmailPreCheck(ctx, email); err != nil {
+		return err
+	}
 	// 检查邮箱是否已存在（含 +别名 / Gmail 点号变体归一化，防止单个收件箱批量派生注册）
 	existsEmail, err := s.existsByEmailOrAlias(ctx, email)
 	if err != nil {
@@ -411,6 +414,9 @@ func (s *AuthService) SendVerifyCodeAsync(ctx context.Context, email string, loc
 
 	if isReservedEmail(email) {
 		return nil, ErrEmailReserved
+	}
+	if err := s.validateRegistrationEmailPreCheck(ctx, email); err != nil {
+		return nil, err
 	}
 	// 检查邮箱是否已存在（含 +别名 / Gmail 点号变体归一化；在发信前拦截，避免批量脚本消耗发信配额）
 	existsEmail, err := s.existsByEmailOrAlias(ctx, email)
@@ -1326,29 +1332,6 @@ func inferLegacySignupSource(email string) string {
 	default:
 		return "email"
 	}
-}
-
-// validateRegistrationEmailPolicy 校验邮箱能否用于新建账号或绑定为账号邮箱：精确黑名单与域名白名单。
-func (s *AuthService) validateRegistrationEmailPolicy(ctx context.Context, email string) error {
-	if s.settingService == nil {
-		return nil
-	}
-	if s.settingService.IsRegistrationEmailBlacklisted(ctx, email) {
-		return ErrEmailBlocked
-	}
-	return s.validateRegistrationEmailSuffixPolicy(ctx, email)
-}
-
-// validateRegistrationEmailSuffixPolicy 只校验域名白名单。
-func (s *AuthService) validateRegistrationEmailSuffixPolicy(ctx context.Context, email string) error {
-	if s.settingService == nil {
-		return nil
-	}
-	whitelist := s.settingService.GetRegistrationEmailSuffixWhitelist(ctx)
-	if !IsRegistrationEmailSuffixAllowed(email, whitelist) {
-		return buildEmailSuffixNotAllowedError(whitelist)
-	}
-	return nil
 }
 
 // validateRegistrationEmailPreCheck 执行不依赖用户表计数的邮箱静态策略预检：

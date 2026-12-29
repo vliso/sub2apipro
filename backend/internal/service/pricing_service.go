@@ -343,19 +343,32 @@ type PricingService struct {
 	nowFunc       func() time.Time
 
 	// 停止信号
-	stopCh chan struct{}
-	wg     sync.WaitGroup
+	stopOnce   sync.Once
+	stopCh     chan struct{}
+	stopCtx    context.Context
+	stopCancel context.CancelFunc
+	wg         sync.WaitGroup
 }
 
 // NewPricingService 创建价格服务
 func NewPricingService(cfg *config.Config, remoteClient PricingRemoteClient) *PricingService {
+	stopCtx, stopCancel := context.WithCancel(context.Background())
 	s := &PricingService{
 		cfg:          cfg,
 		remoteClient: remoteClient,
 		pricingData:  make(map[string]*LiteLLMModelPricing),
 		stopCh:       make(chan struct{}),
+		stopCtx:      stopCtx,
+		stopCancel:   stopCancel,
 	}
 	return s
+}
+
+func (s *PricingService) backgroundContext() context.Context {
+	if s != nil && s.stopCtx != nil {
+		return s.stopCtx
+	}
+	return context.Background()
 }
 
 // Initialize 初始化价格服务
@@ -389,7 +402,17 @@ func (s *PricingService) Initialize() error {
 
 // Stop 停止价格服务
 func (s *PricingService) Stop() {
-	close(s.stopCh)
+	if s == nil {
+		return
+	}
+	s.stopOnce.Do(func() {
+		if s.stopCancel != nil {
+			s.stopCancel()
+		}
+		if s.stopCh != nil {
+			close(s.stopCh)
+		}
+	})
 	s.wg.Wait()
 	logger.LegacyPrintf("service.pricing", "%s", "[Pricing] Service stopped")
 }
@@ -459,9 +482,18 @@ func (s *PricingService) checkAndUpdatePricing() error {
 	}
 
 	// 如果配置了哈希URL，通过远程哈希检查是否有更新。本地文件已加载，服务已可用，
-	// 校验放到后台做：远端慢或不通时不挡启动与监听（fetchRemoteHash 请求挂住时会一直等到客户端超时）。
+	// 校验放到受 wg 与 stopCtx 托管的后台协程执行；若启动即需执行 7 天全量核价则跳过重复触发。
 	if s.cfg.Pricing.HashURL != "" {
-		go s.checkRemoteHashOnStartup()
+		weeklyDueOnStartup := strings.TrimSpace(s.cfg.Pricing.RemoteURL) != "" &&
+			s.cfg.Pricing.WeeklyAuditIntervalHours > 0 &&
+			s.GetSyncHealth().WeeklyAuditOverdue
+		if !weeklyDueOnStartup {
+			s.wg.Add(1)
+			go func() {
+				defer s.wg.Done()
+				s.checkRemoteHashOnStartup()
+			}()
+		}
 		return nil
 	}
 
@@ -486,12 +518,20 @@ func (s *PricingService) checkAndUpdatePricing() error {
 
 // checkRemoteHashOnStartup 启动后在后台比对远程哈希，不同则下载；失败只记日志，沿用已加载的本地文件。
 func (s *PricingService) checkRemoteHashOnStartup() {
+	if s.backgroundContext().Err() != nil {
+		return
+	}
 	remoteHash, err := s.fetchRemoteHash()
 	if err != nil {
 		logger.LegacyPrintf("service.pricing", "[Pricing] Failed to fetch remote hash on startup: %v", err)
 		return
 	}
 
+	s.updateMu.Lock()
+	defer s.updateMu.Unlock()
+	if s.backgroundContext().Err() != nil {
+		return
+	}
 	s.mu.RLock()
 	localHash := s.localHash
 	s.mu.RUnlock()
@@ -499,8 +539,12 @@ func (s *PricingService) checkRemoteHashOnStartup() {
 	if localHash == "" || !strings.EqualFold(remoteHash, localHash) {
 		logger.LegacyPrintf("service.pricing", "[Pricing] Remote hash differs on startup (local=%s remote=%s), downloading...",
 			localHash[:min(8, len(localHash))], remoteHash[:min(8, len(remoteHash))])
-		if err := s.downloadPricingDataWithHash(remoteHash); err != nil {
+		if err := s.downloadPricingDataLocked(remoteHash); err != nil {
 			logger.LegacyPrintf("service.pricing", "[Pricing] Download failed, using existing file: %v", err)
+			return
+		}
+		if _, err := s.commitPricingSyncLocked(false); err != nil {
+			logger.LegacyPrintf("service.pricing", "[Pricing] Sync metadata failed: %v", err)
 		}
 	}
 }
@@ -735,7 +779,7 @@ func (s *PricingService) downloadPricingDataLocked(remoteHash string) error {
 	}
 	logger.LegacyPrintf("service.pricing", "[Pricing] Downloading from %s", remoteURL)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(s.backgroundContext(), 30*time.Second)
 	defer cancel()
 
 	strictHash := s.cfg.Pricing.StrictHashVerify && strings.TrimSpace(s.cfg.Pricing.HashURL) != ""
@@ -1498,12 +1542,15 @@ func (s *PricingService) useFallbackPricing() error {
 
 // fetchRemoteHash 从远程获取哈希值
 func (s *PricingService) fetchRemoteHash() (string, error) {
+	if s == nil || s.remoteClient == nil {
+		return "", fmt.Errorf("pricing remote client is unavailable")
+	}
 	hashURL, err := s.validatePricingURL(s.cfg.Pricing.HashURL)
 	if err != nil {
 		return "", err
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(s.backgroundContext(), 10*time.Second)
 	defer cancel()
 
 	hash, err := s.remoteClient.FetchHashText(ctx, hashURL)

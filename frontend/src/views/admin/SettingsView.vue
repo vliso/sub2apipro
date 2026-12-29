@@ -9475,7 +9475,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted, watch } from "vue";
+import { ref, reactive, computed, onBeforeUnmount, onMounted, watch } from "vue";
 import { listPlatformIds } from "@/constants/platformCatalog";
 import { useI18n } from "vue-i18n";
 import { adminAPI } from "@/api";
@@ -11107,11 +11107,39 @@ function commitRegistrationEmailSuffixWhitelistDraft(): boolean {
   return true;
 }
 
-function handleRegistrationEmailSuffixWhitelistDraftInput() {
-  registrationEmailSuffixWhitelistDraft.value =
-    normalizeRegistrationEmailSuffixDomain(
-      registrationEmailSuffixWhitelistDraft.value,
+function handleRegistrationEmailSuffixWhitelistDraftInput(event?: Event) {
+  if ((event as InputEvent | undefined)?.isComposing) {
+    return;
+  }
+  const raw = registrationEmailSuffixWhitelistDraft.value;
+  // 仅当包含分隔符（空格/中英文逗号）时提交前段，绝不对未完成的多段非法草稿执行去符号粘连。
+  if (!registrationEmailSuffixWhitelistSeparatorRe.test(raw)) {
+    return;
+  }
+  const parts = raw.split(registrationEmailSuffixWhitelistSeparatorRe);
+  const tail = parts.pop() ?? "";
+  const invalidTokens: string[] = [];
+  for (const token of parts) {
+    const trimmed = token.trim();
+    if (!trimmed) {
+      continue;
+    }
+    const parsed = parseRegistrationEmailSuffixWhitelistInput(trimmed);
+    if (parsed.length === 1 && addRegistrationEmailSuffixWhitelistTag(parsed[0])) {
+      continue;
+    }
+    invalidTokens.push(trimmed);
+  }
+  registrationEmailSuffixWhitelistDraft.value = [...invalidTokens, tail]
+    .filter((segment) => segment.length > 0)
+    .join(" ");
+  if (invalidTokens.length > 0) {
+    appStore.showError(
+      t("admin.settings.registration.emailSuffixWhitelistInvalid", {
+        invalid: invalidTokens.join(", "),
+      }),
     );
+  }
 }
 
 function handleRegistrationEmailSuffixWhitelistDraftKeydown(
@@ -12539,6 +12567,9 @@ async function saveSettings() {
     form.smtp_password = "";
     smtpPasswordManuallyEdited.value = false;
     form.turnstile_secret_key = "";
+    form.tencent_captcha_app_secret_key = "";
+    form.tencent_captcha_cloud_secret_id = "";
+    form.tencent_captcha_cloud_secret_key = "";
     form.aliyun_captcha_access_key_secret = "";
     form.geetest_captcha_key = "";
     form.geetest_onelogin_app_key = "";
@@ -13500,6 +13531,17 @@ onMounted(() => {
   loadRectifierSettings();
   loadBetaPolicySettings();
   loadProviders();
+});
+
+onBeforeUnmount(() => {
+  if (affiliateState.searchTimer != null) {
+    window.clearTimeout(affiliateState.searchTimer);
+    affiliateState.searchTimer = null;
+  }
+  if (affiliateModal.searchTimer != null) {
+    window.clearTimeout(affiliateModal.searchTimer);
+    affiliateModal.searchTimer = null;
+  }
 });
 
 // =========================

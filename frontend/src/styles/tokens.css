@@ -31,10 +31,23 @@
   --vsve-ease-apple-spring: cubic-bezier(0.34, 1.35, 0.64, 1);
   --vsve-ease-apple-glass: cubic-bezier(0.16, 1, 0.3, 1);
   --vsve-glass-popover-bg: rgba(255, 255, 255, 0.88);
-  --vsve-cursor-dot: #09090b;
   --vsve-cursor-corner: #71717a;
   --vsve-cursor-locked: #09090b;
-  --vsve-cursor-glow: rgba(9, 9, 11, 0.22);
+  --vsve-cursor-normal: url('/cursors/spongebob/normal.png') 0 0, default;
+  --vsve-cursor-link: url('/cursors/spongebob/link.png') 7 2, pointer;
+  --vsve-cursor-text: url('/cursors/spongebob/text.png') 15 14, text;
+  --vsve-cursor-unavailable: url('/cursors/spongebob/unavailable.png') 16 16, not-allowed;
+  --vsve-cursor-help: url('/cursors/spongebob/help.png') 0 0, help;
+  --vsve-cursor-move: url('/cursors/spongebob/move.png') 16 16, move;
+  --vsve-cursor-working: url('/cursors/spongebob/working.png') 0 0, progress;
+  --vsve-cursor-busy: url('/cursors/spongebob/busy.png') 16 16, wait;
+  --vsve-cursor-precision: url('/cursors/spongebob/precision.png') 4 4, crosshair;
+  --vsve-cursor-vertical: url('/cursors/spongebob/vertical.png') 16 16, ns-resize;
+  --vsve-cursor-horizontal: url('/cursors/spongebob/horizontal.png') 16 16, ew-resize;
+  --vsve-cursor-diagonal1: url('/cursors/spongebob/diagonal1.png') 16 16, nwse-resize;
+  --vsve-cursor-diagonal2: url('/cursors/spongebob/diagonal2.png') 16 16, nesw-resize;
+  --vsve-cursor-handwriting: url('/cursors/spongebob/handwriting.png') 4 21, default;
+  --vsve-cursor-alternate: url('/cursors/spongebob/alternate.png') 31 0, default;
   --vsve-btn-primary-bg: linear-gradient(180deg, #1f1f23 0%, #09090b 100%);
   --vsve-btn-primary-text: #ffffff;
   --vsve-btn-primary-sheen: rgba(255, 255, 255, 0.22);
@@ -64,10 +77,8 @@
   --vsve-kumo-line: rgba(255, 255, 255, 0.1);
   --vsve-glass-popover-bg: rgba(18, 18, 22, 0.86);
 
-  --vsve-cursor-dot: #fafafa;
   --vsve-cursor-corner: #a1a1aa;
   --vsve-cursor-locked: #ffffff;
-  --vsve-cursor-glow: rgba(250, 250, 250, 0.28);
   --vsve-btn-primary-bg: linear-gradient(180deg, #ffffff 0%, #e4e4e7 100%);
   --vsve-btn-primary-text: #09090b;
   --vsve-btn-primary-sheen: rgba(255, 255, 255, 0.9);
@@ -76,30 +87,9 @@
 }
 
 /* ==========================================================================
-   VSVE Target Cursor — Monochrome 4-Corner Magnetic Reticle
+   VSVE Target Cursor — Lock-Only 4-Corner Magnetic Reticle (Variant B)
+   Works alongside native SpongeBob hardware cursors without cursor: none.
    ========================================================================== */
-@media (hover: hover) and (pointer: fine) {
-  body.vsve-has-target-cursor,
-  body.vsve-has-target-cursor a,
-  body.vsve-has-target-cursor button,
-  body.vsve-has-target-cursor [role='button'] {
-    cursor: none !important;
-  }
-
-  body.vsve-has-target-cursor input,
-  body.vsve-has-target-cursor textarea,
-  body.vsve-has-target-cursor [contenteditable='true'],
-  body.vsve-has-target-cursor pre,
-  body.vsve-has-target-cursor code {
-    cursor: text !important;
-  }
-
-  body.vsve-has-target-cursor button:disabled,
-  body.vsve-has-target-cursor input:disabled {
-    cursor: not-allowed !important;
-  }
-}
-
 .vsve-target-cursor {
   position: fixed;
   inset: 0;
@@ -107,24 +97,11 @@
   z-index: 2147483647;
   pointer-events: none;
   opacity: 0;
-  transition: opacity 0.18s ease;
+  transition: opacity 0.16s ease;
 }
 
-.vsve-target-cursor.visible {
+.vsve-target-cursor.visible.locked {
   opacity: 1;
-}
-
-.vsve-tc-dot {
-  position: fixed;
-  top: 0;
-  left: 0;
-  width: 5px;
-  height: 5px;
-  margin: -2.5px 0 0 -2.5px;
-  border-radius: 50%;
-  background: var(--vsve-cursor-dot);
-  box-shadow: 0 0 8px var(--vsve-cursor-glow);
-  will-change: transform;
 }
 
 .vsve-tc-corner {

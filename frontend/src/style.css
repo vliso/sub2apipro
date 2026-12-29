@@ -905,3 +905,127 @@
     padding-bottom: env(safe-area-inset-bottom);
   }
 }
+
+/* ==========================================================================
+   Global SpongeBob Cursor Theme (Fine Pointer / Desktop Only)
+   Placed unlayered after Tailwind utilities so every cursor-* utility maps
+   cleanly to its matching 32x32 PNG cursor with native browser fallbacks.
+   ========================================================================== */
+@media (hover: hover) and (pointer: fine) {
+  :where(html, body) {
+    cursor: var(--vsve-cursor-normal);
+  }
+
+  .cursor-default {
+    cursor: var(--vsve-cursor-normal);
+  }
+
+  :where(
+      a[href],
+      button,
+      [role='button'],
+      summary,
+      select,
+      label[for],
+      input[type='button'],
+      input[type='submit'],
+      input[type='reset'],
+      input[type='checkbox'],
+      input[type='radio'],
+      input[type='range'],
+      input[type='color'],
+      input[type='file']
+    ),
+  .cursor-pointer,
+  .cursor-target {
+    cursor: var(--vsve-cursor-link);
+  }
+
+  :where(
+      input:not([type='button']):not([type='submit']):not([type='reset']):not(
+          [type='checkbox']
+        ):not([type='radio']):not([type='range']):not([type='color']):not([type='file']),
+      textarea,
+      [contenteditable='true'],
+      pre,
+      code
+    ),
+  .cursor-text {
+    cursor: var(--vsve-cursor-text);
+  }
+
+  /* Keep pointer cursor on code/pre chips nested inside buttons or links */
+  :where(a[href], button, [role='button']) :where(code, pre) {
+    cursor: inherit;
+  }
+
+  .cursor-help,
+  [data-cursor='help'] {
+    cursor: var(--vsve-cursor-help);
+  }
+
+  .cursor-move,
+  .cursor-grab,
+  .cursor-grabbing,
+  [data-cursor='move'] {
+    cursor: var(--vsve-cursor-move);
+  }
+
+  .cursor-crosshair,
+  [data-cursor='precision'] {
+    cursor: var(--vsve-cursor-precision);
+  }
+
+  .cursor-ns-resize,
+  .cursor-row-resize {
+    cursor: var(--vsve-cursor-vertical);
+  }
+
+  .cursor-ew-resize,
+  .cursor-col-resize {
+    cursor: var(--vsve-cursor-horizontal);
+  }
+
+  .cursor-nwse-resize {
+    cursor: var(--vsve-cursor-diagonal1);
+  }
+
+  .cursor-nesw-resize {
+    cursor: var(--vsve-cursor-diagonal2);
+  }
+
+  .cursor-handwriting,
+  [data-cursor='handwriting'] {
+    cursor: var(--vsve-cursor-handwriting);
+  }
+
+  .cursor-alternate,
+  [data-cursor='alternate'] {
+    cursor: var(--vsve-cursor-alternate);
+  }
+
+  .cursor-progress,
+  [aria-busy='true'] {
+    cursor: var(--vsve-cursor-working);
+  }
+
+  .cursor-wait {
+    cursor: var(--vsve-cursor-busy);
+  }
+
+  :where(
+      button:disabled,
+      input:disabled,
+      select:disabled,
+      textarea:disabled,
+      [aria-disabled='true']
+    ),
+  .cursor-not-allowed {
+    cursor: var(--vsve-cursor-unavailable) !important;
+  }
+
+  :where(button:disabled, [aria-disabled='true'])
+    :where(a[href], button, code, pre, input, select, textarea) {
+    cursor: inherit !important;
+  }
+}

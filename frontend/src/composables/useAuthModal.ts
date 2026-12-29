@@ -30,13 +30,36 @@ export function normalizeAuthModalMode(raw: unknown): AuthModalMode | null {
  * Rejects external URLs, protocol-relative URLs (`//...`), and auth entry routes
  * to prevent open redirects and history infinite loops.
  */
+function hasAsciiControlChar(input: string): boolean {
+  for (let i = 0; i < input.length; i++) {
+    const code = input.charCodeAt(i)
+    if (code <= 0x1f || code === 0x7f) {
+      return true
+    }
+  }
+  return false
+}
+
 export function sanitizeAuthRedirect(raw: unknown): string | null {
   const value = Array.isArray(raw) ? raw[0] : raw
   if (typeof value !== 'string') {
     return null
   }
   const trimmed = value.trim()
-  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.includes('\\')) {
+  if (
+    !trimmed.startsWith('/') ||
+    trimmed.startsWith('//') ||
+    trimmed.includes('\\') ||
+    hasAsciiControlChar(trimmed)
+  ) {
+    return null
+  }
+  try {
+    const parsed = new URL(trimmed, 'https://app.invalid')
+    if (parsed.origin !== 'https://app.invalid') {
+      return null
+    }
+  } catch {
     return null
   }
 

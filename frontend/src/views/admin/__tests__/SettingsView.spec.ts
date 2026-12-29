@@ -2354,6 +2354,25 @@ describe("admin SettingsView email suffix whitelist draft commit and validation"
     expect(showError).toHaveBeenCalledWith(
       "admin.settings.registration.emailSuffixWhitelistInvalid",
     );
-    expect((whitelistInput.element as HTMLInputElement).value).toBe("invalidonly");
+    expect((whitelistInput.element as HTMLInputElement).value).toBe("invalid_only");
+  });
+
+  it("does not glue multi-token invalid drafts into bogus valid domains on edit (F-05)", async () => {
+    const wrapper = mountView();
+    await flushPromises();
+    await openUsersTab(wrapper);
+
+    const whitelistInput = wrapper.find(
+      'input[placeholder="admin.settings.registration.emailSuffixWhitelistPlaceholder"]',
+    );
+    showError.mockClear();
+
+    await whitelistInput.setValue("bad!a.com bad#b.com");
+    await whitelistInput.trigger("input");
+    await wrapper.find("form").trigger("submit.prevent");
+    await flushPromises();
+
+    expect(updateSettings).not.toHaveBeenCalled();
+    expect((whitelistInput.element as HTMLInputElement).value).not.toBe("bada.combadb.com");
   });
 });

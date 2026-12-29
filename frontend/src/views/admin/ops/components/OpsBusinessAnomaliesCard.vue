@@ -105,6 +105,7 @@
         </div>
 
         <button
+          v-if="item.drilldown_route"
           type="button"
           class="btn btn-xs shrink-0"
           :class="item.active ? 'btn-secondary' : 'btn-ghost'"
@@ -154,13 +155,14 @@ let abortController: AbortController | null = null
 const hasP0 = computed(() => (data.value?.p0_count ?? 0) > 0)
 const hasAnyActive = computed(() => (data.value?.p0_count ?? 0) + (data.value?.p1_count ?? 0) > 0)
 
-// Active anomalies surface first while keeping P0 ahead of P1
+const SEVERITY_RANK: Record<string, number> = { P0: 0, P1: 1 }
+
+// Active anomalies surface first while preserving strict weak ordering across severities
 const sortedItems = computed(() => {
   const list = data.value?.items ?? []
   return [...list].sort((a, b) => {
     if (a.active !== b.active) return a.active ? -1 : 1
-    if (a.severity !== b.severity) return a.severity === 'P0' ? -1 : 1
-    return 0
+    return (SEVERITY_RANK[a.severity] ?? 99) - (SEVERITY_RANK[b.severity] ?? 99)
   })
 })
 

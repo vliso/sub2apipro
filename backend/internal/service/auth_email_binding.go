@@ -40,9 +40,6 @@ func (s *AuthService) BindEmailIdentity(
 	if err := s.validateRegistrationEmailPreCheck(ctx, normalizedEmail); err != nil {
 		return nil, err
 	}
-	if err := s.VerifyOAuthEmailCode(ctx, normalizedEmail, verifyCode); err != nil {
-		return nil, err
-	}
 
 	currentUser, err := s.userRepo.GetByID(ctx, userID)
 	if err != nil {
@@ -62,6 +59,10 @@ func (s *AuthService) BindEmailIdentity(
 		return nil, err
 	}
 	if err := s.validateEmailBindingQuota(ctx, currentUser, normalizedEmail); err != nil {
+		return nil, err
+	}
+	// 所有本地密码与邮箱策略校验通过后再消费一次性验证码，避免用户输错当前密码时提前作废验证码。
+	if err := s.VerifyOAuthEmailCode(ctx, normalizedEmail, verifyCode); err != nil {
 		return nil, err
 	}
 

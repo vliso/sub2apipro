@@ -146,14 +146,40 @@ func (h *ChannelHandler) buildPricingHealth(ctx context.Context) (*PricingHealth
 		if cached, ok := catalogCache[norm]; ok {
 			return cached
 		}
+		if !h.billingService.HasIdentifiedPositiveTokenPricing(model) {
+			catalogCache[norm] = nil
+			return nil
+		}
 		p, _ := h.billingService.GetModelPricing(model)
 		catalogCache[norm] = p
 		return p
 	}
+	identifiedCache := make(map[string]bool)
+	hasIdentifiedCatalog := func(model string) bool {
+		norm := strings.ToLower(strings.TrimSpace(model))
+		if cached, ok := identifiedCache[norm]; ok {
+			return cached
+		}
+		matched := false
+		if h.pricingService != nil {
+			if p := h.pricingService.GetIdentifiedModelPricing(model); p != nil {
+				if p.InputCostPerToken > 0 || p.OutputCostPerToken > 0 ||
+					p.InputCostPerImageToken > 0 || p.OutputCostPerImageToken > 0 ||
+					p.OutputCostPerImage > 0 {
+					matched = true
+				}
+			}
+		}
+		if !matched && h.billingService != nil {
+			matched = h.billingService.HasIdentifiedPositiveTokenPricing(model)
+		}
+		identifiedCache[norm] = matched
+		return matched
+	}
 
 	for i := range channels {
 		ch := &channels[i]
-		inspectChannelPricingHealthWithLookup(ch, h.billingService != nil, lookupCatalog, &summary, &anomalies)
+		inspectChannelPricingHealthWithIdentifiedLookup(ch, h.billingService != nil || h.pricingService != nil, lookupCatalog, hasIdentifiedCatalog, &summary, &anomalies)
 	}
 
 	// 汇总最近一次核价记录到的价格变动
@@ -242,6 +268,17 @@ func inspectChannelPricingHealthWithLookup(
 	ch *service.Channel,
 	hasBillingService bool,
 	lookupCatalog func(model string) *service.ModelPricing,
+	summary *PricingHealthSummary,
+	anomalies *[]PricingHealthAnomaly,
+) {
+	inspectChannelPricingHealthWithIdentifiedLookup(ch, hasBillingService, lookupCatalog, nil, summary, anomalies)
+}
+
+func inspectChannelPricingHealthWithIdentifiedLookup(
+	ch *service.Channel,
+	hasBillingService bool,
+	lookupCatalog func(model string) *service.ModelPricing,
+	hasIdentifiedCatalog func(model string) bool,
 	summary *PricingHealthSummary,
 	anomalies *[]PricingHealthAnomaly,
 ) {
@@ -374,8 +411,15 @@ func inspectChannelPricingHealthWithLookup(
 				})
 				continue
 			}
-			catalogPricing := lookupCatalog(target)
-			if catalogPricing == nil || (catalogPricing.InputPricePerToken <= 0 && catalogPricing.OutputPricePerToken <= 0 && catalogPricing.ImageInputPricePerToken <= 0 && catalogPricing.ImageOutputPricePerToken <= 0) {
+			var hasCatalogPricing bool
+			if hasIdentifiedCatalog != nil {
+				hasCatalogPricing = hasIdentifiedCatalog(target)
+			} else {
+				catalogPricing := lookupCatalog(target)
+				hasCatalogPricing = catalogPricing != nil &&
+					(catalogPricing.InputPricePerToken > 0 || catalogPricing.OutputPricePerToken > 0 || catalogPricing.ImageInputPricePerToken > 0 || catalogPricing.ImageOutputPricePerToken > 0)
+			}
+			if !hasCatalogPricing {
 				summary.MissingPricingModels++
 				*anomalies = append(*anomalies, PricingHealthAnomaly{
 					Model:       target,

@@ -711,6 +711,7 @@ import AppLayout from '@/components/layout/AppLayout.vue'
 import Icon from '@/components/icons/Icon.vue'
 import ModelVendorIcon from '@/components/icons/ModelVendorIcon.vue'
 import { keysAPI } from '@/api'
+import { buildGatewayUrl } from '@/api/url'
 import { getModelPlaza } from '@/api/modelPlaza'
 import type { ApiKey } from '@/types'
 import {
@@ -920,7 +921,7 @@ async function loadModelsForSelectedKey() {
   modelsLoading.value = true
   liveKeyModelIds.value = []
   try {
-    const res = await fetch('/v1/models', {
+    const res = await fetch(buildGatewayUrl('/v1/models'), {
       method: 'GET',
       headers: {
         Authorization: `Bearer ${key.key}`,
@@ -985,12 +986,74 @@ watch(
   }
 )
 
+let keysReloadSeq = 0
+
+async function applyLoadedActiveKeys(
+  seq: number,
+  keysRes: { items?: ApiKey[] } | null,
+  requestedKeyQuery: unknown
+): Promise<void> {
+  if (disposed || seq !== keysReloadSeq) return
+
+  if (requestedKeyQuery !== undefined) {
+    // Clear stale hydrated key before populating activeKeys so we never fire a premature /v1/models request
+    selectedKeyId.value = null
+    isCustomModel.value = false
+  }
+
+  activeKeys.value = Array.isArray(keysRes?.items)
+    ? keysRes.items.filter((k) => k.status === 'active')
+    : []
+
+  if (requestedKeyQuery === undefined) {
+    // Preserve previously selected active key across route navigation
+    const preservedKey =
+      selectedKeyId.value != null && activeKeys.value.some((k) => k.id === selectedKeyId.value)
+    if (!preservedKey) {
+      selectedKeyId.value = activeKeys.value[0]?.id ?? null
+    }
+  } else if (
+    typeof requestedKeyQuery === 'string' &&
+    /^[1-9]\d*$/.test(requestedKeyQuery) &&
+    Number.isSafeInteger(Number(requestedKeyQuery))
+  ) {
+    const id = Number(requestedKeyQuery)
+    // A deep link may refer to a key beyond the first page. Never bill a different key silently.
+    if (!activeKeys.value.some((k) => k.id === id)) {
+      const key = await keysAPI.getById(id).catch(() => null)
+      if (disposed || seq !== keysReloadSeq) return
+      if (key?.id !== id || key.status !== 'active') {
+        selectedKeyId.value = null
+        return
+      }
+      activeKeys.value.push(key)
+    }
+    selectedKeyId.value = id
+  } else {
+    selectedKeyId.value = null
+  }
+}
+
+async function loadActiveKeysForRoute(requestedKeyQuery: unknown = route.query.keyId): Promise<void> {
+  const seq = ++keysReloadSeq
+  const keysRes = await keysAPI.list(1, 50, { status: 'active' }).catch(() => null)
+  await applyLoadedActiveKeys(seq, keysRes, requestedKeyQuery)
+}
+
 if (authStore) {
   watch(
     () => authStore.user?.id ?? null,
     (nextUserId, prevUserId) => {
       if (nextUserId === prevUserId) return
+      keysReloadSeq += 1
+      modelsAbortController?.abort()
+      modelsAbortController = null
+      activeKeys.value = []
+      liveKeyModelIds.value = null
       session.hydrateForUser(nextUserId)
+      if (nextUserId != null) {
+        void loadActiveKeysForRoute(undefined)
+      }
     }
   )
 }
@@ -1238,6 +1301,7 @@ onMounted(async () => {
   }
 
   try {
+    const seq = ++keysReloadSeq
     const [plazaRes, keysRes] = await Promise.allSettled([
       catalogDisabled.value ? null : getModelPlaza(),
       keysAPI.list(1, 50, { status: 'active' }),
@@ -1249,44 +1313,11 @@ onMounted(async () => {
       syncSelectedModelWithAvailable()
     }
 
-    const requested = route.query.keyId
-    if (requested !== undefined) {
-      // Clear stale hydrated key before populating activeKeys so we never fire a premature /v1/models request
-      selectedKeyId.value = null
-      isCustomModel.value = false
-    }
-
-    if (keysRes.status === 'fulfilled' && keysRes.value?.items) {
-      activeKeys.value = keysRes.value.items.filter((k) => k.status === 'active')
-    }
-
-    if (requested === undefined) {
-      // Preserve previously selected active key across route navigation
-      const preservedKey =
-        selectedKeyId.value != null && activeKeys.value.some((k) => k.id === selectedKeyId.value)
-      if (!preservedKey) {
-        selectedKeyId.value = activeKeys.value[0]?.id ?? null
-      }
-    } else if (
-      typeof requested === 'string' &&
-      /^[1-9]\d*$/.test(requested) &&
-      Number.isSafeInteger(Number(requested))
-    ) {
-      const id = Number(requested)
-      // A deep link may refer to a key beyond the first page. Never bill a different key silently.
-      if (!activeKeys.value.some((k) => k.id === id)) {
-        const key = await keysAPI.getById(id).catch(() => null)
-        if (disposed) return
-        if (key?.id !== id || key.status !== 'active') {
-          selectedKeyId.value = null
-          return
-        }
-        activeKeys.value.push(key)
-      }
-      selectedKeyId.value = id
-    } else {
-      selectedKeyId.value = null
-    }
+    await applyLoadedActiveKeys(
+      seq,
+      keysRes.status === 'fulfilled' ? keysRes.value : null,
+      route.query.keyId
+    )
   } finally {
     loadingInit.value = false
   }

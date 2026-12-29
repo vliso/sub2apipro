@@ -42,19 +42,35 @@ func (s *AuthService) SendPendingOAuthVerifyCode(ctx context.Context, email stri
 	if s == nil || s.emailService == nil {
 		return nil, ErrServiceUnavailable
 	}
+	if err := s.validateRegistrationEmailPreCheck(ctx, email); err != nil {
+		return nil, err
+	}
+	if s.userRepo != nil {
+		existsEmail, err := s.existsByEmailOrAlias(ctx, email)
+		if err != nil {
+			return nil, ErrServiceUnavailable
+		}
+		if existsEmail {
+			return nil, ErrEmailExists
+		}
+	}
 	if err := s.validateRegistrationEmailQuota(ctx, email); err != nil {
 		return nil, err
 	}
 
 	siteName := DefaultSiteName
+	cooldownSeconds := int(verifyCodeCooldown / time.Second)
 	if s.settingService != nil {
 		siteName = s.settingService.GetSiteName(ctx)
+		if _, configured := s.settingService.GetVerifyCodePolicy(ctx); configured > 0 {
+			cooldownSeconds = configured
+		}
 	}
 	if err := s.emailService.SendVerifyCode(ctx, email, siteName, firstEmailLocale(locale)); err != nil {
 		return nil, err
 	}
 	return &SendVerifyCodeResult{
-		Countdown: int(verifyCodeCooldown / time.Second),
+		Countdown: cooldownSeconds,
 	}, nil
 }
 
@@ -128,10 +144,6 @@ func (s *AuthService) RegisterOAuthEmailAccount(
 	if err := s.validateRegistrationEmailPreCheck(ctx, email); err != nil {
 		return nil, nil, err
 	}
-	if err := s.VerifyOAuthEmailCode(ctx, email, verifyCode); err != nil {
-		slog.Error("oauth email register: verify code failed", "email", email, "error", err.Error())
-		return nil, nil, err
-	}
 
 	if _, err := s.validateOAuthRegistrationInvitation(ctx, invitationCode); err != nil {
 		slog.Error("oauth email register: invitation failed", "email", email, "error", err.Error())
@@ -151,6 +163,11 @@ func (s *AuthService) RegisterOAuthEmailAccount(
 		slog.Error("oauth email register: policy rejected", "email", email, "error", err.Error())
 		return nil, nil, err
 	}
+	// 所有本地邀请码/邮箱策略校验通过后再消费一次性邮箱验证码，避免校验失败提前烧毁验证码。
+	if err := s.VerifyOAuthEmailCode(ctx, email, verifyCode); err != nil {
+		slog.Error("oauth email register: verify code failed", "email", email, "error", err.Error())
+		return nil, nil, err
+	}
 
 	hashedPassword, err := s.HashPassword(password)
 	if err != nil {
@@ -159,6 +176,10 @@ func (s *AuthService) RegisterOAuthEmailAccount(
 
 	signupSource = normalizeOAuthSignupSource(signupSource)
 	grantPlan := s.resolveSignupGrantPlan(ctx, signupSource)
+	var defaultRPMLimit int
+	if s.settingService != nil {
+		defaultRPMLimit = s.settingService.GetDefaultUserRPMLimit(ctx)
+	}
 
 	user := &User{
 		Email:        email,
@@ -166,6 +187,7 @@ func (s *AuthService) RegisterOAuthEmailAccount(
 		Role:         RoleUser,
 		Balance:      grantPlan.Balance,
 		Concurrency:  grantPlan.Concurrency,
+		RPMLimit:     defaultRPMLimit,
 		Status:       StatusActive,
 		SignupSource: signupSource,
 	}
@@ -327,6 +349,7 @@ func (s *AuthService) RollbackOAuthEmailAccountCreation(ctx context.Context, use
 	if s == nil || s.userRepo == nil || userID <= 0 {
 		return ErrServiceUnavailable
 	}
+	_ = s.RevokeAllUserSessions(ctx, userID)
 	if err := s.restoreOAuthRegistrationInvitation(ctx, invitationCode, userID); err != nil {
 		return err
 	}

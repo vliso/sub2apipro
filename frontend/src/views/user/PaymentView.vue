@@ -356,8 +356,7 @@
 withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false })
 import { ref, computed, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { marked } from 'marked'
-import DOMPurify from 'dompurify'
+import { renderSafeMarkdown } from '@/utils/safeMarkdown'
 import '@/styles/announcement-markdown.css'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
@@ -616,15 +615,14 @@ const checkout = ref<CheckoutInfoResponse>({
   recharge_bonus_tiers: [], recharge_bonus_mode: 'bonus', recharge_bonus_notice: '',
 })
 
-const renderedHelpText = computed(() => DOMPurify.sanitize(
-  marked.parse(checkout.value.help_text || '', { async: false, gfm: true, breaks: false }),
-))
+const renderedHelpText = computed(() =>
+  renderSafeMarkdown(checkout.value.help_text || '', { breaks: false }),
+)
 
 // 充值赠送活动文案：后台 Markdown 配置，空字符串时金额卡顶部不渲染
 const renderedBonusNotice = computed(() => {
   const raw = (checkout.value.recharge_bonus_notice || '').trim()
-  if (!raw) return ''
-  return DOMPurify.sanitize(marked.parse(raw, { async: false, gfm: true, breaks: true }))
+  return raw ? renderSafeMarkdown(raw, { breaks: true }) : ''
 })
 
 // 订阅功能开关（public settings 的 subscription_enabled，opt-out）。关闭后购买页只保留充值：

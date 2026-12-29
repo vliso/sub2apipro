@@ -27,7 +27,7 @@
             class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] text-gray-600 transition-colors hover:bg-[var(--vsve-kumo-recessed)] hover:text-gray-950 dark:text-dark-300 dark:hover:text-white"
             :disabled="loading"
             :title="t('common.refresh')"
-            @click="applyFilters"
+            @click="refreshData"
           >
             <Icon name="refresh" size="sm" :class="loading ? 'animate-spin' : ''" />
           </button>
@@ -586,6 +586,7 @@ const refreshData = () => {
 
 const resetFilters = () => {
   const range = getLast24HoursRangeDates()
+  quickRange.value = '24h'
   startDate.value = range.start
   endDate.value = range.end
   filters.value = {
@@ -621,18 +622,16 @@ const quickRangeOptions = [
   { value: '30d' as UsageQuickRange, label: '30D' },
 ]
 
-function formatLocalDay(date: Date): string {
-  const y = date.getFullYear()
-  const m = String(date.getMonth() + 1).padStart(2, '0')
-  const d = String(date.getDate()).padStart(2, '0')
-  return `${y}-${m}-${d}`
-}
-
 function applyQuickRange(range: UsageQuickRange): void {
+  if (range === '24h') {
+    const r = getLast24HoursRangeDates()
+    onDateRangeChange({ startDate: r.start, endDate: r.end, preset: range })
+    return
+  }
   const now = Date.now()
-  const end = formatLocalDay(new Date(now))
-  const days = range === '24h' ? 0 : range === '30d' ? 29 : 6
-  const start = formatLocalDay(new Date(now - days * 86400000))
+  const end = formatLocalDate(new Date(now))
+  const days = range === '30d' ? 29 : 6
+  const start = formatLocalDate(new Date(now - days * 86400000))
   onDateRangeChange({ startDate: start, endDate: end, preset: range })
 }
 
@@ -834,14 +833,11 @@ const exportToCSV = async () => {
     }
     const blob = new Blob(parts, { type: 'text/csv;charset=utf-8;' })
     const url = window.URL.createObjectURL(blob)
-    try {
-      const link = document.createElement('a')
-      link.href = url
-      link.download = `usage_${exportParams.start_date}_to_${exportParams.end_date}.csv`
-      link.click()
-    } finally {
-      window.URL.revokeObjectURL(url)
-    }
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `usage_${exportParams.start_date}_to_${exportParams.end_date}.csv`
+    link.click()
+    window.setTimeout(() => window.URL.revokeObjectURL(url), 1500)
     appStore.showSuccess(t('usage.exportSuccess'))
   } catch {
     if (!signal.aborted) appStore.showError(t('usage.exportFailed'))
@@ -880,7 +876,11 @@ const isColumnVisible = (key: string) => !hiddenColumns.has(key)
 const toggleColumn = (key: string) => {
   if (hiddenColumns.has(key)) hiddenColumns.delete(key)
   else hiddenColumns.add(key)
-  localStorage.setItem(HIDDEN_COLUMNS_KEY, JSON.stringify([...hiddenColumns]))
+  try {
+    localStorage.setItem(HIDDEN_COLUMNS_KEY, JSON.stringify([...hiddenColumns]))
+  } catch {
+    // Ignore storage quota or restricted-mode errors
+  }
 }
 const loadSavedColumns = () => {
   try {
@@ -926,7 +926,11 @@ const isErrColumnVisible = (key: string) => !errHiddenColumns.has(key)
 const toggleErrColumn = (key: string) => {
   if (errHiddenColumns.has(key)) errHiddenColumns.delete(key)
   else errHiddenColumns.add(key)
-  localStorage.setItem(ERR_HIDDEN_COLUMNS_KEY, JSON.stringify([...errHiddenColumns]))
+  try {
+    localStorage.setItem(ERR_HIDDEN_COLUMNS_KEY, JSON.stringify([...errHiddenColumns]))
+  } catch {
+    // Ignore storage quota or restricted-mode errors
+  }
 }
 const loadSavedErrColumns = () => {
   try {
@@ -1056,6 +1060,9 @@ onMounted(() => {
 
 onUnmounted(() => {
   ++errorReqSeq
+  ++statsReqSeq
+  ++modelStatsReqSeq
+  ++chartReqSeq
   abortController?.abort()
   exportController?.abort()
   document.removeEventListener('click', handleColumnClickOutside)

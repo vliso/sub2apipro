@@ -160,7 +160,7 @@
     width="wide"
     @close="showDiffDialog = false"
   >
-    <div v-if="!health || health.price_changes.length === 0" class="py-10 text-center text-sm text-gray-500 dark:text-dark-400">
+    <div v-if="!health || priceRows.length === 0" class="py-10 text-center text-sm text-gray-500 dark:text-dark-400">
       {{ t('admin.channels.health.noDiffs') }}
     </div>
     <div v-else class="max-h-[60vh] overflow-auto rounded-xl border border-[var(--vsve-kumo-hairline)]">
@@ -443,11 +443,11 @@ async function loadHealth() {
   loadError.value = ''
   try {
     const res = await adminAPI.channels.getPricingHealth()
-    if (seq === healthSeq) {
+    if (!disposed && !auditing.value && seq === healthSeq) {
       health.value = res
     }
   } catch (error: unknown) {
-    if (seq === healthSeq) {
+    if (!disposed && !auditing.value && seq === healthSeq) {
       loadError.value = extractApiErrorMessage(error, t('admin.channels.health.loadError'))
     }
   } finally {
@@ -457,16 +457,17 @@ async function loadHealth() {
   }
 }
 
+let disposed = false
+
 async function handleAuditNow() {
   if (auditing.value) return
-  const seq = ++healthSeq
+  healthSeq += 1
   auditing.value = true
   try {
     const res = await adminAPI.channels.triggerPricingAuditSync()
-    if (seq === healthSeq) {
-      health.value = res.health
-      loadError.value = ''
-    }
+    if (disposed) return
+    health.value = res.health
+    loadError.value = ''
     if (res.audit_result.price_increase_count > 0) {
       appStore.showSuccess(
         t('admin.channels.health.auditSuccessWithIncrease', {
@@ -483,7 +484,9 @@ async function handleAuditNow() {
       )
     }
   } catch (error: unknown) {
-    appStore.showError(extractApiErrorMessage(error, t('admin.channels.health.auditError')))
+    if (!disposed) {
+      appStore.showError(extractApiErrorMessage(error, t('admin.channels.health.auditError')))
+    }
   } finally {
     auditing.value = false
   }
@@ -501,6 +504,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  disposed = true
   healthSeq += 1
 })
 </script>

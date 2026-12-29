@@ -100,6 +100,9 @@ func (s *AntigravityGatewayService) ForwardGemini(ctx context.Context, c *gin.Co
 		return nil, s.writeGoogleError(c, http.StatusBadRequest, ImageGenerationPermissionMessage())
 	}
 	forwardedModel := mappedModel
+	if err := s.enforceAntigravityGeminiBillingAdmission(ctx, c, forwardedModel); err != nil {
+		return nil, err
+	}
 
 	// 获取 access_token
 	if s.tokenProvider == nil {

@@ -57,6 +57,6 @@ func TestAuthService_ValidateRegistrationEmailPolicy_BlacklistedEmailRejected(t 
 		SettingKeyRegistrationEmailBlacklist: `["bind.target@gmail.com"]`,
 	}, nil, nil)
 
-	require.ErrorIs(t, svc.validateRegistrationEmailPolicy(context.Background(), "bindtarget@gmail.com"), ErrEmailBlocked)
-	require.NoError(t, svc.validateRegistrationEmailPolicy(context.Background(), "someone@gmail.com"))
+	require.ErrorIs(t, svc.validateRegistrationEmailPreCheck(context.Background(), "bindtarget@gmail.com"), ErrEmailBlocked)
+	require.NoError(t, svc.validateRegistrationEmailPreCheck(context.Background(), "someone@gmail.com"))
 }

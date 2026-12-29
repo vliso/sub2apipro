@@ -181,3 +181,49 @@ func TestExpireTimedOutOrdersMissingQueryReferenceHonorsRetryWindow(t *testing.T
 	require.Empty(t, p.queries)
 	require.Zero(t, p.cancelCalls)
 }
+
+func TestCancelOrder_B01_RejectsWhenUpstreamQueryFailsAndReportsAlreadyPaidOnConcurrentRace(t *testing.T) {
+	ctx := context.Background()
+	s, p, orders := newPaymentSweep(t, 2, time.Now().Add(time.Hour))
+	s.configService = &PaymentConfigService{settingRepo: newMockSettingRepo()}
+
+	// 1. Upstream query failure must reject user cancellation instead of forcing CANCELLED
+	p.resp = nil
+	_, err := s.CancelOrder(ctx, orders[0].ID, orders[0].UserID)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "unable to confirm payment status")
+	reloaded, getErr := s.entClient.PaymentOrder.Get(ctx, orders[0].ID)
+	require.NoError(t, getErr)
+	require.Equal(t, OrderStatusPending, reloaded.Status)
+
+	// 2. Concurrent payment advancing order to COMPLETED between checkPaid and conditional UPDATE
+	//    must return already_paid rather than falsely reporting cancelled.
+	p.resp = &payment.QueryOrderResponse{Status: payment.ProviderStatusPending}
+	p.onQuery = func() {
+		_ = orders[1].Update().SetStatus(OrderStatusCompleted).Exec(ctx)
+	}
+	outcome, err := s.CancelOrder(ctx, orders[1].ID, orders[1].UserID)
+	require.NoError(t, err)
+	require.Equal(t, checkPaidResultAlreadyPaid, outcome)
+}
+
+func TestExpireTimedOutOrders_B02_RotatesCursorSoBrokenHeadDoesNotStarveTail(t *testing.T) {
+	ctx := context.Background()
+	s, p, orders := newPaymentSweep(t, expireTimedOutBatchLimit+2, time.Now().Add(-time.Minute))
+	s.configService = &PaymentConfigService{settingRepo: newMockSettingRepo()}
+
+	// First batch fails upstream queries (kept PENDING inside retry window); cursor must still advance!
+	p.resp = nil
+	expired, err := s.ExpireTimedOutOrders(ctx)
+	require.NoError(t, err)
+	require.Zero(t, expired)
+	require.Len(t, p.queries, expireTimedOutBatchLimit)
+
+	// Next tick visits the remaining tail orders instead of starving on the broken head batch.
+	p.resp = &payment.QueryOrderResponse{Status: payment.ProviderStatusPending}
+	p.queries = nil
+	expired, err = s.ExpireTimedOutOrders(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 2, expired)
+	require.Equal(t, []string{orders[expireTimedOutBatchLimit].OutTradeNo, orders[expireTimedOutBatchLimit+1].OutTradeNo}, p.queries)
+}

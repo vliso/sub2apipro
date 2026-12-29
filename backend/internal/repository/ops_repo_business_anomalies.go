@@ -95,27 +95,56 @@ func (r *opsRepository) GetBusinessAnomalyStats(ctx context.Context, now time.Ti
 	}
 
 	// 4. 缓存命中率对比（近 24h vs 前 7 天基线，按计费口径 cache_read / total_input）
-	cacheQuery := `
+	// 优先查询小时预聚合表 usage_dashboard_hourly（8 天仅 ~192 行），无预聚合数据时再回退原始表；
+	// 独立 2s 子超时，确保 P1 缓存基线查询抖动绝不阻断上方 P0 商业异常返回。
+	cacheCtx, cacheCancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cacheCancel()
+
+	cachePreaggQuery := `
 		SELECT
-			COALESCE(SUM(CASE WHEN created_at >= $2 THEN 1 ELSE 0 END), 0) AS cur_samples,
-			COALESCE(SUM(CASE WHEN created_at >= $2 THEN cache_read_tokens ELSE 0 END), 0) AS cur_read,
-			COALESCE(SUM(CASE WHEN created_at >= $2 THEN (input_tokens + cache_creation_tokens + cache_read_tokens) ELSE 0 END), 0) AS cur_total,
-			COALESCE(SUM(CASE WHEN created_at < $2 THEN 1 ELSE 0 END), 0) AS base_samples,
-			COALESCE(SUM(CASE WHEN created_at < $2 THEN cache_read_tokens ELSE 0 END), 0) AS base_read,
-			COALESCE(SUM(CASE WHEN created_at < $2 THEN (input_tokens + cache_creation_tokens + cache_read_tokens) ELSE 0 END), 0) AS base_total
-		FROM usage_logs
-		WHERE created_at >= $1 AND created_at < $3
+			COALESCE(SUM(CASE WHEN bucket_start >= $2 THEN total_requests ELSE 0 END), 0) AS cur_samples,
+			COALESCE(SUM(CASE WHEN bucket_start >= $2 THEN cache_read_tokens ELSE 0 END), 0) AS cur_read,
+			COALESCE(SUM(CASE WHEN bucket_start >= $2 THEN (input_tokens + cache_creation_tokens + cache_read_tokens) ELSE 0 END), 0) AS cur_total,
+			COALESCE(SUM(CASE WHEN bucket_start < $2 THEN total_requests ELSE 0 END), 0) AS base_samples,
+			COALESCE(SUM(CASE WHEN bucket_start < $2 THEN cache_read_tokens ELSE 0 END), 0) AS base_read,
+			COALESCE(SUM(CASE WHEN bucket_start < $2 THEN (input_tokens + cache_creation_tokens + cache_read_tokens) ELSE 0 END), 0) AS base_total
+		FROM usage_dashboard_hourly
+		WHERE bucket_start >= $1 AND bucket_start < $3
 	`
 	var curRead, curTotal, baseRead, baseTotal int64
-	if err := r.db.QueryRowContext(qCtx, cacheQuery, baselineStart, since24h, now).Scan(
+	preaggErr := r.db.QueryRowContext(cacheCtx, cachePreaggQuery, baselineStart, since24h, now).Scan(
 		&stats.CacheHitCurrentSamples,
 		&curRead,
 		&curTotal,
 		&stats.CacheHitBaselineSamples,
 		&baseRead,
 		&baseTotal,
-	); err != nil {
-		return nil, fmt.Errorf("query cache hit baseline: %w", err)
+	)
+	if preaggErr != nil || (stats.CacheHitCurrentSamples == 0 && stats.CacheHitBaselineSamples == 0) {
+		cacheRawQuery := `
+			SELECT
+				COALESCE(SUM(CASE WHEN created_at >= $2 THEN 1 ELSE 0 END), 0) AS cur_samples,
+				COALESCE(SUM(CASE WHEN created_at >= $2 THEN cache_read_tokens ELSE 0 END), 0) AS cur_read,
+				COALESCE(SUM(CASE WHEN created_at >= $2 THEN (input_tokens + cache_creation_tokens + cache_read_tokens) ELSE 0 END), 0) AS cur_total,
+				COALESCE(SUM(CASE WHEN created_at < $2 THEN 1 ELSE 0 END), 0) AS base_samples,
+				COALESCE(SUM(CASE WHEN created_at < $2 THEN cache_read_tokens ELSE 0 END), 0) AS base_read,
+				COALESCE(SUM(CASE WHEN created_at < $2 THEN (input_tokens + cache_creation_tokens + cache_read_tokens) ELSE 0 END), 0) AS base_total
+			FROM usage_logs
+			WHERE created_at >= $1 AND created_at < $3
+		`
+		if rawErr := r.db.QueryRowContext(cacheCtx, cacheRawQuery, baselineStart, since24h, now).Scan(
+			&stats.CacheHitCurrentSamples,
+			&curRead,
+			&curTotal,
+			&stats.CacheHitBaselineSamples,
+			&baseRead,
+			&baseTotal,
+		); rawErr != nil {
+			// P1 缓存基线查询超时或异常时降级为空样本，不阻断 P0 异常展示
+			stats.CacheHitCurrentSamples = 0
+			stats.CacheHitBaselineSamples = 0
+			curRead, curTotal, baseRead, baseTotal = 0, 0, 0, 0
+		}
 	}
 	if curTotal > 0 {
 		stats.CacheHitCurrent24h = float64(curRead) / float64(curTotal)

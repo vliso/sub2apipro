@@ -25,6 +25,38 @@ const TOKEN_EXPIRES_AT_KEY = 'token_expires_at' // 存储过期时间戳而非�
 const PENDING_AUTH_SESSION_KEY = 'pending_auth_session'
 const AUTO_REFRESH_INTERVAL = 60 * 1000 // 60 seconds for user data refresh
 const TOKEN_REFRESH_BUFFER = 120 * 1000 // 120 seconds before expiry to refresh token
+const MAX_TIMEOUT_MS = 2_147_483_647 // 32-bit signed setTimeout upper bound (~24.85 days)
+const MIN_REFRESH_DELAY_MS = 10 * 1000 // floor between consecutive proactive refreshes
+
+function safeStorageGet(key: string): string | null {
+  try {
+    return localStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+
+function safeStorageSet(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value)
+  } catch {
+    // Ignore storage quota or restricted-mode errors
+  }
+}
+
+function safeStorageRemove(key: string): void {
+  try {
+    localStorage.removeItem(key)
+  } catch {
+    // Ignore restricted-mode storage errors
+  }
+}
+
+function parseFiniteTimestamp(raw: string | null): number | null {
+  if (!raw) return null
+  const parsed = Number(raw)
+  return Number.isFinite(parsed) ? parsed : null
+}
 
 function sessionChangedError() {
   return Object.assign(new Error('Authentication session changed while refreshing.'), {
@@ -53,7 +85,7 @@ function normalizePendingAuthTokenField(value: unknown): PendingAuthTokenField {
 }
 
 function getPersistedPendingAuthSession(): PendingAuthSessionSummary | null {
-  const raw = localStorage.getItem(PENDING_AUTH_SESSION_KEY)
+  const raw = safeStorageGet(PENDING_AUTH_SESSION_KEY)
   if (!raw) {
     return null
   }
@@ -62,7 +94,7 @@ function getPersistedPendingAuthSession(): PendingAuthSessionSummary | null {
     const parsed = JSON.parse(raw) as Partial<PendingAuthSessionSummary> | null
     const provider = typeof parsed?.provider === 'string' ? parsed.provider.trim() : ''
     if (!provider) {
-      localStorage.removeItem(PENDING_AUTH_SESSION_KEY)
+      safeStorageRemove(PENDING_AUTH_SESSION_KEY)
       return null
     }
     return {
@@ -75,23 +107,37 @@ function getPersistedPendingAuthSession(): PendingAuthSessionSummary | null {
       suggested_avatar_url: typeof parsed?.suggested_avatar_url === 'string' ? parsed.suggested_avatar_url : undefined
     }
   } catch {
-    localStorage.removeItem(PENDING_AUTH_SESSION_KEY)
+    safeStorageRemove(PENDING_AUTH_SESSION_KEY)
     return null
   }
 }
 
 function persistPendingAuthSession(session: PendingAuthSessionSummary): void {
-  localStorage.setItem(PENDING_AUTH_SESSION_KEY, JSON.stringify(session))
+  safeStorageSet(PENDING_AUTH_SESSION_KEY, JSON.stringify(session))
 }
 
 function clearPendingAuthSessionStorage(): void {
-  localStorage.removeItem(PENDING_AUTH_SESSION_KEY)
+  safeStorageRemove(PENDING_AUTH_SESSION_KEY)
+}
+
+interface RefreshedTokenEventDetail {
+  access_token?: string
+  refresh_token?: string
+  expires_in?: number
+  expires_at_ms?: number
 }
 
 let activeAuthClearedHandler: (() => void) | null = null
+let activeAuthRefreshedHandler: ((detail: RefreshedTokenEventDetail) => void) | null = null
 if (typeof window !== 'undefined') {
   window.addEventListener('auth-session-cleared', () => {
     activeAuthClearedHandler?.()
+  })
+  window.addEventListener('auth-tokens-refreshed', (event: Event) => {
+    const detail = (event as CustomEvent<RefreshedTokenEventDetail>).detail
+    if (detail) {
+      activeAuthRefreshedHandler?.(detail)
+    }
   })
 }
 
@@ -133,10 +179,10 @@ export const useAuthStore = defineStore('auth', () => {
    * Also starts auto-refresh and immediately fetches latest user data
    */
   function checkAuth(): void {
-    const savedToken = localStorage.getItem(AUTH_TOKEN_KEY)
-    const savedUser = localStorage.getItem(AUTH_USER_KEY)
-    const savedRefreshToken = localStorage.getItem(REFRESH_TOKEN_KEY)
-    const savedExpiresAt = localStorage.getItem(TOKEN_EXPIRES_AT_KEY)
+    const savedToken = safeStorageGet(AUTH_TOKEN_KEY)
+    const savedUser = safeStorageGet(AUTH_USER_KEY)
+    const savedRefreshToken = safeStorageGet(REFRESH_TOKEN_KEY)
+    const savedExpiresAt = safeStorageGet(TOKEN_EXPIRES_AT_KEY)
     pendingAuthSession.value = getPersistedPendingAuthSession()
 
     if (savedToken && savedUser) {
@@ -145,7 +191,7 @@ export const useAuthStore = defineStore('auth', () => {
         token.value = savedToken
         user.value = JSON.parse(savedUser)
         refreshTokenValue.value = savedRefreshToken
-        tokenExpiresAt.value = savedExpiresAt ? parseInt(savedExpiresAt, 10) : null
+        tokenExpiresAt.value = parseFiniteTimestamp(savedExpiresAt)
 
         // Immediately refresh user data from backend (async, don't block)
         refreshUser().catch((error) => {
@@ -155,8 +201,7 @@ export const useAuthStore = defineStore('auth', () => {
         // Start auto-refresh interval for user data
         startAutoRefresh()
 
-        // Start proactive token refresh if we have refresh token and expiry info
-        // Note: use !== null to handle case when tokenExpiresAt.value is 0 (expired)
+        // Start proactive token refresh if we have refresh token and valid expiry info
         if (savedRefreshToken && tokenExpiresAt.value !== null) {
           scheduleTokenRefreshAt(tokenExpiresAt.value)
         }
@@ -197,38 +242,52 @@ export const useAuthStore = defineStore('auth', () => {
   /**
    * Schedule proactive token refresh before expiry (based on expiry timestamp)
    * @param expiresAtMs - Token expiry timestamp in milliseconds
+   * @param minDelayMs - Minimum delay floor to prevent tight refresh loops on short TTLs
    */
-  function scheduleTokenRefreshAt(expiresAtMs: number): void {
+  function scheduleTokenRefreshAt(expiresAtMs: number, minDelayMs = 0): void {
     // Clear any existing timeout
     if (tokenRefreshTimeoutId) {
       clearTimeout(tokenRefreshTimeoutId)
       tokenRefreshTimeoutId = null
     }
-
-    // Calculate remaining time until refresh (buffer time before expiry)
-    const now = Date.now()
-    const refreshInMs = Math.max(0, expiresAtMs - now - TOKEN_REFRESH_BUFFER)
-
-    if (refreshInMs <= 0) {
-      // Token is about to expire or already expired, refresh immediately
-      performTokenRefresh()
+    if (!Number.isFinite(expiresAtMs)) {
       return
     }
 
+    const ttlMs = expiresAtMs - Date.now()
+    const adaptiveBuffer =
+      ttlMs > 0 ? Math.min(TOKEN_REFRESH_BUFFER, Math.floor(ttlMs / 2)) : TOKEN_REFRESH_BUFFER
+    const remaining = Math.max(minDelayMs, ttlMs - adaptiveBuffer)
+
+    if (remaining <= 0) {
+      // Token is already expired at startup/restore, refresh immediately
+      void performTokenRefresh()
+      return
+    }
+
+    const delay = Math.min(remaining, MAX_TIMEOUT_MS)
     tokenRefreshTimeoutId = setTimeout(() => {
-      performTokenRefresh()
-    }, refreshInMs)
+      tokenRefreshTimeoutId = null
+      if (remaining > MAX_TIMEOUT_MS) {
+        scheduleTokenRefreshAt(expiresAtMs, MIN_REFRESH_DELAY_MS)
+      } else {
+        void performTokenRefresh()
+      }
+    }, delay)
   }
 
   /**
    * Schedule proactive token refresh before expiry (based on expires_in seconds)
    * @param expiresInSeconds - Token expiry time in seconds from now
    */
-  function scheduleTokenRefresh(expiresInSeconds: number): void {
+  function scheduleTokenRefresh(expiresInSeconds: number, minDelayMs = 0): void {
+    if (!Number.isFinite(expiresInSeconds) || expiresInSeconds <= 0) {
+      return
+    }
     const expiresAtMs = Date.now() + expiresInSeconds * 1000
     tokenExpiresAt.value = expiresAtMs
-    localStorage.setItem(TOKEN_EXPIRES_AT_KEY, String(expiresAtMs))
-    scheduleTokenRefreshAt(expiresAtMs)
+    safeStorageSet(TOKEN_EXPIRES_AT_KEY, String(expiresAtMs))
+    scheduleTokenRefreshAt(expiresAtMs, minDelayMs)
   }
 
   /**
@@ -238,16 +297,20 @@ export const useAuthStore = defineStore('auth', () => {
     if (!refreshTokenValue.value) {
       return
     }
+    const session = sessionVersion
 
     try {
       const response = await authAPI.refreshToken()
+      if (session !== sessionVersion) {
+        return
+      }
 
       // Update state
       token.value = response.access_token
       refreshTokenValue.value = response.refresh_token
 
-      // Schedule next refresh (this also updates tokenExpiresAt and localStorage)
-      scheduleTokenRefresh(response.expires_in)
+      // Schedule next refresh with a minimum delay floor to prevent tight loops on short TTLs
+      scheduleTokenRefresh(response.expires_in, MIN_REFRESH_DELAY_MS)
     } catch (error) {
       console.error('Token refresh failed:', error)
       // Don't clear auth here - the interceptor will handle 401 errors
@@ -406,17 +469,18 @@ export const useAuthStore = defineStore('auth', () => {
     user.value = null
 
     token.value = newToken
-    localStorage.setItem(AUTH_TOKEN_KEY, newToken)
+    safeStorageSet(AUTH_TOKEN_KEY, newToken)
 
     // Read refresh token and expires_at from localStorage if set by OAuth callback
-    const savedRefreshToken = localStorage.getItem(REFRESH_TOKEN_KEY)
-    const savedExpiresAt = localStorage.getItem(TOKEN_EXPIRES_AT_KEY)
+    const savedRefreshToken = safeStorageGet(REFRESH_TOKEN_KEY)
+    const savedExpiresAt = safeStorageGet(TOKEN_EXPIRES_AT_KEY)
 
     if (savedRefreshToken) {
       refreshTokenValue.value = savedRefreshToken
     }
-    if (savedExpiresAt) {
-      tokenExpiresAt.value = parseInt(savedExpiresAt, 10)
+    const parsedExpiresAt = parseFiniteTimestamp(savedExpiresAt)
+    if (parsedExpiresAt !== null) {
+      tokenExpiresAt.value = parsedExpiresAt
     }
 
     try {
@@ -539,10 +603,10 @@ export const useAuthStore = defineStore('auth', () => {
     resetPlaygroundSession({ userId: user.value?.id })
     user.value = null
     resetSiteChangesState()
-    localStorage.removeItem(AUTH_TOKEN_KEY)
-    localStorage.removeItem(AUTH_USER_KEY)
-    localStorage.removeItem(REFRESH_TOKEN_KEY)
-    localStorage.removeItem(TOKEN_EXPIRES_AT_KEY)
+    safeStorageRemove(AUTH_TOKEN_KEY)
+    safeStorageRemove(AUTH_USER_KEY)
+    safeStorageRemove(REFRESH_TOKEN_KEY)
+    safeStorageRemove(TOKEN_EXPIRES_AT_KEY)
 
     if (options?.preservePendingAuthSession) {
       pendingAuthSession.value = getPersistedPendingAuthSession()
@@ -556,6 +620,22 @@ export const useAuthStore = defineStore('auth', () => {
   activeAuthClearedHandler = () => {
     if (token.value || user.value || refreshTokenValue.value) {
       clearAuth({ preservePendingAuthSession: pendingAuthSession.value !== null })
+    }
+  }
+
+  activeAuthRefreshedHandler = (detail) => {
+    if (!detail.access_token || !detail.refresh_token) return
+    token.value = detail.access_token
+    refreshTokenValue.value = detail.refresh_token
+    const expiresAtMs =
+      typeof detail.expires_at_ms === 'number' && Number.isFinite(detail.expires_at_ms)
+        ? detail.expires_at_ms
+        : typeof detail.expires_in === 'number' && Number.isFinite(detail.expires_in)
+          ? Date.now() + detail.expires_in * 1000
+          : null
+    if (expiresAtMs !== null) {
+      tokenExpiresAt.value = expiresAtMs
+      scheduleTokenRefreshAt(expiresAtMs, MIN_REFRESH_DELAY_MS)
     }
   }
 

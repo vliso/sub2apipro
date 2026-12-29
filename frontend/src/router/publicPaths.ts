@@ -17,8 +17,13 @@ export const PUBLIC_ROUTE_PREFIXES = [
   '/pricing',
   '/model-plaza',
   '/quickstart',
+  '/agent-setup',
   '/docs',
   '/status',
+  '/payment/result',
+  '/payment/stripe',
+  '/payment/airwallex',
+  '/payment/stripe-popup',
   '/error',
   '/loading',
 ] as const

@@ -65,7 +65,7 @@
 - **公告管理校验**：`backend/ent/schema/announcement.go` 与 `backend/internal/service/announcement_service.go` 按 UTF-8 字符数 `MaxRuneLen(200)` 校验标题，`frontend/src/views/admin/AnnouncementsView.vue` 内联展示校验与接口错误
 
 ### 3. 动效、加载页与错误状态页（全部纯本地实现，零外部依赖）
-- **设计令牌与 Apple HIG 动效系统**：`frontend/src/styles/tokens.css`（`.vsve-target-cursor` 设为 `z-index: 2147483647`，高于所有下拉菜单、操作浮层与引导气泡）、`frontend/src/style.css`、`frontend/src/composables/useJellyScroll.ts`
+- **设计令牌、全局海绵宝宝指针与 Apple HIG 动效系统**：`frontend/src/styles/tokens.css`（定义 15 态 `--vsve-cursor-*` PNG 指针令牌，资源位于 `frontend/public/cursors/spongebob/*.png`，`.vsve-target-cursor` 仅在细指针设备悬停交互控件时渲染四角锁定准星，设为 `z-index: 2147483647` 高于所有浮层与引导气泡）、`frontend/src/style.css`（零权重 `:where(...)` 全局指针映射，不覆盖 Tailwind `cursor-*` 工具类）、`frontend/src/components/common/VsveTargetCursor.vue`、`frontend/src/composables/useJellyScroll.ts`
 - **Meta Balls 液态融球**：`frontend/src/components/common/VsveMetaBalls.vue`（原生 WebGL + SVG 降级）
 - **弱网加载**：
   - 首屏零 JS 过渡：`frontend/index.html` 内置 `#vsve-boot-loader`（位于应用根节点外，Vue 挂载后在 `requestAnimationFrame` 中淡出；注意所有内联 `<style>` / `<script>` 必须保留 `nonce="__CSP_NONCE_VALUE__"`）

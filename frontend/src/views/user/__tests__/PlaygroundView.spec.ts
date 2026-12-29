@@ -142,7 +142,7 @@ describe('Playground response rendering', () => {
       ],
     })
     const fetchMock = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
-      if (url === '/v1/models') {
+      if (String(url).endsWith('/v1/models')) {
         const auth = (init?.headers as Record<string, string> | undefined)?.Authorization
         if (auth === 'Bearer sk-openai-1') {
           return Promise.resolve(Response.json({ data: [{ id: 'gpt-6.3-astra' }, { id: 'gpt-5.4' }] }))
@@ -252,7 +252,7 @@ describe('Playground response rendering', () => {
       vi.setSystemTime(Date.now() + 86_400_000)
       await send.trigger('click')
       await flushPromises()
-      expect(fetchMock.mock.calls.map(call => call[0])).not.toContain('/v1/chat/completions')
+      expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/v1/chat/completions'))).toBe(false)
       expect((draft.element as HTMLTextAreaElement).value).toBe('')
     } finally {
       wrapper.unmount()
@@ -312,7 +312,7 @@ describe('Playground response rendering', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn().mockImplementation((url: string) => {
-        if (url === '/v1/models') {
+        if (String(url).endsWith('/v1/models')) {
           return Promise.resolve(Response.json({ data: [{ id: 'gpt-5.4' }, { id: 'claude-sonnet-4-6' }] }))
         }
         return Promise.resolve(Response.json({ choices: [{ message: { content: 'persisted reply' } }] }))
@@ -349,7 +349,7 @@ describe('Playground response rendering', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn().mockImplementation((url: string) => {
-        if (url === '/v1/models') {
+        if (String(url).endsWith('/v1/models')) {
           return Promise.resolve(Response.json({ data: [{ id: 'test-model' }] }))
         }
         return Promise.resolve({ ok: true, body })
@@ -396,7 +396,7 @@ describe('Playground response rendering', () => {
 
   it('allows sending with a custom model chosen from the model selector modal', async () => {
     const fetchMock = vi.fn().mockImplementation((url: string) => {
-      if (url === '/v1/models') {
+      if (String(url).endsWith('/v1/models')) {
         return Promise.resolve(Response.json({ data: [{ id: 'test-model' }] }))
       }
       return Promise.resolve(Response.json({ choices: [{ message: { content: 'custom ok' } }] }))
@@ -426,7 +426,7 @@ describe('Playground response rendering', () => {
     await flushPromises()
 
     expect(wrapper.get('.playground-prose').text()).toBe('custom ok')
-    const chatCall = fetchMock.mock.calls.find(([url]) => url === '/v1/chat/completions')
+    const chatCall = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/v1/chat/completions'))
     expect(chatCall).toBeDefined()
     expect(JSON.parse(String(chatCall![1].body)).model).toBe('my-custom-model-v1')
     wrapper.unmount()
@@ -446,7 +446,7 @@ describe('Playground response rendering', () => {
     const wrapper = mountPlayground()
     await flushPromises()
 
-    const modelCalls = fetchMock.mock.calls.filter(([url]) => url === '/v1/models')
+    const modelCalls = fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/v1/models'))
     expect(modelCalls).toHaveLength(1)
     expect((modelCalls[0][1].headers as Record<string, string>).Authorization).toBe('Bearer sk-deep-72')
     wrapper.unmount()

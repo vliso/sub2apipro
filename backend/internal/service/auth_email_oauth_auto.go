@@ -102,11 +102,10 @@ func (s *AuthService) loginOrRegisterVerifiedEmailOAuth(
 		user, err = s.userRepo.GetByEmail(ctx, email)
 		if err != nil {
 			if errors.Is(err, ErrUserNotFound) {
-				user, err = s.createEmailOAuthUser(ctx, email, input.Username, providerType, invitationCode, affiliateCode)
+				user, created, err = s.createEmailOAuthUser(ctx, email, input.Username, providerType, invitationCode, affiliateCode)
 				if err != nil {
 					return nil, nil, err
 				}
-				created = true
 			} else {
 				logger.LegacyPrintf("service.auth", "[Auth] Database error during %s oauth login: %v", providerType, err)
 				return nil, nil, ErrServiceUnavailable
@@ -153,38 +152,38 @@ func (s *AuthService) loginOrRegisterVerifiedEmailOAuth(
 	return tokenPair, user, nil
 }
 
-func (s *AuthService) createEmailOAuthUser(ctx context.Context, email, username, providerType, invitationCode, affiliateCode string) (*User, error) {
+func (s *AuthService) createEmailOAuthUser(ctx context.Context, email, username, providerType, invitationCode, affiliateCode string) (*User, bool, error) {
 	if s.settingService == nil || !s.settingService.IsRegistrationEnabled(ctx) {
-		return nil, ErrRegDisabled
+		return nil, false, ErrRegDisabled
 	}
 	if err := s.validateRegistrationEmailPreCheck(ctx, email); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	existsEmail, err := s.existsByEmailOrAlias(ctx, email)
 	if err != nil {
-		return nil, ErrServiceUnavailable
+		return nil, false, ErrServiceUnavailable
 	}
 	if existsEmail {
-		return nil, ErrEmailExists
+		return nil, false, ErrEmailExists
 	}
 	if err := s.validateRegistrationEmailQuota(ctx, email); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	invitationRedeemCode, err := s.validateOAuthRegistrationInvitation(ctx, invitationCode)
 	if err != nil {
 		if errors.Is(err, ErrInvitationCodeRequired) {
-			return nil, ErrOAuthInvitationRequired
+			return nil, false, ErrOAuthInvitationRequired
 		}
-		return nil, err
+		return nil, false, err
 	}
 
 	randomPassword, err := randomHexString(32)
 	if err != nil {
-		return nil, ErrServiceUnavailable
+		return nil, false, ErrServiceUnavailable
 	}
 	hashedPassword, err := s.HashPassword(randomPassword)
 	if err != nil {
-		return nil, fmt.Errorf("hash password: %w", err)
+		return nil, false, fmt.Errorf("hash password: %w", err)
 	}
 	grantPlan := s.resolveSignupGrantPlan(ctx, providerType)
 	var defaultRPMLimit int
@@ -202,24 +201,56 @@ func (s *AuthService) createEmailOAuthUser(ctx context.Context, email, username,
 		Status:       StatusActive,
 		SignupSource: providerType,
 	}
-	if err := s.createOAuthUserWithRegistrationEmailGuard(ctx, user); err != nil {
+
+	createInTx := func(execCtx context.Context) error {
+		if err := s.createOAuthUserWithRegistrationEmailGuard(execCtx, user); err != nil {
+			return err
+		}
+		if invitationRedeemCode != nil {
+			if err := s.useOAuthRegistrationInvitation(execCtx, invitationRedeemCode.ID, user.ID); err != nil {
+				return ErrInvitationCodeInvalid
+			}
+		}
+		return nil
+	}
+
+	var createErr error
+	if s.entClient != nil && invitationRedeemCode != nil {
+		tx, txErr := s.entClient.Tx(ctx)
+		if txErr != nil {
+			return nil, false, ErrServiceUnavailable
+		}
+		defer func() { _ = tx.Rollback() }()
+		if createErr = createInTx(dbent.NewTxContext(ctx, tx)); createErr == nil {
+			if commitErr := tx.Commit(); commitErr != nil {
+				return nil, false, ErrServiceUnavailable
+			}
+		}
+	} else {
+		createErr = createInTx(ctx)
+	}
+
+	if createErr != nil {
 		switch {
-		case errors.Is(err, ErrEmailExists):
+		case errors.Is(createErr, ErrEmailExists):
 			existing, loadErr := s.userRepo.GetByEmail(ctx, email)
 			if loadErr != nil {
 				if errors.Is(loadErr, ErrUserNotFound) {
 					// 命中的是不同字面邮箱的别名冲突（如 +tag / Gmail 点号变体），不得归并给他人。
-					return nil, ErrEmailExists
+					return nil, false, ErrEmailExists
 				}
-				return nil, ErrServiceUnavailable
+				return nil, false, ErrServiceUnavailable
 			}
-			return existing, nil
-		case errors.Is(err, ErrEmailSuffixNotAllowed):
-			return nil, err
-		case errors.Is(err, ErrEmailDomainRegistrationLimit):
-			return nil, ErrEmailDomainRegistrationLimit
+			// 并发竞态命中同一邮箱的已存在账号：标记 created=false，避免跳过首绑设置或重复发放注册优惠码。
+			return existing, false, nil
+		case errors.Is(createErr, ErrEmailSuffixNotAllowed):
+			return nil, false, createErr
+		case errors.Is(createErr, ErrEmailDomainRegistrationLimit):
+			return nil, false, ErrEmailDomainRegistrationLimit
+		case errors.Is(createErr, ErrInvitationCodeInvalid):
+			return nil, false, ErrInvitationCodeInvalid
 		default:
-			return nil, ErrServiceUnavailable
+			return nil, false, ErrServiceUnavailable
 		}
 	}
 	s.postAuthUserBootstrap(ctx, user, providerType, false)
@@ -227,13 +258,7 @@ func (s *AuthService) createEmailOAuthUser(ctx context.Context, email, username,
 	// snapshot user × platform quota（fail-open）
 	_ = s.snapshotPlatformQuotaDefaults(ctx, user.ID, &grantPlan)
 	s.bindOAuthAffiliate(ctx, user.ID, affiliateCode)
-	if invitationRedeemCode != nil {
-		if err := s.useOAuthRegistrationInvitation(ctx, invitationRedeemCode.ID, user.ID); err != nil {
-			_ = s.RollbackOAuthEmailAccountCreation(ctx, user.ID, invitationCode)
-			return nil, ErrInvitationCodeInvalid
-		}
-	}
-	return user, nil
+	return user, true, nil
 }
 
 func (s *AuthService) findEmailOAuthIdentityOwner(ctx context.Context, providerType, providerKey, providerSubject string) (*User, error) {

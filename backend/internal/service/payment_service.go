@@ -189,6 +189,8 @@ type TopUsersByCurrency map[string][]TopUserStat
 type PaymentService struct {
 	reconcileMu              sync.Mutex
 	reconcileCursor          pendingPaymentCursor
+	expireMu                 sync.Mutex
+	expireCursor             int64
 	providerMu               sync.Mutex
 	providersLoaded          bool
 	entClient                *dbent.Client

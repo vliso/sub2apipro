@@ -429,3 +429,52 @@ func TestChannelHandler_TriggerPricingAuditSync_RejectsInFlightConcurrentRequest
 	require.Equal(t, http.StatusTooManyRequests, w.Code)
 	require.Contains(t, w.Body.String(), "PRICING_AUDIT_IN_PROGRESS")
 }
+
+func TestChannelHandler_B09_DeterministicCatalogLookupAndImageModelSupport(t *testing.T) {
+	cfg := &config.Config{
+		Pricing: config.PricingConfig{
+			DataDir: t.TempDir(),
+		},
+	}
+	remote := &stubPricingRemoteClient{
+		body: []byte(`{
+			"gpt-5.4":{"input_cost_per_token":0.0000025,"output_cost_per_token":0.000015,"litellm_provider":"openai","mode":"chat"},
+			"imagen-3":{"output_cost_per_image":0.03,"litellm_provider":"vertex_ai","mode":"image_generation"}
+		}`),
+	}
+	cfg.Pricing.RemoteURL = "https://example.com/pricing.json"
+	cfg.Pricing.HashURL = "https://example.com/pricing.sha256"
+	pricingSvc := service.NewPricingService(cfg, remote)
+	require.NoError(t, pricingSvc.Initialize())
+	t.Cleanup(func() { pricingSvc.Stop() })
+
+	billingSvc := service.NewBillingService(cfg, pricingSvc)
+	repo := &stubPricingChannelRepo{
+		channels: []service.Channel{
+			{
+				ID:     1,
+				Name:   "test-ch",
+				Status: service.StatusActive,
+				ModelMapping: map[string]map[string]string{
+					service.PlatformOpenAI: {
+						"alias-unknown": "gpt-custom-unpriced-99",
+					},
+					service.PlatformGemini: {
+						"alias-image": "imagen-3",
+					},
+				},
+			},
+		},
+	}
+	channelSvc := service.NewChannelService(repo, nil, nil, pricingSvc, nil)
+	handler := NewChannelHandler(channelSvc, billingSvc, pricingSvc)
+
+	resp, err := handler.buildPricingHealth(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, 2, resp.Summary.DiscoveredModels)
+	require.Equal(t, 1, resp.Summary.HealthyModels, "image-only catalog model imagen-3 must be treated as healthy")
+	require.Equal(t, 1, resp.Summary.MissingPricingModels, "unknown mapped gpt-* model must not be masked by fuzzy fallback")
+	require.Len(t, resp.Anomalies, 1)
+	require.Equal(t, "gpt-custom-unpriced-99", resp.Anomalies[0].Model)
+	require.Equal(t, "missing_pricing", resp.Anomalies[0].IssueType)
+}

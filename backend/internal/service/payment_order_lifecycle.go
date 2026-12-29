@@ -34,6 +34,9 @@ const (
 
 	pendingPaymentReconcileLimit = 20
 	pendingPaymentCursorKey      = "payment_pending_reconcile_cursor"
+	expireTimedOutBatchLimit     = 50
+	expireSingleOrderTimeout     = 4 * time.Second
+	expiredPaymentCursorKey      = "payment_expired_sweep_cursor"
 
 	// paymentExpiryQueryRetryWindow bounds how long the expiry job keeps a
 	// timed-out order pending while the upstream status query keeps failing.
@@ -142,23 +145,38 @@ func (s *PaymentService) cancelCore(ctx context.Context, o *dbent.PaymentOrder, 
 			if fs == OrderStatusExpired && time.Since(o.ExpiresAt) < paymentExpiryQueryRetryWindow {
 				return checkPaidResultQueryFailed, nil
 			}
+			if fs == OrderStatusCancelled {
+				return "", infraerrors.ServiceUnavailable(
+					"PAYMENT_STATUS_UNCONFIRMED",
+					"unable to confirm payment status with provider, please retry cancellation later",
+				)
+			}
 		}
 	}
 	c, err := s.entClient.PaymentOrder.Update().Where(paymentorder.IDEQ(o.ID), paymentorder.StatusEQ(OrderStatusPending)).SetStatus(fs).Save(ctx)
 	if err != nil {
 		return "", fmt.Errorf("update order status: %w", err)
 	}
-	if c == 0 && fs == OrderStatusExpired {
-		// A concurrent notification/cancellation already advanced the order.
-		return "", nil
-	}
-	if c > 0 {
-		auditAction := "ORDER_CANCELLED"
+	if c == 0 {
 		if fs == OrderStatusExpired {
-			auditAction = "ORDER_EXPIRED"
+			// A concurrent notification/cancellation already advanced the order.
+			return "", nil
 		}
-		s.writeAuditLog(ctx, o.ID, auditAction, op, map[string]any{"detail": ad})
+		if latest, getErr := s.entClient.PaymentOrder.Get(ctx, o.ID); getErr == nil {
+			switch latest.Status {
+			case OrderStatusPaid, OrderStatusRecharging, OrderStatusCompleted:
+				return checkPaidResultAlreadyPaid, nil
+			case OrderStatusCancelled:
+				return checkPaidResultCancelled, nil
+			}
+		}
+		return "", infraerrors.Conflict("ORDER_STATUS_CHANGED", "order status has already changed")
 	}
+	auditAction := "ORDER_CANCELLED"
+	if fs == OrderStatusExpired {
+		auditAction = "ORDER_EXPIRED"
+	}
+	s.writeAuditLog(ctx, o.ID, auditAction, op, map[string]any{"detail": ad})
 	return checkPaidResultCancelled, nil
 }
 
@@ -318,8 +336,8 @@ func (s *PaymentService) VerifyOrderByOutTradeNo(ctx context.Context, outTradeNo
 	if o.UserID != userID {
 		return nil, infraerrors.Forbidden("FORBIDDEN", "no permission for this order")
 	}
-	// Only verify orders that are still pending or recently expired
-	if o.Status == OrderStatusPending || o.Status == OrderStatusExpired {
+	// Verify orders that are still pending, recently expired, or recently cancelled
+	if o.Status == OrderStatusPending || o.Status == OrderStatusExpired || o.Status == OrderStatusCancelled {
 		result := s.reconcilePaid(ctx, o)
 		if result == checkPaidResultAlreadyPaid {
 			// Reload order to get updated status
@@ -480,26 +498,86 @@ func normalizeOrderLookupOutTradeNo(raw string) (string, error) {
 	return outTradeNo, nil
 }
 
+func (s *PaymentService) loadExpiredOrderCursor(ctx context.Context) (int64, error) {
+	if s.configService == nil || s.configService.settingRepo == nil {
+		return s.expireCursor, nil
+	}
+	raw, err := s.configService.settingRepo.GetValue(ctx, expiredPaymentCursorKey)
+	if err != nil && !errors.Is(err, ErrSettingNotFound) {
+		return 0, fmt.Errorf("load expired payment cursor: %w", err)
+	}
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0, nil
+	}
+	id, parseErr := strconv.ParseInt(raw, 10, 64)
+	if parseErr != nil || id < 0 {
+		slog.Warn("invalid expired payment cursor, restarting expiry sweep")
+		return 0, nil
+	}
+	return id, nil
+}
+
+func (s *PaymentService) saveExpiredOrderCursor(ctx context.Context, cursorID int64) error {
+	if s.configService == nil || s.configService.settingRepo == nil {
+		s.expireCursor = cursorID
+		return nil
+	}
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+	defer cancel()
+	if err := s.configService.settingRepo.Set(saveCtx, expiredPaymentCursorKey, strconv.FormatInt(cursorID, 10)); err != nil {
+		return fmt.Errorf("save expired payment cursor: %w", err)
+	}
+	return nil
+}
+
 func (s *PaymentService) ExpireTimedOutOrders(ctx context.Context) (int, error) {
+	if !s.expireMu.TryLock() {
+		return 0, nil
+	}
+	defer s.expireMu.Unlock()
+
+	cursorID, err := s.loadExpiredOrderCursor(ctx)
+	if err != nil {
+		return 0, err
+	}
 	now := time.Now()
-	orders, err := s.entClient.PaymentOrder.Query().Where(paymentorder.StatusEQ(OrderStatusPending), paymentorder.ExpiresAtLTE(now)).All(ctx)
+	base := s.entClient.PaymentOrder.Query().
+		Where(paymentorder.StatusEQ(OrderStatusPending), paymentorder.ExpiresAtLTE(now)).
+		Order(dbent.Asc(paymentorder.FieldID)).
+		Limit(expireTimedOutBatchLimit + 1)
+
+	q := base.Clone()
+	if cursorID > 0 {
+		q = q.Where(paymentorder.IDGT(cursorID))
+	}
+	orders, err := q.All(ctx)
+	if err == nil && len(orders) == 0 && cursorID > 0 {
+		orders, err = base.All(ctx)
+	}
 	if err != nil {
 		return 0, fmt.Errorf("query expired: %w", err)
 	}
 	n := 0
 	failed := 0
+	attempted := 0
 	var firstErr error
-	for _, o := range orders {
+	limit := min(len(orders), expireTimedOutBatchLimit)
+	for _, o := range orders[:limit] {
 		if ctx.Err() != nil {
 			break
 		}
+		// Bound each upstream query so a slow/broken provider cannot starve healthy orders.
+		orderCtx, cancel := context.WithTimeout(ctx, expireSingleOrderTimeout)
 		// Check upstream payment status before expiring — the user may have
 		// paid just before timeout and the webhook hasn't arrived yet.
-		outcome, err := s.cancelCore(ctx, o, OrderStatusExpired, "system", "order expired")
-		if err != nil {
+		outcome, cErr := s.cancelCore(orderCtx, o, OrderStatusExpired, "system", "order expired")
+		cancel()
+		attempted++
+		if cErr != nil {
 			failed++
 			if firstErr == nil {
-				firstErr = fmt.Errorf("order %d: %w", o.ID, err)
+				firstErr = fmt.Errorf("order %d: %w", o.ID, cErr)
 			}
 			continue
 		}
@@ -515,10 +593,18 @@ func (s *PaymentService) ExpireTimedOutOrders(ctx context.Context) (int, error) 
 			n++
 		}
 	}
+	var nextCursor int64
+	if attempted > 0 && attempted < len(orders) {
+		nextCursor = orders[attempted-1].ID
+	}
+	var saveErr error
+	if nextCursor != cursorID {
+		saveErr = s.saveExpiredOrderCursor(ctx, nextCursor)
+	}
 	if failed > 0 {
 		firstErr = fmt.Errorf("failed to expire %d orders: %w", failed, firstErr)
 	}
-	return n, errors.Join(ctx.Err(), firstErr)
+	return n, errors.Join(ctx.Err(), firstErr, saveErr)
 }
 
 // getOrderProvider creates a provider using the order's original instance config.

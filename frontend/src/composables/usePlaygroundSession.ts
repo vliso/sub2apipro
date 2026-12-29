@@ -1,4 +1,5 @@
 import { reactive, ref } from 'vue'
+import { buildGatewayUrl } from '@/api/url'
 import { consumeSSE, throwResponseError } from '@/utils/playgroundStream'
 import type { ModelVendorId } from '@/components/modelPlaza/catalogUtils'
 
@@ -730,7 +731,7 @@ export async function runPlaygroundChat(options: SendChatOptions): Promise<void>
   const isCurrentTask = () => taskSeq === activeTaskSeq && !controller.signal.aborted
 
   try {
-    const res = await fetch('/v1/chat/completions', {
+    const res = await fetch(buildGatewayUrl('/v1/chat/completions'), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
