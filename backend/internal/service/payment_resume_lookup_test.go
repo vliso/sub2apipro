@@ -313,3 +313,61 @@ func TestVerifyOrderPublicRejectsBlankOutTradeNo(t *testing.T) {
 	require.Error(t, err)
 	require.Equal(t, "INVALID_OUT_TRADE_NO", infraerrors.Reason(err))
 }
+
+func TestGetPublicOrderByResumeTokenCooldownPreventsUpstreamAmplification(t *testing.T) {
+	ctx := context.Background()
+	client := newPaymentConfigServiceTestClient(t)
+	user, err := client.User.Create().
+		SetEmail("resume-cooldown@example.com").
+		SetPasswordHash("hash").
+		SetUsername("resume-cooldown-user").
+		Save(ctx)
+	require.NoError(t, err)
+
+	order, err := client.PaymentOrder.Create().
+		SetUserID(user.ID).
+		SetUserEmail(user.Email).
+		SetUserName(user.Username).
+		SetAmount(88).
+		SetPayAmount(88).
+		SetFeeRate(0).
+		SetRechargeCode("RESUME-COOLDOWN").
+		SetOutTradeNo("sub2_resume_cooldown").
+		SetPaymentType(payment.TypeAlipay).
+		SetPaymentTradeNo("trade-cooldown").
+		SetOrderType(payment.OrderTypeBalance).
+		SetStatus(OrderStatusPending).
+		SetExpiresAt(time.Now().Add(time.Hour)).
+		SetClientIP("127.0.0.1").
+		SetSrcHost("api.example.com").
+		Save(ctx)
+	require.NoError(t, err)
+
+	resumeSvc := NewPaymentResumeService([]byte("0123456789abcdef0123456789abcdef"))
+	token, err := resumeSvc.CreateToken(ResumeTokenClaims{
+		OrderID:            order.ID,
+		UserID:             user.ID,
+		PaymentType:        payment.TypeAlipay,
+		CanonicalReturnURL: "https://app.example.com/payment/result",
+	})
+	require.NoError(t, err)
+
+	registry := payment.NewRegistry()
+	provider := &paymentResumeLookupProvider{}
+	registry.Register(provider)
+
+	svc := &PaymentService{
+		entClient:       client,
+		registry:        registry,
+		resumeService:   resumeSvc,
+		providersLoaded: true,
+	}
+
+	// Rapid repeated resolve calls for the same pending order must trigger at most 1 upstream QueryOrder within cooldown.
+	for i := 0; i < 5; i++ {
+		got, err := svc.GetPublicOrderByResumeToken(ctx, token)
+		require.NoError(t, err)
+		require.Equal(t, order.ID, got.ID)
+	}
+	require.Equal(t, 1, provider.queryCount)
+}

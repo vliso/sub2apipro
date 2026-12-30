@@ -12,6 +12,7 @@ import { useAppStore, useAuthStore, useSubscriptionStore, useAdminSettingsStore 
 import { useAnnouncementSync } from '@/composables/useAnnouncementSync'
 import { getSetupStatus } from '@/api/setup'
 import { updateFavicon } from '@/utils/branding'
+import { applyOptimizationHead } from '@/utils/optimizationHead'
 import { FeatureFlags, isFeatureFlagEnabled } from '@/utils/featureFlags'
 import { resolveSiteBillingMode } from '@/utils/siteBillingMode'
 
@@ -31,6 +32,7 @@ function updateDocumentTitle() {
   document.title = resolveRouteDocumentTitle(route, appStore.siteName, customMenuItems, {
     billingMode: resolveSiteBillingMode(appStore.cachedPublicSettings),
   })
+  applyOptimizationHead(appStore.cachedPublicSettings?.optimization_pages, route.path, route.query?.embedded === '1' || (route.path === '/' && !!route.query?.auth))
 }
 
 // Watch for site settings changes and update favicon/title
@@ -51,6 +53,7 @@ watch(
     () => route.meta.titleKey,
     () => appStore.siteName,
     () => appStore.cachedPublicSettings?.custom_menu_items,
+    () => appStore.cachedPublicSettings?.optimization_pages,
     () => appStore.cachedPublicSettings?.subscription_enabled,
     () => appStore.cachedPublicSettings?.payment_balance_disabled,
     () => authStore.isAdmin,

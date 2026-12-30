@@ -82,6 +82,97 @@
         </div>
       </div>
 
+      <div v-else-if="needsBindLogin" class="card p-6">
+        <h1 class="text-lg font-semibold text-gray-900 dark:text-white">
+          {{ t('auth.oidc.callbackTitle', { providerName }) }}
+        </h1>
+        <p class="mt-2 text-sm text-gray-600 dark:text-gray-400">
+          {{ t('auth.oauthFlow.bindLoginHint', { providerName }) }}
+        </p>
+
+        <div class="mt-6 space-y-4">
+          <div>
+            <label class="input-label">{{ t('auth.emailLabel') }}</label>
+            <input
+              class="input w-full"
+              type="email"
+              :value="registrationEmail"
+              readonly
+              disabled
+            />
+          </div>
+          <div>
+            <label class="input-label">{{ t('auth.passwordLabel') }}</label>
+            <input
+              v-model="password"
+              data-testid="email-oauth-bind-password"
+              type="password"
+              class="input w-full"
+              :placeholder="t('auth.passwordPlaceholder')"
+              :disabled="isSubmitting"
+              autocomplete="current-password"
+              @keyup.enter="handleSubmitBindLogin"
+            />
+          </div>
+          <p v-if="registrationError" class="text-sm text-red-600 dark:text-red-400">
+            {{ registrationError }}
+          </p>
+          <button
+            data-testid="email-oauth-bind-submit"
+            class="btn btn-primary w-full"
+            type="button"
+            :disabled="isSubmitting || !password"
+            @click="handleSubmitBindLogin"
+          >
+            {{ isSubmitting ? t('common.processing') : t('auth.oauthFlow.logInAndBind') }}
+          </button>
+        </div>
+      </div>
+
+      <div v-else-if="needsTotpChallenge" class="card p-6">
+        <h1 class="text-lg font-semibold text-gray-900 dark:text-white">
+          {{ t('profile.totp.loginTitle') }}
+        </h1>
+        <p class="mt-2 text-sm text-gray-600 dark:text-gray-400">
+          {{
+            t('auth.oauthFlow.totpHint', {
+              providerName,
+              account: totpUserEmailMasked || registrationEmail || t('auth.oauthFlow.yourAccount')
+            })
+          }}
+        </p>
+
+        <div class="mt-6 space-y-4">
+          <div>
+            <label class="input-label">{{ t('profile.totp.enterCode') }}</label>
+            <input
+              v-model="totpCode"
+              data-testid="email-oauth-totp-code"
+              type="text"
+              inputmode="numeric"
+              maxlength="6"
+              autocomplete="one-time-code"
+              class="input w-full"
+              placeholder="123456"
+              :disabled="isSubmitting"
+              @keyup.enter="handleSubmitTotpChallenge"
+            />
+          </div>
+          <p v-if="registrationError" class="text-sm text-red-600 dark:text-red-400">
+            {{ registrationError }}
+          </p>
+          <button
+            data-testid="email-oauth-totp-submit"
+            class="btn btn-primary w-full"
+            type="button"
+            :disabled="isSubmitting || totpCode.trim().length !== 6"
+            @click="handleSubmitTotpChallenge"
+          >
+            {{ isSubmitting ? t('common.processing') : t('auth.oauthFlow.verifyAndContinue') }}
+          </button>
+        </div>
+      </div>
+
       <div v-else-if="invalidCallback" class="card p-6 text-center">
         <h1 class="text-lg font-semibold text-gray-900 dark:text-white">
           {{ t('auth.oauth.invalidCallbackTitle') }}
@@ -157,8 +248,10 @@ import { useAppStore, useAuthStore } from '@/stores'
 import VsveBrandMark from '@/components/common/VsveBrandMark.vue'
 import { apiClient } from '@/api/client'
 import { buildApiUrl } from '@/api/url'
+import { sanitizeAuthRedirect } from '@/utils/url'
 import {
   exchangePendingOAuthCompletion,
+  login2FA,
   persistOAuthTokenContext,
   type OAuthTokenResponse
 } from '@/api/auth'
@@ -177,11 +270,16 @@ const authStore = useAuthStore()
 const isProcessing = ref(false)
 const isSubmitting = ref(false)
 const needsRegistrationCompletion = ref(false)
+const needsBindLogin = ref(false)
+const needsTotpChallenge = ref(false)
 const invitationRequired = ref(false)
 const registrationEmail = ref('')
 const password = ref('')
 const confirmPassword = ref('')
 const invitationCode = ref('')
+const totpTempToken = ref('')
+const totpUserEmailMasked = ref('')
+const totpCode = ref('')
 const registrationError = ref('')
 const pendingProvider = ref<'github' | 'google'>('github')
 const redirectTo = ref('/dashboard')
@@ -189,12 +287,17 @@ const invalidCallback = ref(false)
 const EMAIL_OAUTH_PENDING_PROVIDER_KEY = 'email_oauth_pending_provider'
 
 type EmailOAuthPendingCompletion = Partial<OAuthTokenResponse> & {
+  step?: string
   error?: string
   provider?: string
   redirect?: string
   email?: string
   resolved_email?: string
   invitation_required?: boolean
+  bind_login_required?: boolean
+  requires_2fa?: boolean
+  temp_token?: string
+  user_email_masked?: string
 }
 
 const code = computed(() => (route.query.code as string) || '')
@@ -244,12 +347,7 @@ function readTokenResponse(params: URLSearchParams): OAuthTokenResponse | null {
 }
 
 function sanitizeRedirectPath(path: string | null | undefined): string {
-  if (!path) return '/dashboard'
-  if (!path.startsWith('/')) return '/dashboard'
-  if (path.startsWith('//')) return '/dashboard'
-  if (path.includes('://')) return '/dashboard'
-  if (path.includes('\n') || path.includes('\r')) return '/dashboard'
-  return path
+  return sanitizeAuthRedirect(path, '/dashboard')
 }
 
 function readPendingEmailOAuthProvider(): 'github' | 'google' | null {
@@ -295,20 +393,45 @@ async function resumePendingEmailOAuth() {
   try {
     const completion = await exchangePendingOAuthCompletion() as EmailOAuthPendingCompletion
     const completionRedirect = completion.redirect || '/dashboard'
-    if (hasOAuthTokenResponse(completion)) {
-      await finalizeTokenResponse(completion, completionRedirect)
-      return
-    }
-
     const provider = String(completion.provider || '').toLowerCase()
     if (provider === 'github' || provider === 'google') {
       pendingProvider.value = provider
     }
     redirectTo.value = sanitizeRedirectPath(completionRedirect)
 
+    if (completion.requires_2fa && completion.temp_token) {
+      totpTempToken.value = completion.temp_token
+      totpUserEmailMasked.value = String(completion.user_email_masked || completion.resolved_email || '').trim()
+      needsBindLogin.value = false
+      needsRegistrationCompletion.value = false
+      needsTotpChallenge.value = true
+      isProcessing.value = false
+      return
+    }
+
+    if (hasOAuthTokenResponse(completion)) {
+      await finalizeTokenResponse(completion, completionRedirect)
+      return
+    }
+
+    if (
+      completion.step === 'bind_login_required' ||
+      completion.error === 'bind_login_required' ||
+      completion.bind_login_required === true
+    ) {
+      registrationEmail.value = String(completion.resolved_email || completion.email || '').trim()
+      needsRegistrationCompletion.value = false
+      needsTotpChallenge.value = false
+      needsBindLogin.value = true
+      isProcessing.value = false
+      return
+    }
+
     if (completion.error === 'invitation_required' || completion.error === 'registration_completion_required') {
       invitationRequired.value = completion.error === 'invitation_required' || completion.invitation_required === true
       registrationEmail.value = String(completion.resolved_email || completion.email || '').trim()
+      needsBindLogin.value = false
+      needsTotpChallenge.value = false
       needsRegistrationCompletion.value = true
       isProcessing.value = false
       return
@@ -321,9 +444,58 @@ async function resumePendingEmailOAuth() {
     appStore.showError(message)
     invalidCallback.value = true
   } finally {
-    if (!needsRegistrationCompletion.value) {
+    if (!needsRegistrationCompletion.value && !needsBindLogin.value && !needsTotpChallenge.value) {
       isProcessing.value = false
     }
+  }
+}
+
+async function handleSubmitBindLogin() {
+  registrationError.value = ''
+  const email = registrationEmail.value.trim()
+  if (!email || !password.value) return
+  isSubmitting.value = true
+  try {
+    const { data } = await apiClient.post<EmailOAuthPendingCompletion>(
+      '/auth/oauth/pending/bind-login',
+      { email, password: password.value }
+    )
+    if (data.requires_2fa && data.temp_token) {
+      totpTempToken.value = data.temp_token
+      totpUserEmailMasked.value = String(data.user_email_masked || email).trim()
+      needsBindLogin.value = false
+      needsTotpChallenge.value = true
+      return
+    }
+    if (hasOAuthTokenResponse(data)) {
+      await finalizeTokenResponse(data, redirectTo.value)
+      return
+    }
+    registrationError.value = t('auth.loginFailed')
+  } catch (e: unknown) {
+    const err = e as { message?: string; response?: { data?: { message?: string } } }
+    registrationError.value = err.response?.data?.message || err.message || t('auth.loginFailed')
+  } finally {
+    isSubmitting.value = false
+  }
+}
+
+async function handleSubmitTotpChallenge() {
+  registrationError.value = ''
+  const codeValue = totpCode.value.trim()
+  if (!totpTempToken.value || codeValue.length !== 6) return
+  isSubmitting.value = true
+  try {
+    const completion = await login2FA({
+      temp_token: totpTempToken.value,
+      totp_code: codeValue
+    })
+    await finalizeTokenResponse(completion, redirectTo.value)
+  } catch (e: unknown) {
+    const err = e as { message?: string; response?: { data?: { message?: string } } }
+    registrationError.value = err.response?.data?.message || err.message || t('profile.totp.loginFailed')
+  } finally {
+    isSubmitting.value = false
   }
 }
 

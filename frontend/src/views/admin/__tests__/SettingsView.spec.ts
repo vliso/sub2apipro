@@ -727,6 +727,50 @@ describe("admin SettingsView payment visible method controls", () => {
     adminSettingsFetch.mockResolvedValue(undefined);
   });
 
+  it("keeps cancellation limit inputs bound while toggling the grouped controls", async () => {
+    const wrapper = mountView();
+    await flushPromises();
+    await openPaymentTab(wrapper);
+    const toggle = wrapper.get('button[aria-label="admin.settings.payment.cancelRateLimit"]');
+    const inputs = toggle.element.parentElement!.parentElement!.querySelectorAll("input");
+    expect(inputs).toHaveLength(2);
+    expect(Array.from(inputs, input => input.disabled)).toEqual([true, true]);
+    await toggle.trigger("click");
+    expect(toggle.attributes("aria-pressed")).toBe("true");
+    for (const input of inputs) {
+      expect(input.disabled).toBe(false);
+      expect(input.min).toBe("1");
+      input.value = "1";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    await wrapper.get("form").trigger("submit.prevent");
+    await flushPromises();
+    expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({
+      payment_cancel_rate_limit_enabled: true,
+      payment_cancel_rate_limit_window: 1,
+      payment_cancel_rate_limit_max: 1,
+    }));
+    wrapper.unmount();
+  });
+
+  it("reveals the selected settings tab without scrolling the form", async () => {
+    const wrapper = mountView();
+    await flushPromises();
+    const nav = wrapper.get<HTMLElement>('[role="tablist"]').element;
+    const first = wrapper.get("#settings-tab-general");
+    const last = wrapper.get("#settings-tab-backup");
+    vi.spyOn(nav, "getBoundingClientRect").mockReturnValue(new DOMRect(10, 0, 320, 44));
+    vi.spyOn(last.element, "getBoundingClientRect").mockReturnValue(new DOMRect(910, 0, 100, 44));
+    await first.trigger("keydown", { key: "End" });
+    expect(last.attributes("aria-selected")).toBe("true");
+    expect(nav.scrollLeft).toBe(680);
+    vi.spyOn(first.element, "getBoundingClientRect").mockReturnValue(new DOMRect(-670, 0, 100, 44));
+    await last.trigger("keydown", { key: "Home" });
+    expect(first.attributes("aria-selected")).toBe("true");
+    expect(nav.scrollLeft).toBe(0);
+    wrapper.unmount();
+  });
+
   it("loads and saves the open button visibility for each custom menu", async () => {
     const menuItems = [
       { id: "docs", label: "Docs", url: "https://example.com/docs", icon_svg: "", visibility: "user", sort_order: 0 },
@@ -782,6 +826,7 @@ describe("admin SettingsView payment visible method controls", () => {
 
     const wrapper = mountView();
     await flushPromises();
+    await openSecurityTab(wrapper);
 
     expect(getPanelRateLimitSettings).toHaveBeenCalled();
     expect(wrapper.text()).toContain("admin.settings.panelRateLimit.title");
@@ -1771,8 +1816,10 @@ describe("admin SettingsView payment visible method controls", () => {
         },
       },
       setup(props) {
-        receivedProviders = props.providers as Array<Record<string, unknown>>;
-        return () => h("div", { class: "provider-list-capture" });
+        return () => {
+          receivedProviders = props.providers as Array<Record<string, unknown>>;
+          return h("div", { class: "provider-list-capture" });
+        };
       },
     });
 

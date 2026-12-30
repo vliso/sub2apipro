@@ -574,6 +574,18 @@ const routes: RouteRecordRaw[] = [
     }
   },
   {
+    path: '/admin/channels/brands',
+    name: 'AdminModelBrands',
+    component: () => import('@/views/admin/ModelBrandsView.vue'),
+    meta: {
+      requiresAuth: true,
+      requiresAdmin: true,
+      title: 'Model Brands',
+      titleKey: 'admin.modelBrands.title',
+      descriptionKey: 'admin.modelBrands.description'
+    }
+  },
+  {
     path: '/admin/channels/monitor',
     name: 'AdminChannelMonitor',
     component: () => import('@/views/admin/ChannelMonitorView.vue'),
@@ -877,6 +889,7 @@ const BACKEND_MODE_ALLOWED_PATHS = [
 ]
 const BACKEND_MODE_CALLBACK_PATHS = [
   '/auth/callback',
+  '/auth/oauth/callback',
   '/auth/linuxdo/callback',
   '/auth/dingtalk/callback',
   '/auth/dingtalk/email-completion',
@@ -1191,6 +1204,7 @@ router.afterEach((to) => {
  * Handles dynamic import failures caused by deployment updates
  */
 router.onError((error) => {
+  navigationLoading.endNavigation()
   console.error('Router error:', error)
 
   // Check if this is a dynamic import failure (chunk loading error)
@@ -1203,12 +1217,21 @@ router.onError((error) => {
   if (isChunkLoadError) {
     // Avoid infinite reload loop by checking sessionStorage
     const reloadKey = 'chunk_reload_attempted'
-    const lastReload = sessionStorage.getItem(reloadKey)
+    let lastReload: string | null = null
+    try {
+      lastReload = sessionStorage.getItem(reloadKey)
+    } catch {
+      lastReload = null
+    }
     const now = Date.now()
 
     // Allow reload if never attempted or more than 10 seconds ago
-    if (!lastReload || now - parseInt(lastReload) > 10000) {
-      sessionStorage.setItem(reloadKey, now.toString())
+    if (!lastReload || now - parseInt(lastReload, 10) > 10000) {
+      try {
+        sessionStorage.setItem(reloadKey, now.toString())
+      } catch {
+        // Ignore restricted storage mode
+      }
       console.warn('Chunk load error detected, reloading page to fetch latest version...')
       window.location.reload()
     } else {

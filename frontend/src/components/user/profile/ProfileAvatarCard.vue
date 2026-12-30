@@ -191,7 +191,7 @@ function normalizeUploadedAvatar(value: string): string | null {
     return normalized
   }
 
-  if (!/^data:image\/[a-zA-Z0-9.+-]+;base64,/i.test(normalized)) {
+  if (!/^data:image\/(?:png|jpe?g|gif|webp|avif);base64,/i.test(normalized)) {
     appStore.showError(t('profile.avatar.uploadRequired'))
     return null
   }

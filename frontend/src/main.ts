@@ -8,6 +8,7 @@ import { bootstrapThemeEngine } from '@/composables/useThemeMode'
 import { updateFavicon } from '@/utils/branding'
 import { isIOSDevice } from '@/utils/device'
 import { refreshDisplayRates } from '@/composables/useSiteCurrency'
+import { initModelBrands } from '@/api/modelBrands'
 import './style.css'
 
 function initIOSViewportZoomFix() {
@@ -47,6 +48,7 @@ async function bootstrap() {
 
   const appStore = useAppStore()
   appStore.initFromInjectedConfig()
+  initModelBrands()
 
   if (appStore.siteName) {
     document.title = `${appStore.siteName} - AI API Gateway`

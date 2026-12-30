@@ -232,6 +232,39 @@ describe('user UsageView', () => {
     wrapper.unmount()
   })
 
+  it('shares exact 24-hour bounds across requests without treating calendar labels as timestamps', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-03-08T17:00:00.123Z'))
+    const wrapper = mountUsageView()
+    try {
+      await flushPromises()
+      const exact = { start_time: '2026-03-07T17:00:00.123Z', end_time: '2026-03-08T17:00:00.123Z' }
+      for (const request of [query, getStats, getDashboardModels, getDashboardSnapshotV2]) {
+        expect(request.mock.calls.at(-1)?.[0]).toMatchObject(exact)
+      }
+      vi.setSystemTime(new Date('2026-03-08T18:00:00.123Z'))
+      wrapper.getComponent(UsageTable).vm.$emit('sort', 'actual_cost', 'asc')
+      await flushPromises()
+      expect(query.mock.calls.at(-1)?.[0]).toMatchObject(exact)
+      await wrapper.findAll('button').find(button => button.text() === 'Error records')!.trigger('click')
+      await flushPromises()
+      expect(listMyErrorRequests.mock.calls.at(-1)?.[0]).toMatchObject(exact)
+      const picker = wrapper.getComponent(DateRangePicker)
+      picker.vm.$emit('change', { startDate: '2026-03-07', endDate: '2026-03-08', preset: null })
+      await flushPromises()
+      for (const request of [query, getStats, getDashboardModels, getDashboardSnapshotV2, listMyErrorRequests]) {
+        expect(request.mock.calls.at(-1)?.[0]).not.toHaveProperty('start_time')
+        expect(request.mock.calls.at(-1)?.[0]).not.toHaveProperty('end_time')
+      }
+      picker.vm.$emit('change', { startDate: '2026-03-07', endDate: '2026-03-08', preset: 'last24Hours' })
+      await flushPromises()
+      expect(query.mock.calls.at(-1)?.[0].end_time).toBe('2026-03-08T18:00:00.123Z')
+    } finally {
+      wrapper.unmount()
+      vi.useRealTimers()
+    }
+  })
+
   it('resets the error filters before requesting the first page exactly once', async () => {
     const wrapper = mountUsageView()
     await flushPromises()

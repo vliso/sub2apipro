@@ -114,9 +114,8 @@ import { useRoute, useRouter } from 'vue-router'
 import OrderStatusBadge from '@/components/payment/OrderStatusBadge.vue'
 import VsveBrandMark from '@/components/common/VsveBrandMark.vue'
 import {
-  PAYMENT_RECOVERY_STORAGE_KEY,
-  clearPaymentRecoverySnapshot,
-  readPaymentRecoverySnapshot,
+  safeClearPaymentRecoverySnapshot,
+  safeReadPaymentRecoverySnapshot,
 } from '@/components/payment/paymentFlow'
 import { usePaymentStore } from '@/stores/payment'
 import { useAuthStore } from '@/stores/auth'
@@ -290,17 +289,8 @@ function restoreRecoverySnapshot(context: {
   routeOrderId: number
   routeOutTradeNo: string
 }) {
-  if (typeof window === 'undefined') {
-    return null
-  }
-
-  const rawSnapshot = window.localStorage.getItem(PAYMENT_RECOVERY_STORAGE_KEY)
-  if (!rawSnapshot) {
-    return null
-  }
-
   if (context.resumeToken) {
-    return readPaymentRecoverySnapshot(rawSnapshot, {
+    return safeReadPaymentRecoverySnapshot({
       resumeToken: context.resumeToken,
     })
   }
@@ -309,7 +299,7 @@ function restoreRecoverySnapshot(context: {
     return null
   }
 
-  const restored = readPaymentRecoverySnapshot(rawSnapshot)
+  const restored = safeReadPaymentRecoverySnapshot()
   if (!restored) {
     return null
   }
@@ -356,8 +346,7 @@ function clearStatusRefreshTimer(): void {
 }
 
 function clearRecoverySnapshot(): void {
-  if (typeof window === 'undefined') return
-  clearPaymentRecoverySnapshot(window.localStorage, PAYMENT_RECOVERY_STORAGE_KEY)
+  safeClearPaymentRecoverySnapshot()
 }
 
 function clearRecoverySnapshotForTerminalStatus(status: string | null | undefined): void {

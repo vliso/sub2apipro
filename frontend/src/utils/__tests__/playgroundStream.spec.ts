@@ -39,6 +39,20 @@ describe('Playground SSE', () => {
     expect(onChunk).toHaveBeenCalledWith({ choices: [{ delta: { content } }] })
   })
 
+  it.each([
+    ['{"message":"offline"}', 'offline'],
+    ['"offline"', 'offline'],
+    ['{"error":{"message":"failed"}}', 'failed'],
+    ['{}', 'Stream error'],
+    ['', 'Stream error'],
+  ])('rejects explicit error %s even after a valid chunk', async (payload, message) => {
+    const onChunk = vi.fn()
+    const body = stream('data: {"choices":[]}\n\nevent: error\ndata: ' + payload + '\n\ndata: [DONE]\n\n', true)
+    await expect(consumeSSE(body, onChunk)).rejects.toThrow(message)
+    expect(onChunk).toHaveBeenCalledOnce()
+    expect(body.locked).toBe(false)
+  })
+
   it('bounds an unterminated event', async () => {
     await expect(consumeSSE(stream('data: ' + 'x'.repeat(8 * 1024 * 1024)), vi.fn())).rejects.toThrow('SSE event is too large')
   })

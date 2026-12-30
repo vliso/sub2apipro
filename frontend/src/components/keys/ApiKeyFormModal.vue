@@ -214,6 +214,7 @@
             <span>{{ t('keys.advancedSettings') }}</span>
           </span>
           <span class="flex min-w-0 items-center gap-1.5 text-[11px] text-gray-500 dark:text-dark-400">
+            <PlatformIcon v-if="selectedGroupMeta && !advancedExpanded" :platform="selectedGroupMeta.platform" size="sm" branded />
             <span class="truncate">{{ advancedSummaryText }}</span>
             <Icon
               name="chevronDown"
@@ -494,6 +495,7 @@ import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
 import Toggle from '@/components/common/Toggle.vue'
+import PlatformIcon from '@/components/common/PlatformIcon.vue'
 import ApiKeyGroupPicker from './ApiKeyGroupPicker.vue'
 import {
   convertUsdToSiteCurrency,

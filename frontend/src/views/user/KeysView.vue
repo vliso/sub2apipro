@@ -203,6 +203,7 @@
                 :title="t('keys.clickToChangeGroup')"
               >
                 <GroupBadge
+                  neutral
                   v-if="row.group"
                   :name="row.group.name"
                   :platform="row.group.platform"
@@ -1516,17 +1517,20 @@ const confirmResetRateLimitFromTable = (row: ApiKey) => {
 
 // Reset rate limit usage for an API key
 const resetRateLimitUsage = async () => {
-  if (!selectedKey.value) return
+  const keyId = selectedKey.value?.id
+  if (!keyId) return
   showResetRateLimitDialog.value = false
   try {
-    await keysAPI.update(selectedKey.value.id, { reset_rate_limit_usage: true })
+    await keysAPI.update(keyId, { reset_rate_limit_usage: true })
     appStore.showSuccess(t('keys.rateLimitResetSuccess'))
     // Refresh key data
     await loadApiKeys()
-    // Update the editing key with fresh data
-    const refreshedKey = apiKeys.value.find(k => k.id === selectedKey.value!.id)
-    if (refreshedKey) {
-      selectedKey.value = refreshedKey
+    // Update the editing key with fresh data only if still targeting the same key
+    if (selectedKey.value?.id === keyId) {
+      const refreshedKey = apiKeys.value.find(k => k.id === keyId)
+      if (refreshedKey) {
+        selectedKey.value = refreshedKey
+      }
     }
   } catch (error: unknown) {
     appStore.showError(extractApiErrorMessage(error, t('keys.failedToResetRateLimit')))

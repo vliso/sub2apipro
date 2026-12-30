@@ -190,8 +190,16 @@ export async function downloadLocalBackup(id: string): Promise<Blob> {
 }
 
 // Restore
-export async function restoreBackup(id: string, password: string): Promise<BackupRecord> {
-  const { data } = await apiClient.post<BackupRecord>(`/admin/backups/${id}/restore`, { password })
+export async function restoreBackup(
+  id: string,
+  password: string,
+  options?: { allowUnverifiedLegacy?: boolean },
+): Promise<BackupRecord> {
+  const payload: { password: string; allow_unverified_legacy?: boolean } = { password }
+  if (options?.allowUnverifiedLegacy) {
+    payload.allow_unverified_legacy = true
+  }
+  const { data } = await apiClient.post<BackupRecord>(`/admin/backups/${id}/restore`, payload)
   return data
 }
 

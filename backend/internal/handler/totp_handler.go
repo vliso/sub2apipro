@@ -131,6 +131,7 @@ func (h *TotpHandler) Enable(c *gin.Context) {
 type TotpDisableRequest struct {
 	EmailCode string `json:"email_code"`
 	Password  string `json:"password"`
+	TotpCode  string `json:"totp_code" binding:"required,len=6"`
 }
 
 // Disable disables TOTP for the current user
@@ -148,7 +149,7 @@ func (h *TotpHandler) Disable(c *gin.Context) {
 		return
 	}
 
-	if err := h.totpService.Disable(c.Request.Context(), subject.UserID, req.EmailCode, req.Password); err != nil {
+	if err := h.totpService.Disable(c.Request.Context(), subject.UserID, req.EmailCode, req.Password, req.TotpCode); err != nil {
 		response.ErrorFrom(c, err)
 		return
 	}

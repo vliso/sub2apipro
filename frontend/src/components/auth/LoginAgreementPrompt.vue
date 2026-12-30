@@ -61,6 +61,11 @@
     <Transition name="agreement-fade">
       <div
         v-if="dialogVisible"
+        ref="dialogRef"
+        role="dialog"
+        tabindex="-1"
+        aria-modal="true"
+        :aria-label="t('legal.loginAgreementPrompt.dialogTitle')"
         class="fixed inset-0 z-[140] flex items-center justify-center overflow-y-auto bg-gray-950/60 p-4 backdrop-blur-sm"
       >
         <div class="w-full max-w-[600px] overflow-hidden rounded-2xl bg-white shadow-2xl ring-1 ring-black/10 dark:bg-dark-900 dark:ring-white/10">
@@ -143,7 +148,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
+import { useAuthDialog } from './useAuthDialog'
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
 import type { LoginAgreementDocument } from '@/types'
@@ -166,8 +172,10 @@ const emit = defineEmits<{
   open: []
 }>()
 
-const dialogVisible = computed(() => props.visible && documents.value.length > 0)
 const documents = computed(() => props.documents.filter((doc) => doc.title.trim()))
+const dialogVisible = computed(() => props.visible && documents.value.length > 0)
+const dialogRef = ref<HTMLElement | null>(null)
+useAuthDialog(dialogRef, dialogVisible, 140, () => emit('reject'))
 const updatedAt = computed(() => props.updatedAt || '')
 const accepted = computed(() => props.accepted)
 const mode = computed(() => props.mode === 'checkbox' ? 'checkbox' : 'modal')

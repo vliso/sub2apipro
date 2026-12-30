@@ -511,8 +511,8 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 					stickyGuard.RecordPostAdmissionBind(apiKey.GroupID, bound, account.ID)
 				}
 			}
-			// 账号槽位/等待计数需要在超时或断开时安全回收
-			accountReleaseFunc = wrapReleaseOnDone(c.Request.Context(), accountReleaseFunc)
+			// 账号槽位/等待计数需要在超时或断开时安全回收（非流式排空期绑定 slotCtx 防止提前释放导致并发超限）
+			accountReleaseFunc = wrapReleaseOnDone(slotCtx, accountReleaseFunc)
 
 			// 转发请求 - 根据账号平台分流
 			var result *service.ForwardResult

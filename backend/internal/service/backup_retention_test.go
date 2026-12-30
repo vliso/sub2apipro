@@ -21,7 +21,7 @@ func archiveSchedule(days ...int) *BackupScheduleConfig {
 }
 
 func archiveRecord(id, started string) *BackupRecord {
-	return &BackupRecord{ID: id, Status: "completed", TriggeredBy: "scheduled", StartedAt: started, ExpiresAt: "2099-01-01T00:00:00Z"}
+	return &BackupRecord{ID: id, Status: "completed", TriggeredBy: "scheduled", StartedAt: started, ExpiresAt: "2099-01-01T00:00:00Z", SHA256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
 }
 
 func TestBackupRetention_ValidationAndRoundTrip(t *testing.T) {
@@ -131,7 +131,7 @@ func TestBackupRetention_CleanupSeparatePoolsAndPermanentProtection(t *testing.T
 	ctx := context.Background()
 	now := time.Now().UTC()
 	for i, id := range []string{"running", "failed", "ordinary-new", "archive-new", "permanent", "ordinary-old", "archive-old", "restoring"} {
-		r := &BackupRecord{ID: id, Status: "completed", StartedAt: now.Add(-time.Duration(i) * time.Hour).Format(time.RFC3339), S3Key: id}
+		r := &BackupRecord{ID: id, Status: "completed", StartedAt: now.Add(-time.Duration(i) * time.Hour).Format(time.RFC3339), StoreID: seededBackupStoreID(), S3Key: id}
 		switch id {
 		case "running", "failed":
 			r.Status = id
@@ -175,6 +175,7 @@ func TestBackupRetention_DisabledRuleKeepsPersistedArchivePolicy(t *testing.T) {
 	ctx := context.Background()
 	for id, started := range map[string]string{"newest": "2026-09-16T04:00:00Z", "middle": "2026-08-16T04:00:00Z", "oldest": "2026-07-16T04:00:00Z"} {
 		record := archiveRecord(id, started)
+		record.StoreID = seededBackupStoreID()
 		record.S3Key = id
 		record.MonthlyArchive = &BackupMonthlyArchive{RetainCount: 2}
 		store.objects[id] = []byte(id)
@@ -262,23 +263,91 @@ func TestBackupRetention_PersistenceFailuresFailClosed(t *testing.T) {
 	require.Equal(t, oldRecords, repo.data[settingKeyBackupRecords])
 }
 
+func TestBackupRetention_ExpiredRecordsDoNotConsumeSlots(t *testing.T) {
+	ctx := context.Background()
+	repo := newMockSettingRepo()
+	seedS3Config(t, repo)
+	store := newMockObjectStore()
+	svc := newTestBackupService(repo, &mockDumper{}, store)
+	now := time.Now()
+	for i, id := range []string{"latest", "expired", "older", "excess"} {
+		r := archiveRecord(id, now.Add(-time.Duration(i)*24*time.Hour).Format(time.RFC3339))
+		r.StoreID = seededBackupStoreID()
+		r.S3Key = id
+		if id == "expired" {
+			r.TriggeredBy = "manual"
+			r.ExpiresAt = now.Add(-time.Minute).Format(time.RFC3339)
+		}
+		store.objects[id] = []byte(id)
+		require.NoError(t, svc.saveRecord(ctx, r))
+	}
+	require.NoError(t, svc.cleanupOldBackups(ctx, &BackupScheduleConfig{RetainCount: 2}))
+	require.Contains(t, store.objects, "latest")
+	require.Contains(t, store.objects, "older")
+	require.NotContains(t, store.objects, "expired")
+	require.NotContains(t, store.objects, "excess")
+}
+
+func TestBackupRetention_PeerRejectsObsoleteSchedule(t *testing.T) {
+	ctx := context.Background()
+	repo := newMockSettingRepo()
+	seedS3Config(t, repo)
+	writer := newTestBackupService(repo, &mockDumper{}, newMockObjectStore())
+	peer := newTestBackupService(repo, &mockDumper{dumpData: []byte("backup")}, newMockObjectStore())
+	peer.SetLeaderLock(&fakeLeaderLockCache{}, nil)
+	writer.Start()
+	defer writer.Stop()
+	peer.Start()
+	defer peer.Stop()
+	// Avoid a live cron firing while manually invoking the registered callback.
+	cfg := BackupScheduleConfig{Enabled: true, CronExpr: "0 2 31 2 *"}
+	_, err := writer.UpdateSchedule(ctx, cfg)
+	require.NoError(t, err)
+	peer.refreshCronSchedule()
+	old := peer.cronSched.Entry(peer.cronEntryID).Job
+	require.NotNil(t, old)
+	cfg.Enabled = false
+	_, err = writer.UpdateSchedule(ctx, cfg)
+	require.NoError(t, err)
+	old.Run()
+	peer.refreshCronSchedule()
+	require.Zero(t, peer.cronEntryID)
+
+	cfg.Enabled, cfg.CronExpr = true, "0 4 31 2 *"
+	_, err = writer.UpdateSchedule(ctx, cfg)
+	require.NoError(t, err)
+	old.Run()
+	records, err := peer.ListBackups(ctx)
+	require.NoError(t, err)
+	require.Empty(t, records)
+	peer.refreshCronSchedule()
+	id := peer.cronEntryID
+	peer.refreshCronSchedule()
+	require.Equal(t, id, peer.cronEntryID)
+	peer.cronSched.Entry(id).Job.Run()
+	records, err = peer.ListBackups(ctx)
+	require.NoError(t, err)
+	require.Len(t, records, 1)
+}
+
 func TestBackupRetention_ScheduledExecutionAndZeroDays(t *testing.T) {
 	repo := newMockSettingRepo()
 	seedS3Config(t, repo)
 	svc := newTestBackupService(repo, &mockDumper{dumpData: []byte("backup")}, newMockObjectStore())
 	cfg := archiveSchedule(time.Now().UTC().Day())
+	cfg.Enabled = true
 	cfg.RetainDays = 0
 	raw, err := json.Marshal(cfg)
 	require.NoError(t, err)
 	require.NoError(t, repo.Set(context.Background(), settingKeyBackupSchedule, string(raw)))
-	svc.runScheduledBackup()
+	svc.runScheduledBackup(cfg.CronExpr)
 	records, err := svc.ListBackups(context.Background())
 	require.NoError(t, err)
 	require.Len(t, records, 1)
 	require.NotNil(t, records[0].MonthlyArchive)
 	require.Empty(t, records[0].ExpiresAt)
 	// The following successful backup is ordinary and must still honor zero days.
-	svc.runScheduledBackup()
+	svc.runScheduledBackup(cfg.CronExpr)
 	records, err = svc.ListBackups(context.Background())
 	require.NoError(t, err)
 	require.Len(t, records, 2)

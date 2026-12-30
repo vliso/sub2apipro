@@ -39,7 +39,7 @@
         </div>
         <div class="mt-1 flex justify-between text-sm">
           <span class="text-gray-500 dark:text-gray-400">{{ t('payment.orders.payAmount') }}</span>
-          <span class="font-medium text-gray-900 dark:text-white">{{ paymentAmountSymbol }}{{ order?.pay_amount?.toFixed(2) }}</span>
+          <span class="font-medium text-gray-900 dark:text-white">{{ paymentAmountSymbol }}{{ order?.pay_amount?.toFixed(currencyDigits) }}</span>
         </div>
         <div v-if="actuallyRefunded > 0" class="mt-1 flex justify-between text-sm">
           <span class="text-gray-500 dark:text-gray-400">{{ t('payment.admin.alreadyRefunded') }}</span>
@@ -47,23 +47,29 @@
         </div>
       </div>
 
-      <!-- Deduct Balance -->
+      <!-- Refund deductions depend on the purchased entitlement. -->
       <div>
         <div class="flex items-center gap-2">
           <input
             id="deduct-balance"
             v-model="form.deduct_balance"
             type="checkbox"
-            class="h-4 w-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+            class="h-4 w-4 shrink-0 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
           />
           <label for="deduct-balance" class="text-sm text-gray-700 dark:text-gray-300">
-            {{ t('payment.admin.deductBalance') }}
+            {{ t(isSubscription ? 'payment.admin.deductDays' : 'payment.admin.deductBalance') }}
           </label>
-          <span class="text-xs text-gray-500 dark:text-gray-400">{{ t('payment.admin.deductBalanceHint') }}</span>
+          <span v-if="!isSubscription" class="text-xs text-gray-500 dark:text-gray-400">
+            {{ t('payment.admin.deductBalanceHint') }}
+          </span>
         </div>
 
-        <!-- User Balance Info (when deduct_balance is checked) -->
-        <div v-if="form.deduct_balance && userBalance != null" class="mt-3 grid grid-cols-2 gap-3">
+        <p v-if="isSubscription && form.deduct_balance" class="mt-2 text-xs text-gray-500 dark:text-gray-400">
+          {{ order?.subscription_days
+            ? t('payment.admin.deductDaysHint', { days: order.subscription_days })
+            : t('payment.admin.missingDays') }}
+        </p>
+        <div v-if="!isSubscription && form.deduct_balance && userBalance != null" class="mt-3 grid grid-cols-2 gap-3">
           <div class="rounded-lg bg-gray-50 p-3 text-sm dark:bg-dark-700">
             <div class="text-gray-500 dark:text-gray-400">{{ t('payment.admin.userBalance') }}</div>
             <div class="mt-1 font-semibold text-gray-900 dark:text-white">{{ creditedAmountSymbol }}{{ userBalance.toFixed(2) }}</div>
@@ -76,7 +82,7 @@
 
         <!-- Insufficient balance warning -->
         <div
-          v-if="form.deduct_balance && balanceInsufficient"
+          v-if="!isSubscription && form.deduct_balance && balanceInsufficient"
           class="mt-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-700 dark:bg-amber-900/20 dark:text-amber-300"
         >
           {{ t('payment.admin.insufficientBalance') }}
@@ -87,7 +93,7 @@
           v-if="!form.deduct_balance"
           class="mt-2 rounded-lg bg-blue-50 p-3 text-sm text-blue-700 dark:bg-blue-900/20 dark:text-blue-300"
         >
-          {{ t('payment.admin.noDeduction') }}
+          {{ t(isSubscription ? 'payment.admin.keepDays' : 'payment.admin.noDeduction') }}
         </div>
       </div>
 
@@ -110,6 +116,10 @@
           {{ t('payment.admin.maxRefundable') }}: {{ creditedAmountSymbol }}{{ maxRefundable.toFixed(2) }}
         </p>
       </div>
+
+      <p v-if="refundError" role="alert" class="text-sm text-red-600 dark:text-red-400">
+        {{ refundError }}
+      </p>
 
       <!-- Reason -->
       <div>
@@ -153,7 +163,7 @@
         <button
           type="submit"
           form="refund-form"
-          :disabled="submitting || form.amount <= 0 || (requireForce && !form.force)"
+          :disabled="!canSubmit"
           class="rounded-md bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-2 disabled:opacity-50 dark:focus:ring-offset-dark-800"
         >
           {{ submitting ? t('common.processing') : t('payment.admin.confirmRefund') }}
@@ -169,7 +179,8 @@ import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import type { PaymentOrder } from '@/types/payment'
 import { formatOrderDateTime } from '@/components/payment/orderUtils'
-import { currencySymbol } from '@/components/payment/currency'
+import Decimal from 'decimal.js'
+import { currencySymbol, paymentCurrencyFractionDigits } from '@/components/payment/currency'
 
 const { t } = useI18n()
 
@@ -190,6 +201,9 @@ const emit = defineEmits<{
 const creditedAmountSymbol = currencySymbol('USD')
 
 const paymentAmountSymbol = computed(() => currencySymbol(props.order?.currency))
+
+const currencyDigits = computed(() => paymentCurrencyFractionDigits(props.order?.currency ?? ''))
+const isSubscription = computed(() => props.order?.order_type === 'subscription')
 
 const form = reactive({
   amount: 0,
@@ -212,13 +226,28 @@ const maxRefundable = computed(() => {
   return props.order.amount - actuallyRefunded.value
 })
 
+const refundError = computed(() => {
+  const order = props.order
+  if (!order || !Number.isFinite(form.amount) || form.amount <= 0 || form.amount >= order.amount) return ''
+  if (isSubscription.value && form.deduct_balance) return t('payment.admin.partialKeepDays')
+
+  const gateway = new Decimal(order.pay_amount).times(form.amount).div(order.amount)
+    .toDecimalPlaces(currencyDigits.value, Decimal.ROUND_HALF_UP)
+  return gateway.lte(0) || gateway.gte(order.pay_amount) ? t('payment.admin.invalidGatewayAmount') : ''
+})
+
+const canSubmit = computed(() =>
+  !props.submitting && Number.isFinite(form.amount) && form.amount > 0 &&
+  form.amount <= maxRefundable.value && !refundError.value && (!props.requireForce || form.force)
+)
+
 const balanceInsufficient = computed(() => {
   if (props.userBalance == null || !props.order) return false
   return props.userBalance < form.amount
 })
 
-watch(() => props.show, (val) => {
-  if (val && props.order) {
+watch([() => props.show, () => props.order?.id], ([show]) => {
+  if (show && props.order) {
     // For REFUND_REQUESTED, pre-fill with the requested amount
     if (props.order.status === 'REFUND_REQUESTED' && props.order.refund_amount) {
       form.amount = props.order.refund_amount
@@ -229,15 +258,14 @@ watch(() => props.show, (val) => {
     form.deduct_balance = true
     form.force = false
   }
-})
+}, { immediate: true })
 
 function formatDateTime(dateStr: string): string {
   return formatOrderDateTime(dateStr)
 }
 
 function handleSubmit() {
-  if (form.amount <= 0 || form.amount > maxRefundable.value) return
-  if (props.requireForce && !form.force) return
+  if (!canSubmit.value) return
   emit('confirm', { ...form })
 }
 </script>

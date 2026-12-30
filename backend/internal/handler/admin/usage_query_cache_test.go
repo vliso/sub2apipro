@@ -18,6 +18,11 @@ func TestUsageStatsCacheKey_StableAndDistinct(t *testing.T) {
 	require.NotEmpty(t, k1)
 	require.Equal(t, k1, k2, "same filters must produce same key")
 
+	shifted := base
+	later := end.Add(time.Millisecond)
+	shifted.EndTime = &later
+	require.NotEqual(t, k1, usageStatsCacheKey(shifted), "rolling windows can end within the same second")
+
 	other := base
 	other.Model = "gpt-4o"
 	require.NotEqual(t, k1, usageStatsCacheKey(other), "different model must change key")

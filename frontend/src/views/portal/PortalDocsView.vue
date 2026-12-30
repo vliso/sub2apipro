@@ -180,6 +180,7 @@ import { useI18n } from 'vue-i18n'
 import PortalLayout from '@/components/layout/PortalLayout.vue'
 import { buildGatewayUrl } from '@/api/url'
 import { useAppStore } from '@/stores'
+import { sanitizeUrl } from '@/utils/url'
 
 const { t } = useI18n()
 const appStore = useAppStore()
@@ -211,7 +212,7 @@ const streamExample = `data: {"id":"chatcmpl-01","object":"chat.completion.chunk
 data: [DONE]`
 
 const externalDocUrl = computed(
-  () => (appStore.docUrl || appStore.cachedPublicSettings?.doc_url || '').trim()
+  () => sanitizeUrl(appStore.docUrl || appStore.cachedPublicSettings?.doc_url || '')
 )
 
 const sections = computed(() => [

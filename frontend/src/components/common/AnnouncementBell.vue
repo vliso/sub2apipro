@@ -23,10 +23,14 @@
         <div
           v-if="isModalOpen"
           class="fixed inset-0 z-[100] flex items-start justify-center overflow-y-auto bg-black/50 p-4 pt-[8vh] backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
           @click="closeModal"
         >
           <div
-            class="w-full max-w-[600px] overflow-hidden rounded-xl bg-[var(--vsve-kumo-base)] shadow-2xl ring-1 ring-[var(--vsve-kumo-hairline)]"
+            ref="listModalRef"
+            tabindex="-1"
+            class="w-full max-w-[600px] overflow-hidden rounded-xl bg-[var(--vsve-kumo-base)] shadow-2xl ring-1 ring-[var(--vsve-kumo-hairline)] outline-none"
             @click.stop
           >
             <!-- Header (Kumo Monochrome) -->
@@ -163,10 +167,14 @@
         <div
           v-if="detailModalOpen && selectedAnnouncement"
           class="fixed inset-0 z-[110] flex items-start justify-center overflow-y-auto bg-black/55 p-4 pt-[6vh] backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
           @click="closeDetail"
         >
           <div
-            class="w-full max-w-[720px] overflow-hidden rounded-xl bg-[var(--vsve-kumo-base)] shadow-2xl ring-1 ring-[var(--vsve-kumo-hairline)]"
+            ref="detailModalRef"
+            tabindex="-1"
+            class="w-full max-w-[720px] overflow-hidden rounded-xl bg-[var(--vsve-kumo-base)] shadow-2xl ring-1 ring-[var(--vsve-kumo-hairline)] outline-none"
             @click.stop
           >
             <!-- Header (Kumo Monochrome) -->
@@ -281,11 +289,12 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { storeToRefs } from 'pinia'
 import { useAppStore } from '@/stores/app'
 import { useAnnouncementStore } from '@/stores/announcements'
+import { getTopDialogElement, isTopDialog, registerDialog } from '@/utils/dialogStack'
 import { formatRelativeTime, formatRelativeWithDateTime } from '@/utils/format'
 import { renderSafeMarkdown } from '@/utils/safeMarkdown'
 import type { UserAnnouncement } from '@/types'
@@ -303,6 +312,8 @@ const unreadCount = computed(() => announcementStore.unreadCount)
 // Local modal state
 const isModalOpen = ref(false)
 const detailModalOpen = ref(false)
+const listModalRef = ref<HTMLElement | null>(null)
+const detailModalRef = ref<HTMLElement | null>(null)
 const selectedAnnouncement = ref<UserAnnouncement | null>(null)
 const markingReadId = ref<number | null>(null)
 const inFlightMarkReads = new Map<number, Promise<boolean>>()
@@ -370,30 +381,60 @@ async function markAllAsRead() {
   }
 }
 
-function handleEscape(e: KeyboardEvent) {
-  if (e.key === 'Escape') {
-    if (detailModalOpen.value) {
-      closeDetail()
-    } else if (isModalOpen.value) {
-      closeModal()
-    }
-  }
-}
+watch(
+  [isModalOpen, listModalRef],
+  ([open, panel], _, onCleanup) => {
+    if (!open || !panel) return
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const unregister = registerDialog({
+      element: () => panel,
+      zIndex: 100,
+      trapFocus: true,
+      onEscape: closeModal,
+    })
+    panel.focus({ preventScroll: true })
+    onCleanup(() => {
+      const restore = isTopDialog(panel)
+      unregister()
+      if (!restore) return
+      const fallback = getTopDialogElement()
+      if (fallback) {
+        fallback.focus({ preventScroll: true })
+      } else if (previous?.isConnected) {
+        previous.focus({ preventScroll: true })
+      }
+    })
+  },
+  { flush: 'post' },
+)
 
-onMounted(() => {
-  document.addEventListener('keydown', handleEscape)
-})
-
-onBeforeUnmount(() => {
-  document.removeEventListener('keydown', handleEscape)
-  document.body.style.overflow = ''
-})
+const isDetailVisible = computed(() => detailModalOpen.value && Boolean(selectedAnnouncement.value))
 
 watch(
-  [isModalOpen, detailModalOpen, () => announcementStore.currentPopup],
-  ([modal, detail, popup]) => {
-    document.body.style.overflow = (modal || detail || popup) ? 'hidden' : ''
-  }
+  [isDetailVisible, detailModalRef],
+  ([open, panel], _, onCleanup) => {
+    if (!open || !panel) return
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const unregister = registerDialog({
+      element: () => panel,
+      zIndex: 110,
+      trapFocus: true,
+      onEscape: closeDetail,
+    })
+    panel.focus({ preventScroll: true })
+    onCleanup(() => {
+      const restore = isTopDialog(panel)
+      unregister()
+      if (!restore) return
+      const fallback = getTopDialogElement()
+      if (fallback) {
+        fallback.focus({ preventScroll: true })
+      } else if (previous?.isConnected) {
+        previous.focus({ preventScroll: true })
+      }
+    })
+  },
+  { flush: 'post' },
 )
 </script>
 

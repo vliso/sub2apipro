@@ -23,14 +23,13 @@
             <div class="flex items-start justify-between gap-4">
               <div class="flex min-w-0 items-start gap-3">
                 <div
-                  class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border"
-                  :class="getVendorWellClass(model.vendor)"
+                  class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)] sm:h-12 sm:w-12"
                 >
-                  <ModelVendorIcon :vendor="model.vendor" size="md" />
+                  <ModelVendorIcon :vendor="model.vendor" :model="model.name" size="detail" />
                 </div>
                 <div class="min-w-0">
-                  <div class="flex flex-wrap items-center gap-2">
-                    <h2 class="truncate font-mono text-base font-semibold text-gray-900 dark:text-white sm:text-lg">
+                  <div class="flex min-w-0 items-center gap-2">
+                    <h2 class="line-clamp-2 min-w-0 font-mono text-base font-semibold text-gray-900 [overflow-wrap:anywhere] dark:text-white sm:text-lg" :title="model.name">
                       {{ model.name }}
                     </h2>
                     <button
@@ -634,7 +633,6 @@ import {
   formatUsdPrice,
   generateApiSnippet,
   getActiveOffer,
-  getVendorWellClass,
   type AggregatedModelItem,
   type CodeLanguage,
   type EndpointType,

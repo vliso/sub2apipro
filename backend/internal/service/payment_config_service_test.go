@@ -16,6 +16,23 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+func TestUpdatePaymentConfig_RechargeFeeDecimalPrecision(t *testing.T) {
+	for _, tt := range []struct {
+		rate float64
+		want string
+	}{
+		{0.29, "0.29"}, {1.1, "1.10"}, {100, "100.00"},
+		{2.501, ""}, {100.01, ""}, {-0.01, ""},
+	} {
+		repo := &paymentConfigSettingRepoStub{}
+		svc := &PaymentConfigService{settingRepo: repo}
+		err := svc.UpdatePaymentConfig(context.Background(), UpdatePaymentConfigRequest{RechargeFeeRate: &tt.rate})
+		if got := repo.updates[SettingRechargeFeeRate]; got != tt.want || (err != nil) != (tt.want == "") {
+			t.Errorf("rate %v: stored %q, want %q, err %v", tt.rate, got, tt.want, err)
+		}
+	}
+}
+
 func TestPcParseFloat(t *testing.T) {
 	t.Parallel()
 

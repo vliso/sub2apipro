@@ -86,6 +86,7 @@ git log --oneline main..origin/main
 - **废弃文案与误导注释**：清理因 UI/功能调整已废弃的中英文 i18n 键；修正或删除与最新代码逻辑冲突的过时注释和失效 `TODO`。
 
 #### 1.2 项目文档整理与防误导校准
+- **界面影响**：核对本次变更是否影响布局、内容、交互或组件使用方。涉及 UI 时，按 [UI 开发与多设备验收规范](./UI_DEVELOPMENT.md) 检查设计参照和受影响路由。新增公共组件或改变设计规则时，同步更新该规范。
 - **核心架构文档**：核对 [DEV_GUIDE.md](../DEV_GUIDE.md) 中的目录索引、接口路径、UI 规范、迁移清单和防踩坑红线，确保与当前真实代码 100% 一致。
 - **专项与部署文档**：涉及支付、计费、备份、环境变量、宝塔或 Docker 部署变化时，同步校准 `docs/` 和 `deploy/` 下对应手册，并在 [docs/README.md](./README.md) 保持最新索引。
 - **白名单入库核对**：本仓库 `.gitignore` 默认忽略 `docs/*` 并采用白名单放行；若在 `docs/` 下新增正式文档，**必须在 `.gitignore` 中补充 `!docs/<文件名>.md` 并在 `git status` 中确认已被跟踪**，避免遗漏入库。
@@ -125,6 +126,12 @@ pnpm --dir frontend run build
 ```
 - 修改新模块或未收录进 `FRONTEND_CRITICAL_VITEST` 的页面/组件时，额外运行对应单测（`pnpm --dir frontend exec vitest run <spec>`）。
 - 修改 `frontend/package.json` 或 `frontend/pnpm-lock.yaml` 时，补跑安全审计：`pnpm --dir frontend audit --prod --audit-level=high`。
+
+##### 3.1.1 UI 多设备验收（有界面影响时执行）
+
+- 按 [设备矩阵与交付模板](./UI_DEVELOPMENT.md) 完成页面比对、主要交互、异常恢复、浅深主题和中英文回归。公共组件还要回归现有调用方。直接推送与 PR 遵循同一要求。
+- 涉及模型品牌时按 [品牌维护](../frontend/src/components/icons/BRAND_SOURCES.md#品牌维护) 核对前后端内置 ID 和公开字段，在测试实例验证读取、保存、恢复，并回归模型广场和账号模型选择器。
+- 把自动化、浏览器模拟、真机结果分开记录。CI 通过不代表设备实测通过。已知阻断问题先修复并复测。无法覆盖的场景标为待验，随 Stage 4 确认卡列明风险与补测安排，不得填成全端通过。
 
 #### 3.2 后端门禁（对齐 `CI/test`、`CI/golangci-lint` 与 `Release` 嵌入构建）
 ```bash
@@ -190,6 +197,7 @@ python3 -m unittest discover -s .github/release-tools -p 'test_release_matrix.py
   - 冗余代码清理：已清理 XXX（或已核查本次关联目录，无死代码/废弃残留）
   - 项目文档整理：已校准更新 XXX（或已核对 `DEV_GUIDE.md` / `docs/`，与最新代码一致）
 - **本地门禁结果**：前端（i18n / typecheck / lint / vitest / build）✅｜后端（gofmt / vet / unit / embed build）✅
+- **UI 多设备验收**：不适用及原因，或填写受影响页面、参照组件、PC / Mac / Android / iPhone / iPad（横竖屏及分屏）结果、实测与模拟范围、证据、待验项及影响
 - **拟用 Commit Message**：`fix(...): ...`
 - **拟用 Tag 附注说明**（仅模式 B / C）：
   > ...

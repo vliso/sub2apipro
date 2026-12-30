@@ -203,9 +203,8 @@ func (p *ChannelModelPricing) GetIntervalForContext(totalTokens int) *PricingInt
 
 // GetTierByLabel 根据标签查找层级（用于 per_request / image 模式）
 func (p *ChannelModelPricing) GetTierByLabel(label string) *PricingInterval {
-	labelLower := strings.ToLower(label)
 	for i := range p.Intervals {
-		if strings.ToLower(p.Intervals[i].TierLabel) == labelLower {
+		if strings.EqualFold(p.Intervals[i].TierLabel, label) {
 			return &p.Intervals[i]
 		}
 	}
@@ -368,6 +367,17 @@ func ValidateIntervals(intervals []PricingInterval, mode BillingMode) error {
 
 	// per_request / image 模式按 tier_label 匹配，不做 token 区间重叠校验
 	if mode == BillingModePerRequest || mode == BillingModeImage || mode == BillingModeVideo {
+		seen := make(map[string]bool, len(intervals))
+		for _, iv := range intervals {
+			key := strings.ToLower(iv.TierLabel)
+			if key == "" {
+				continue
+			}
+			if seen[key] {
+				return fmt.Errorf("duplicate pricing tier %q", iv.TierLabel)
+			}
+			seen[key] = true
+		}
 		return nil
 	}
 	return validateIntervalOverlap(sorted)
@@ -516,7 +526,7 @@ func (c *Channel) GetModelPricingByPlatform(platform, model string) *ChannelMode
 // byLower 与 names/originalCase 共享同一套去重规则：以 lower-case 模型名为 key，
 // 首个命中保留其原始大小写。names 维持按定价行扫描顺序的稳定迭代。
 type platformPricingIndex struct {
-	byLower      map[string]*ChannelModelPricing // lowercased model name → pricing (Clone'd)
+	byLower      map[string]*ChannelModelPricing // lowercased model name → read-only source row
 	originalCase map[string]string               // lowercased model name → original-case model name
 	names        []string                        // priced model names in their ORIGINAL case, insertion-ordered, deduped case-insensitively (first wins)
 }
@@ -546,8 +556,8 @@ func buildPricingIndex(pricings []ChannelModelPricing) map[string]*platformPrici
 			if _, exists := pidx.byLower[lower]; exists {
 				continue // 首个命中胜出（case-insensitive 去重后第一个定价 / 第一个原始大小写）
 			}
-			cp := pricings[i].Clone()
-			pidx.byLower[lower] = &cp
+			// Index source rows read-only. Only copy pricing when emitting a model.
+			pidx.byLower[lower] = &pricings[i]
 			pidx.originalCase[lower] = m
 			pidx.names = append(pidx.names, m)
 		}
@@ -610,6 +620,15 @@ func (c *Channel) SupportedModels() []SupportedModel {
 			return
 		}
 		seen[key] = struct{}{}
+		if pricing != nil {
+			// A displayed model only needs its own name. Cloning the complete
+			// list for every result makes a single N-model row quadratic.
+			row := *pricing
+			row.Models = nil
+			cp := row.Clone()
+			cp.Models = []string{displayName}
+			pricing = &cp
+		}
 		result = append(result, SupportedModel{
 			Name:     displayName,
 			Platform: platform,

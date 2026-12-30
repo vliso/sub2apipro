@@ -122,11 +122,15 @@ async function login(proof?: ActionCaptchaRequestProof): Promise<AuthResponse> {
   return data
 }
 
-async function register(name: string, password: string): Promise<PasskeyCredentialSummary> {
+async function register(name: string, password: string, totpCode?: string): Promise<PasskeyCredentialSummary> {
   requirePasskeySupport()
+  const payload: { password: string; totp_code?: string } = { password }
+  if (totpCode && totpCode.trim()) {
+    payload.totp_code = totpCode.trim()
+  }
   const { data: begin } = await apiClient.post<CeremonyOptionsResponse>(
     '/user/passkeys/register/begin',
-    { password }
+    payload
   )
   const credential = await navigator.credentials.create({
     publicKey: creationOptionsFromJSON(begin.options.publicKey)

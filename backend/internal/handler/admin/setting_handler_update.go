@@ -13,6 +13,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/handler/dto"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/optimization"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -23,6 +24,7 @@ import (
 
 // UpdateSettingsRequest 更新设置请求
 type UpdateSettingsRequest struct {
+	WebsiteOptimization optimization.Config `json:"website_optimization"`
 	// 注册设置
 	RegistrationEnabled                 bool                         `json:"registration_enabled"`
 	EmailVerifyEnabled                  bool                         `json:"email_verify_enabled"`
@@ -512,6 +514,106 @@ func omittedSettingKeys(sentFields map[string]json.RawMessage) service.OmittedSe
 	return omitted
 }
 
+func sameNormalizedStringSlice(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if strings.TrimSpace(a[i]) != strings.TrimSpace(b[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func settingKeyNotOmitted(omitted service.OmittedSettingKeys, key string) bool {
+	if omitted == nil {
+		return true
+	}
+	_, isOmitted := omitted[key]
+	return !isOmitted
+}
+
+// requiresStepUpForSettingsChange 检查本次设置保存是否实际变更了高危安全/身份/外发策略。
+// 仅比较 previousSettings 与最终落库值 next 的差量，避免全量表单保存普通配置时误触发 step-up。
+func requiresStepUpForSettingsChange(prev, next *service.SystemSettings, omitted service.OmittedSettingKeys) bool {
+	if prev == nil || next == nil {
+		return false
+	}
+	// 关闭全局 TOTP 或会话绑定
+	if prev.TotpEnabled && !next.TotpEnabled {
+		return true
+	}
+	if prev.SessionBindingEnabled && !next.SessionBindingEnabled {
+		return true
+	}
+	// 放宽客户端 IP 信任策略
+	if !prev.APIKeyACLTrustForwardedIP && next.APIKeyACLTrustForwardedIP {
+		return true
+	}
+	if !sameNormalizedStringSlice(prev.ForwardedClientIPHeaders, next.ForwardedClientIPHeaders) {
+		return true
+	}
+	// 修改 SMTP 目标主机/端口或降级 TLS
+	if settingKeyNotOmitted(omitted, service.SettingKeySMTPHost) && !strings.EqualFold(strings.TrimSpace(prev.SMTPHost), strings.TrimSpace(next.SMTPHost)) {
+		return true
+	}
+	if settingKeyNotOmitted(omitted, service.SettingKeySMTPPort) && prev.SMTPPort != next.SMTPPort {
+		return true
+	}
+	if settingKeyNotOmitted(omitted, service.SettingKeySMTPUseTLS) && prev.SMTPUseTLS && !next.SMTPUseTLS {
+		return true
+	}
+	// 修改第三方 OAuth / OIDC 身份源（防止被劫持管理员会话篡改登录端点接管账号）
+	if settingKeyNotOmitted(omitted, service.SettingKeyOIDCConnectEnabled) && prev.OIDCConnectEnabled != next.OIDCConnectEnabled {
+		return true
+	}
+	if next.OIDCConnectEnabled && (prev.OIDCConnectClientID != next.OIDCConnectClientID ||
+		prev.OIDCConnectClientSecret != next.OIDCConnectClientSecret ||
+		prev.OIDCConnectIssuerURL != next.OIDCConnectIssuerURL ||
+		prev.OIDCConnectDiscoveryURL != next.OIDCConnectDiscoveryURL ||
+		prev.OIDCConnectAuthorizeURL != next.OIDCConnectAuthorizeURL ||
+		prev.OIDCConnectTokenURL != next.OIDCConnectTokenURL ||
+		prev.OIDCConnectUserInfoURL != next.OIDCConnectUserInfoURL ||
+		prev.OIDCConnectJWKSURL != next.OIDCConnectJWKSURL) {
+		return true
+	}
+	if settingKeyNotOmitted(omitted, service.SettingKeyLinuxDoConnectEnabled) && prev.LinuxDoConnectEnabled != next.LinuxDoConnectEnabled {
+		return true
+	}
+	if next.LinuxDoConnectEnabled && (prev.LinuxDoConnectClientID != next.LinuxDoConnectClientID || prev.LinuxDoConnectClientSecret != next.LinuxDoConnectClientSecret) {
+		return true
+	}
+	if settingKeyNotOmitted(omitted, service.SettingKeyGitHubOAuthEnabled) && prev.GitHubOAuthEnabled != next.GitHubOAuthEnabled {
+		return true
+	}
+	if next.GitHubOAuthEnabled && (prev.GitHubOAuthClientID != next.GitHubOAuthClientID || prev.GitHubOAuthClientSecret != next.GitHubOAuthClientSecret) {
+		return true
+	}
+	if settingKeyNotOmitted(omitted, service.SettingKeyGoogleOAuthEnabled) && prev.GoogleOAuthEnabled != next.GoogleOAuthEnabled {
+		return true
+	}
+	if next.GoogleOAuthEnabled && (prev.GoogleOAuthClientID != next.GoogleOAuthClientID || prev.GoogleOAuthClientSecret != next.GoogleOAuthClientSecret) {
+		return true
+	}
+	if settingKeyNotOmitted(omitted, service.SettingKeyWeChatConnectEnabled) && prev.WeChatConnectEnabled != next.WeChatConnectEnabled {
+		return true
+	}
+	if next.WeChatConnectEnabled && (prev.WeChatConnectOpenAppID != next.WeChatConnectOpenAppID ||
+		prev.WeChatConnectOpenAppSecret != next.WeChatConnectOpenAppSecret ||
+		prev.WeChatConnectMPAppID != next.WeChatConnectMPAppID ||
+		prev.WeChatConnectMPAppSecret != next.WeChatConnectMPAppSecret) {
+		return true
+	}
+	if settingKeyNotOmitted(omitted, service.SettingKeyDingTalkConnectEnabled) && prev.DingTalkConnectEnabled != next.DingTalkConnectEnabled {
+		return true
+	}
+	if next.DingTalkConnectEnabled && (prev.DingTalkConnectClientID != next.DingTalkConnectClientID || prev.DingTalkConnectClientSecret != next.DingTalkConnectClientSecret) {
+		return true
+	}
+	return false
+}
+
 func settingsAuditRequest(req UpdateSettingsRequest) UpdateSettingsRequest {
 	req.TencentCaptchaAppSecretKey = strings.TrimSpace(req.TencentCaptchaAppSecretKey)
 	req.TencentCaptchaCloudSecretID = strings.TrimSpace(req.TencentCaptchaCloudSecretID)
@@ -532,6 +634,12 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 	if err := c.ShouldBindBodyWith(&req, binding.JSON); err != nil {
 		response.BadRequest(c, "Invalid request: "+err.Error())
 		return
+	}
+	if _, present := sentFields[service.SettingKeyWebsiteOptimization]; present {
+		if err := req.WebsiteOptimization.Validate(); err != nil {
+			response.BadRequest(c, "website_optimization: "+err.Error())
+			return
+		}
 	}
 	auditReq := settingsAuditRequest(req)
 	omitted := omittedSettingKeys(sentFields)
@@ -1856,6 +1964,7 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		CaptchaOnSendCode:                      captchaOnSendCode,
 		CaptchaOnRegister:                      captchaOnRegister,
 		CaptchaOnResetPassword:                 captchaOnResetPassword,
+		WebsiteOptimization:                    req.WebsiteOptimization,
 		SiteSubtitle:                           req.SiteSubtitle,
 		APIBaseURL:                             req.APIBaseURL,
 		ContactInfo:                            req.ContactInfo,
@@ -2321,6 +2430,12 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		},
 		ForceEmailOnThirdPartySignup: boolValueOrDefault(req.ForceEmailOnThirdPartySignup, previousAuthSourceDefaults.ForceEmailOnThirdPartySignup),
 	}
+	if requiresStepUpForSettingsChange(previousSettings, settings, omitted) {
+		if !middleware.EnforceStepUp(c, h.totpService, h.userService, h.settingService) {
+			return
+		}
+	}
+
 	if err := h.settingService.UpdateSettingsWithAuthSourceDefaultsOmitting(c.Request.Context(), settings, authSourceDefaults, omitted); err != nil {
 		response.ErrorFrom(c, err)
 		return
@@ -2550,6 +2665,7 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		CaptchaOnSendCode:                                      updatedSettings.CaptchaOnSendCode,
 		CaptchaOnRegister:                                      updatedSettings.CaptchaOnRegister,
 		CaptchaOnResetPassword:                                 updatedSettings.CaptchaOnResetPassword,
+		WebsiteOptimization:                                    updatedSettings.WebsiteOptimization,
 		SiteSubtitle:                                           updatedSettings.SiteSubtitle,
 		APIBaseURL:                                             updatedSettings.APIBaseURL,
 		ContactInfo:                                            updatedSettings.ContactInfo,

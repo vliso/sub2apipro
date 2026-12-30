@@ -89,16 +89,17 @@
           v-for="v in vendorOptions"
           :key="v.vendor"
           type="button"
-          class="inline-flex h-7 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium leading-none transition-colors"
+          :aria-pressed="selectedVendor === v.vendor"
+          class="inline-flex min-h-8 max-w-full items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors [@media(pointer:coarse)]:min-h-11"
           :class="
             selectedVendor === v.vendor
-              ? 'border-gray-900 bg-gray-900 text-white dark:border-white dark:bg-white dark:text-gray-950'
-              : 'border-gray-200 bg-white text-gray-700 hover:border-gray-300 hover:bg-gray-50 dark:border-dark-700 dark:bg-dark-900 dark:text-dark-200 dark:hover:border-dark-600 dark:hover:text-white'
+              ? 'border-gray-950 bg-[var(--vsve-kumo-recessed)] text-gray-950 dark:border-white dark:text-white'
+              : 'border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] text-gray-700 hover:border-gray-400 hover:bg-[var(--vsve-kumo-elevated)] dark:text-dark-200 dark:hover:border-dark-500 dark:hover:text-white'
           "
           @click="$emit('update:selectedVendor', selectedVendor === v.vendor ? 'all' : v.vendor)"
         >
-          <ModelVendorIcon :vendor="v.vendor" size="xs" :branded="selectedVendor !== v.vendor" />
-          <span>{{ v.label }}</span>
+          <ModelVendorIcon :vendor="v.vendor" size="sm" />
+          <span class="min-w-0 [overflow-wrap:anywhere]">{{ v.label }}</span>
           <span
             class="vsve-mono-num font-mono text-[10px]"
             :class="selectedVendor === v.vendor ? 'opacity-80' : 'text-gray-400 dark:text-dark-500'"

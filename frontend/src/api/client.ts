@@ -286,6 +286,7 @@ apiClient.interceptors.response.use(
           url.includes('/auth/login') ||
           url.includes('/auth/register') ||
           url.includes('/auth/refresh') ||
+          url.includes('/auth/oauth/') ||
           url.includes('/auth/geetest-onelogin') ||
           url.includes('/auth/passkey/login')
 

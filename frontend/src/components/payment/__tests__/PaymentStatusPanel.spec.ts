@@ -92,6 +92,60 @@ describe('PaymentStatusPanel', () => {
     return wrapper
   }
 
+  it.each([3500, 4000, 4100])('accepts server confirmation at %i ms exactly once', async delay => {
+    let finish!: () => void
+    pollOrderStatus.mockReturnValueOnce(new Promise(resolve => {
+      finish = () => resolve(orderFactory('COMPLETED'))
+    }))
+    const wrapper = await mountActivePayment(new Date(Date.now() + 4000).toISOString())
+    await vi.advanceTimersByTimeAsync(delay)
+    expect(wrapper.emitted('settled')).toBeUndefined()
+    finish()
+    await flushPromises()
+    expect(wrapper.emitted('settled')).toEqual([['success']])
+    expect(wrapper.emitted('success')).toHaveLength(1)
+    expect(pollOrderStatus).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+
+  it('stops payment entry exactly at a fractional deadline and ignores another order', async () => {
+    pollOrderStatus.mockResolvedValueOnce({ ...orderFactory('COMPLETED'), id: 43 })
+    const wrapper = await mountActivePayment(new Date(Date.now() + 1350).toISOString())
+    await vi.advanceTimersByTimeAsync(1349)
+    expect(wrapper.find('canvas').exists()).toBe(true)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(wrapper.find('canvas').exists()).toBe(false)
+    expect(wrapper.emitted('settled')).toBeUndefined()
+    expect(wrapper.text()).toContain('payment.qr.awaitingConfirmation')
+    wrapper.unmount()
+  })
+
+  it('hides the QR and offers status retry when local expiry is unconfirmed', async () => {
+    pollOrderStatus.mockResolvedValueOnce(null).mockResolvedValueOnce(orderFactory('CANCELLED'))
+    const wrapper = await mountActivePayment(new Date(Date.now() + 1000).toISOString())
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(wrapper.find('canvas').exists()).toBe(false)
+    expect(wrapper.emitted('settled')).toBeUndefined()
+    expect(wrapper.text()).toContain('payment.qr.awaitingConfirmation')
+    await wrapper.get('button.btn-primary').trigger('click')
+    await flushPromises()
+    expect(wrapper.emitted('settled')).toEqual([['cancelled']])
+    wrapper.unmount()
+  })
+
+  it('ignores confirmation after unmount', async () => {
+    let finish!: () => void
+    pollOrderStatus.mockReturnValueOnce(new Promise(resolve => {
+      finish = () => resolve(orderFactory('COMPLETED'))
+    }))
+    const wrapper = await mountActivePayment(new Date(Date.now() + 1000).toISOString())
+    await vi.advanceTimersByTimeAsync(1000)
+    wrapper.unmount()
+    finish()
+    await flushPromises()
+    expect(wrapper.emitted('settled')).toBeUndefined()
+  })
+
   it('shows payment instead of cancellation when the webhook wins', async () => {
     cancelOrder.mockResolvedValue({ data: { message: 'already_paid' } })
     const wrapper = await mountActivePayment()

@@ -1252,6 +1252,21 @@ func (h *AuthHandler) tryOIDCVerifiedEmailFastPath(
 	}
 
 	verifiedEmail := strings.TrimSpace(strings.ToLower(compatEmail))
+	// 禁止绕过显式绑号验证（防止同邮箱账号静默接管）或绕过 TOTP 2FA；
+	// 邮箱查重遇到任何非 ErrUserNotFound 错误（含重复冲突或数据库故障）均按 fail-closed 退出快捷路径。
+	if client := h.entClient(); client != nil {
+		identityUser, idErr := h.findOAuthIdentityUser(ctx, identity)
+		if idErr != nil {
+			return false
+		}
+		if identityUser == nil {
+			if _, lookupErr := findUserByNormalizedEmail(ctx, client, verifiedEmail); lookupErr == nil || !errors.Is(lookupErr, service.ErrUserNotFound) {
+				return false
+			}
+		} else if h.totpService != nil && h.settingSvc.IsTotpEnabled(ctx) && identityUser.TotpEnabled {
+			return false
+		}
+	}
 	upstreamMetadata := make(map[string]any, len(upstreamClaims)+1)
 	for k, v := range upstreamClaims {
 		upstreamMetadata[k] = v
@@ -1271,26 +1286,47 @@ func (h *AuthHandler) tryOIDCVerifiedEmailFastPath(
 		AvatarURL:        pendingSessionStringValue(upstreamClaims, "suggested_avatar_url"),
 		UpstreamMetadata: upstreamMetadata,
 	}
-	tokenPair, _, err := h.authService.LoginOrRegisterVerifiedEmailOAuthWithSignupCodes(
+	_, user, err := h.authService.LoginOrRegisterVerifiedEmailOAuthWithSignupCodes(
 		ctx,
 		input,
 		"",
 		"",
 		readOAuthPromoCode(c),
 	)
-	if err != nil {
+	if err != nil || user == nil {
 		log.Printf("[OIDC OAuth] verified-email fast path skipped: reason=%s", infraerrors.Reason(err))
 		return false
 	}
 
-	fragment := url.Values{}
-	fragment.Set("access_token", tokenPair.AccessToken)
-	fragment.Set("refresh_token", tokenPair.RefreshToken)
-	fragment.Set("expires_in", fmt.Sprintf("%d", tokenPair.ExpiresIn))
-	fragment.Set("token_type", "Bearer")
-	fragment.Set("redirect", redirectTo)
-	clearOAuthPendingSessionCookie(c, isRequestHTTPS(c))
-	clearOAuthPendingBrowserCookie(c, isRequestHTTPS(c))
-	redirectWithFragment(c, frontendCallback, fragment)
+	browserSessionKey, _ := readOAuthPendingBrowserCookie(c)
+	if strings.TrimSpace(browserSessionKey) == "" {
+		generatedKey, genErr := generateOAuthPendingBrowserSession()
+		if genErr != nil {
+			log.Printf("[OIDC OAuth] verified-email fast path pending browser session failed: %v", genErr)
+			return false
+		}
+		browserSessionKey = generatedKey
+		setOAuthPendingBrowserCookie(c, browserSessionKey, isRequestHTTPS(c))
+	}
+
+	// 统一走一次性 PendingAuthSession + /auth/oauth/pending/exchange，
+	// 避免通过 URL Fragment 直接暴露 access_token/refresh_token，并确保强制经过 2FA 门禁。
+	targetUserID := user.ID
+	if err := h.createOAuthPendingSession(c, oauthPendingSessionPayload{
+		Intent:                 oauthIntentLogin,
+		Identity:               identity,
+		TargetUserID:           &targetUserID,
+		ResolvedEmail:          user.Email,
+		RedirectTo:             redirectTo,
+		BrowserSessionKey:      browserSessionKey,
+		UpstreamIdentityClaims: upstreamClaims,
+		CompletionResponse: map[string]any{
+			"redirect": redirectTo,
+		},
+	}); err != nil {
+		log.Printf("[OIDC OAuth] verified-email fast path create pending session failed: %v", err)
+		return false
+	}
+	redirectToFrontendCallback(c, frontendCallback)
 	return true
 }

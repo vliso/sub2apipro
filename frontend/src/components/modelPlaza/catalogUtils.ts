@@ -1,44 +1,12 @@
+import { brandOverride, builtinBrand, matchBrand } from '@/utils/modelBrand'
+import { detectVendor as builtinVendor, type ModelVendorId as BuiltinVendor } from '@/utils/modelVendor'
 import type { ModelPlazaGroup, PlazaModel, PlazaTimePricing } from '@/api/modelPlaza'
 import type { UserPricingInterval } from '@/api/channels'
 import { getActiveSiteCurrencyOption, getActiveSiteCurrencyRate } from '@/composables/useSiteCurrency'
 
-export type ModelCategory = 'all' | 'chat' | 'image' | 'video'
+export type ModelVendorId = BuiltinVendor | `brand:${string}`
 
-export type ModelVendorId =
-  | 'openai'
-  | 'anthropic'
-  | 'google'
-  | 'deepseek'
-  | 'xai'
-  | 'qwen'
-  | 'kimi'
-  | 'zhipu'
-  | 'minimax'
-  | 'meta'
-  | 'mistral'
-  | 'doubao'
-  | 'hunyuan'
-  | 'wenxin'
-  | 'spark'
-  | 'cohere'
-  | 'perplexity'
-  | 'yi'
-  | 'stepfun'
-  | 'baichuan'
-  | 'midjourney'
-  | 'flux'
-  | 'stability'
-  | 'kling'
-  | 'suno'
-  | 'runway'
-  | 'luma'
-  | 'ideogram'
-  | 'amazon'
-  | 'nvidia'
-  | 'microsoft'
-  | 'ollama'
-  | 'jina'
-  | 'other'
+export type ModelCategory = 'all' | 'chat' | 'image' | 'video'
 
 export type EndpointType = 'openai_chat' | 'openai_responses' | 'anthropic' | 'gemini'
 
@@ -143,13 +111,13 @@ export interface AggregatedModelItem {
   savingsPercent: number | null
 }
 
-const VENDOR_LABELS: Record<ModelVendorId, string> = {
+const VENDOR_LABELS: Record<BuiltinVendor, string> = {
   openai: 'OpenAI',
   anthropic: 'Anthropic',
   google: 'Google',
   deepseek: 'DeepSeek',
   xai: 'xAI',
-  qwen: 'Qwen',
+  qwen: 'Alibaba',
   kimi: 'Moonshot',
   zhipu: 'Zhipu',
   minimax: 'MiniMax',
@@ -176,222 +144,33 @@ const VENDOR_LABELS: Record<ModelVendorId, string> = {
   nvidia: 'NVIDIA',
   microsoft: 'Microsoft',
   ollama: 'Ollama',
+  mimo: 'Xiaomi MiMo',
   jina: 'Jina AI',
   other: 'Other',
 }
 
 export function getVendorLabel(vendor: ModelVendorId): string {
-  return VENDOR_LABELS[vendor] ?? 'Other'
+  return vendor.startsWith('brand:') ? vendor.slice(6) : VENDOR_LABELS[vendor as BuiltinVendor] ?? 'Other'
 }
 
-const VENDOR_WELL_CLASSES: Record<ModelVendorId, string> = {
-  openai: 'border-emerald-500/20 bg-emerald-500/[0.08] dark:border-emerald-400/20 dark:bg-emerald-400/10',
-  anthropic: 'border-[#D97757]/25 bg-[#D97757]/[0.09] dark:border-[#E58A6C]/25 dark:bg-[#D97757]/15',
-  google: 'border-[#4285F4]/25 bg-[#4285F4]/[0.08] dark:border-[#60A5FA]/25 dark:bg-[#4285F4]/15',
-  deepseek: 'border-[#4D6BFE]/25 bg-[#4D6BFE]/[0.08] dark:border-[#7C93FF]/25 dark:bg-[#4D6BFE]/15',
-  xai: 'border-gray-300/80 bg-gray-100/90 dark:border-dark-700 dark:bg-dark-800',
-  qwen: 'border-[#615EFF]/25 bg-[#615EFF]/[0.08] dark:border-[#818CF8]/25 dark:bg-[#615EFF]/15',
-  kimi: 'border-[#027AFF]/20 bg-[#027AFF]/[0.06] dark:border-[#38BDF8]/20 dark:bg-dark-800',
-  zhipu: 'border-gray-300/80 bg-gray-100/90 dark:border-dark-700 dark:bg-dark-800',
-  minimax: 'border-[#F23F5D]/25 bg-[#F23F5D]/[0.08] dark:border-[#FB7185]/25 dark:bg-[#F23F5D]/15',
-  meta: 'border-[#0668E1]/25 bg-[#0668E1]/[0.08] dark:border-[#3B82F6]/25 dark:bg-[#0668E1]/15',
-  mistral: 'border-[#FA520F]/25 bg-[#FA520F]/[0.08] dark:border-[#FB923C]/25 dark:bg-[#FA520F]/15',
-  doubao: 'border-[#1C64F2]/25 bg-[#1C64F2]/[0.08] dark:border-[#60A5FA]/25 dark:bg-[#1C64F2]/15',
-  hunyuan: 'border-[#0053E0]/25 bg-[#0053E0]/[0.08] dark:border-[#60A5FA]/25 dark:bg-[#0053E0]/15',
-  wenxin: 'border-[#167ADF]/25 bg-[#167ADF]/[0.08] dark:border-[#60A5FA]/25 dark:bg-[#167ADF]/15',
-  spark: 'border-[#0070F0]/25 bg-[#0070F0]/[0.08] dark:border-[#60A5FA]/25 dark:bg-[#0070F0]/15',
-  cohere: 'border-[#39594D]/25 bg-[#39594D]/[0.08] dark:border-[#6EE7B7]/25 dark:bg-[#39594D]/15',
-  perplexity: 'border-[#22B8CD]/25 bg-[#22B8CD]/[0.08] dark:border-[#38BDF8]/25 dark:bg-[#22B8CD]/15',
-  yi: 'border-emerald-500/20 bg-emerald-500/[0.06] dark:border-emerald-400/20 dark:bg-dark-800',
-  stepfun: 'border-[#005AFF]/25 bg-[#005AFF]/[0.08] dark:border-[#60A5FA]/25 dark:bg-[#005AFF]/15',
-  baichuan: 'border-[#FF6933]/25 bg-[#FF6933]/[0.08] dark:border-[#FB923C]/25 dark:bg-[#FF6933]/15',
-  midjourney: 'border-gray-300/80 bg-gray-100/90 dark:border-dark-700 dark:bg-dark-800',
-  flux: 'border-gray-300/80 bg-gray-100/90 dark:border-dark-700 dark:bg-dark-800',
-  stability: 'border-violet-500/25 bg-violet-500/[0.08] dark:border-violet-400/25 dark:bg-violet-500/15',
-  kling: 'border-emerald-500/25 bg-emerald-500/[0.08] dark:border-emerald-400/25 dark:bg-emerald-500/15',
-  suno: 'border-gray-300/80 bg-gray-100/90 dark:border-dark-700 dark:bg-dark-800',
-  runway: 'border-gray-300/80 bg-gray-100/90 dark:border-dark-700 dark:bg-dark-800',
-  luma: 'border-gray-300/80 bg-gray-100/90 dark:border-dark-700 dark:bg-dark-800',
-  ideogram: 'border-gray-300/80 bg-gray-100/90 dark:border-dark-700 dark:bg-dark-800',
-  amazon: 'border-[#FF9900]/25 bg-[#FF9900]/[0.08] dark:border-[#FBBF24]/25 dark:bg-[#FF9900]/15',
-  nvidia: 'border-[#76B900]/25 bg-[#76B900]/[0.08] dark:border-[#A3E635]/25 dark:bg-[#76B900]/15',
-  microsoft: 'border-[#00A4EF]/25 bg-[#00A4EF]/[0.08] dark:border-[#38BDF8]/25 dark:bg-[#00A4EF]/15',
-  ollama: 'border-gray-300/80 bg-gray-100/90 dark:border-dark-700 dark:bg-dark-800',
-  jina: 'border-teal-500/25 bg-teal-500/[0.08] dark:border-teal-400/25 dark:bg-teal-500/15',
-  other: 'border-gray-200 bg-gray-50 dark:border-dark-700 dark:bg-dark-800',
-}
+const vendorByLabel = new Map(Object.entries(VENDOR_LABELS).map(([id, name]) =>
+  [name.toLowerCase(), id as BuiltinVendor]))
 
-export function getVendorWellClass(vendor: ModelVendorId): string {
-  return VENDOR_WELL_CLASSES[vendor] ?? VENDOR_WELL_CLASSES.other
-}
+// Products such as MiMo and FLUX have dedicated catalog keys even when their
+// parent company's display name is different from the catalog label.
+const catalogKeys = new Map(Object.keys(VENDOR_LABELS).map(id => [id, id as BuiltinVendor]))
 
-const platformVendors = new Map<string, ModelVendorId>([
-  ['anthropic', 'anthropic'], ['claude', 'anthropic'],
-  ['openai', 'openai'],
-  ['gemini', 'google'], ['google', 'google'], ['vertex', 'google'],
-  ['deepseek', 'deepseek'], ['deepseek-ai', 'deepseek'],
-  ['grok', 'xai'], ['xai', 'xai'], ['x-ai', 'xai'],
-  ['qwen', 'qwen'], ['alibaba', 'qwen'], ['alibaba-cloud', 'qwen'], ['dashscope', 'qwen'], ['tongyi', 'qwen'],
-  ['kimi', 'kimi'], ['moonshot', 'kimi'], ['moonshotai', 'kimi'],
-  ['zhipu', 'zhipu'], ['zhipuai', 'zhipu'], ['thudm', 'zhipu'], ['zai', 'zhipu'], ['z-ai', 'zhipu'],
-  ['minimax', 'minimax'], ['hailuo', 'minimax'],
-  ['meta', 'meta'], ['meta-llama', 'meta'],
-  ['mistral', 'mistral'], ['mistralai', 'mistral'],
-  ['doubao', 'doubao'], ['bytedance', 'doubao'], ['bytedance-seed', 'doubao'], ['volcengine', 'doubao'],
-  ['hunyuan', 'hunyuan'], ['tencent', 'hunyuan'],
-  ['wenxin', 'wenxin'], ['baidu', 'wenxin'], ['qianfan', 'wenxin'],
-  ['spark', 'spark'], ['iflytek', 'spark'], ['xfyun', 'spark'],
-  ['cohere', 'cohere'], ['cohereforai', 'cohere'],
-  ['perplexity', 'perplexity'],
-  ['yi', 'yi'], ['01-ai', 'yi'], ['01ai', 'yi'],
-  ['stepfun', 'stepfun'],
-  ['baichuan', 'baichuan'], ['baichuan-inc', 'baichuan'],
-  ['midjourney', 'midjourney'],
-  ['flux', 'flux'], ['black-forest-labs', 'flux'], ['bfl', 'flux'],
-  ['stability', 'stability'], ['stabilityai', 'stability'], ['stability-ai', 'stability'],
-  ['kling', 'kling'], ['kuaishou', 'kling'],
-  ['suno', 'suno'],
-  ['runway', 'runway'], ['runwayml', 'runway'],
-  ['luma', 'luma'], ['lumalabs', 'luma'],
-  ['ideogram', 'ideogram'],
-  ['amazon', 'amazon'], ['aws', 'amazon'], ['bedrock', 'amazon'],
-  ['nvidia', 'nvidia'],
-  ['microsoft', 'microsoft'],
-  ['ollama', 'ollama'], ['ollama_cloud', 'ollama'],
-  ['jina', 'jina'], ['jinaai', 'jina'],
-])
-
-export function detectVendor(modelName: string, platform: string): ModelVendorId {
-  const raw = modelName.trim().toLowerCase()
-  // Extract optional org prefix ("openai/gpt-4o", "deepseek-ai/DeepSeek-R1") and bare model name
-  const slashIdx = raw.indexOf('/')
-  const prefixOrg = slashIdx > 0 ? raw.slice(0, slashIdx) : ''
-  const bare = slashIdx > 0 ? raw.slice(slashIdx + 1) : raw
-  const n = bare
-
-  // 1. Direct model-name matching takes precedence (handles proxy prefixes like openrouter/anthropic/claude)
-  if (n.includes('claude')) return 'anthropic'
-  if (
-    n.startsWith('gpt') ||
-    /^o[134]($|[-._\s])/.test(n) ||
-    n.includes('chatgpt') ||
-    n.includes('dall-e') ||
-    n.includes('sora') ||
-    n.includes('codex') ||
-    n.includes('whisper') ||
-    n.startsWith('tts-') ||
-    n.startsWith('text-embedding') ||
-    n.startsWith('text-moderation') ||
-    n.startsWith('omni-moderation') ||
-    n.startsWith('babbage') ||
-    n.startsWith('davinci')
-  ) {
-    return 'openai'
+export function detectVendor(model: string, platform: string): ModelVendorId {
+  const match = matchBrand(model)
+  if (match && brandOverride(match.id)) {
+    const label = match.kind === 'vendor' ? match.name : match.vendor
+    const original = builtinBrand(match.id)
+    const key = catalogKeys.get(match.id)
+    if (key && original?.kind === match.kind &&
+        label === (original.kind === 'vendor' ? original.name : original.vendor)) return key
+    return vendorByLabel.get(label.toLowerCase()) ?? `brand:${label}`
   }
-  if (
-    n.includes('gemini') ||
-    n.includes('gemma') ||
-    n.includes('learnlm') ||
-    n.includes('imagen') ||
-    n.includes('nano-banana') ||
-    /(^|[-_/])veo($|[-._0-9])/.test(n)
-  ) {
-    return 'google'
-  }
-  if (n.includes('deepseek')) return 'deepseek'
-  if (n.includes('grok')) return 'xai'
-  if (
-    n.includes('qwen') ||
-    n.includes('qwq') ||
-    n.includes('qvq') ||
-    n.includes('wanx') ||
-    n.startsWith('wan2') ||
-    n.includes('tongyi')
-  ) {
-    return 'qwen'
-  }
-  if (
-    n.includes('kimi') ||
-    n.includes('moonshot') ||
-    /^k[23](\.[0-9]+)?(-|$)/.test(n)
-  ) {
-    return 'kimi'
-  }
-  if (
-    n.includes('glm') ||
-    n.includes('chatglm') ||
-    n.includes('cogview') ||
-    n.includes('cogvideo') ||
-    n.includes('codegeex') ||
-    n.includes('autoglm')
-  ) {
-    return 'zhipu'
-  }
-  if (n.includes('minimax') || n.includes('abab') || n.includes('hailuo')) {
-    return 'minimax'
-  }
-  if (n.includes('llama')) return 'meta'
-  if (
-    n.includes('mistral') ||
-    n.includes('mixtral') ||
-    n.includes('codestral') ||
-    n.includes('pixtral') ||
-    n.includes('voxtral') ||
-    n.includes('ministral') ||
-    n.includes('magistral') ||
-    n.includes('devstral')
-  ) {
-    return 'mistral'
-  }
-  if (
-    n.includes('doubao') ||
-    n.includes('seedance') ||
-    n.includes('seedream') ||
-    /^seed[-._0-9]/.test(n)
-  ) {
-    return 'doubao'
-  }
-  if (n.includes('hunyuan')) return 'hunyuan'
-  if (n.includes('ernie') || n.includes('wenxin')) return 'wenxin'
-  if (n.includes('spark')) return 'spark'
-  if (n.startsWith('command') || n.startsWith('c4ai-') || n.startsWith('rerank-')) {
-    return 'cohere'
-  }
-  if (n.includes('perplexity') || n.includes('pplx') || n.startsWith('sonar')) {
-    return 'perplexity'
-  }
-  if (/^yi([-._\s]|$)/.test(n)) return 'yi'
-  if (/^step[-._0-9]/.test(n) || n.includes('stepfun')) return 'stepfun'
-  if (n.includes('baichuan')) return 'baichuan'
-  if (n.includes('midjourney') || n.startsWith('mj_') || n.startsWith('mj-')) return 'midjourney'
-  if (n.includes('flux')) return 'flux'
-  if (
-    n.includes('stable-diffusion') ||
-    n.startsWith('sdxl') ||
-    n.startsWith('sd3') ||
-    n.startsWith('sd-')
-  ) {
-    return 'stability'
-  }
-  if (n.includes('kling')) return 'kling'
-  if (n.includes('suno')) return 'suno'
-  if (n.includes('runway') || /^gen-[34](-|$)/.test(n)) return 'runway'
-  if (n.includes('luma') || n.startsWith('ray-2')) return 'luma'
-  if (n.includes('ideogram')) return 'ideogram'
-  if (n.startsWith('nova-') || n.startsWith('titan-')) return 'amazon'
-  if (n.includes('nemotron') || n.includes('nvidia')) return 'nvidia'
-  if (/^phi[-._0-9]/.test(n)) return 'microsoft'
-  if (n.includes('jina')) return 'jina'
-  if (n.includes('ollama')) return 'ollama'
-
-  // 2. Org namespace prefix ("deepseek-ai/...", "THUDM/...", "black-forest-labs/...")
-  if (prefixOrg) {
-    const orgVendor = platformVendors.get(prefixOrg)
-    if (orgVendor) return orgVendor
-  }
-
-  // 3. Fallback to channel platform
-  return platformVendors.get(platform.trim().toLowerCase()) ?? 'other'
+  return builtinVendor(model, platform)
 }
 
 export function detectCategory(model: PlazaModel): Exclude<ModelCategory, 'all'> {

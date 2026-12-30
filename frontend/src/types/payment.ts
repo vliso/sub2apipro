@@ -123,6 +123,7 @@ export interface PaymentOrder {
   out_trade_no: string
   status: OrderStatus
   order_type: OrderType
+  subscription_days?: number
   created_at: string
   expires_at: string
   paid_at?: string

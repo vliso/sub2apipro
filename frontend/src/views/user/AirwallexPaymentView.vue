@@ -31,10 +31,10 @@ import { useRoute, useRouter } from 'vue-router'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import Icon from '@/components/icons/Icon.vue'
 import {
-  PAYMENT_RECOVERY_STORAGE_KEY,
-  readPaymentRecoverySnapshot,
+  safeReadPaymentRecoverySnapshot,
   type PaymentRecoverySnapshot,
 } from '@/components/payment/paymentFlow'
+import { sanitizeUrl } from '@/utils/url'
 
 const { t, locale } = useI18n()
 const route = useRoute()
@@ -72,8 +72,7 @@ function restoreAirwallexSnapshot(): PaymentRecoverySnapshot | null {
   const orderId = Number(queryString('order_id')) || 0
   const outTradeNo = queryString('out_trade_no')
   const resumeToken = queryString('resume_token')
-  const snapshot = readPaymentRecoverySnapshot(
-    window.localStorage.getItem(PAYMENT_RECOVERY_STORAGE_KEY),
+  const snapshot = safeReadPaymentRecoverySnapshot(
     resumeToken ? { resumeToken } : {},
   )
 
@@ -126,7 +125,11 @@ onMounted(async () => {
     const redirectResult = result.payments.redirectToCheckout(checkoutOptions)
 
     if (typeof redirectResult === 'string' && redirectResult) {
-      window.location.assign(redirectResult)
+      const safeRedirect = sanitizeUrl(redirectResult)
+      if (!safeRedirect) {
+        throw new Error(t('payment.airwallexLoadFailed'))
+      }
+      window.location.assign(safeRedirect)
     }
   } catch (err: unknown) {
     loading.value = false

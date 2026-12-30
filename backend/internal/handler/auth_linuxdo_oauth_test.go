@@ -242,9 +242,9 @@ func TestLinuxDoOAuthCallbackAllowsMissingVerifierWhenPKCEDisabled(t *testing.T)
 
 	require.Equal(t, http.StatusFound, recorder.Code)
 	location := recorder.Header().Get("Location")
-	require.Contains(t, location, "/auth/linuxdo/callback#")
-	require.Contains(t, location, "access_token=")
-	requireCookieCleared(t, recorder, oauthPendingSessionCookieName)
+	require.Equal(t, "/auth/linuxdo/callback", location)
+	require.NotContains(t, location, "access_token=")
+	require.NotContains(t, location, "refresh_token=")
 
 	identity, err := client.AuthIdentity.Query().
 		Where(
@@ -255,6 +255,10 @@ func TestLinuxDoOAuthCallbackAllowsMissingVerifierWhenPKCEDisabled(t *testing.T)
 		Only(context.Background())
 	require.NoError(t, err)
 	require.Positive(t, identity.UserID)
+
+	sessionCount, err := client.PendingAuthSession.Query().Count(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, 1, sessionCount)
 }
 
 func TestLinuxDoOAuthBindStartAcceptsAccessTokenCookie(t *testing.T) {
@@ -777,13 +781,9 @@ func TestLinuxDoOAuthCallbackDirectlyLogsInNewUserWhenEmailVerificationDisabled(
 
 	require.Equal(t, http.StatusFound, recorder.Code)
 	location := recorder.Header().Get("Location")
-	require.Contains(t, location, "/auth/linuxdo/callback#")
-	require.Contains(t, location, "access_token=")
-	require.Contains(t, location, "refresh_token=")
-	fragmentValues := parseOAuthRedirectFragment(t, location)
-	require.Equal(t, "/dashboard", fragmentValues.Get("redirect"))
-	requireCookieCleared(t, recorder, oauthPendingSessionCookieName)
-	requireCookieCleared(t, recorder, oauthPendingBrowserCookieName)
+	require.Equal(t, "/auth/linuxdo/callback", location)
+	require.NotContains(t, location, "access_token=")
+	require.NotContains(t, location, "refresh_token=")
 
 	ctx := context.Background()
 	userEntity, err := client.User.Query().
@@ -806,7 +806,7 @@ func TestLinuxDoOAuthCallbackDirectlyLogsInNewUserWhenEmailVerificationDisabled(
 
 	sessionCount, err := client.PendingAuthSession.Query().Count(ctx)
 	require.NoError(t, err)
-	require.Zero(t, sessionCount)
+	require.Equal(t, 1, sessionCount)
 }
 
 func TestLinuxDoOAuthCallbackCreatesBindPendingSessionForCurrentUser(t *testing.T) {

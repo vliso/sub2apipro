@@ -262,13 +262,19 @@ function mountPaymentElement(stripe: Stripe, clientSecret: string) {
 
 async function handleGenericPay() {
   if (!stripeInstance || !elementsInstance || stripeSubmitting.value) return
+  const rawOrderId = Array.isArray(route.query.order_id) ? route.query.order_id[0] : route.query.order_id
+  const parsedOrderId = Number(rawOrderId)
+  if (!Number.isSafeInteger(parsedOrderId) || parsedOrderId <= 0) {
+    stripeError.value = t('payment.qr.invalidLink')
+    return
+  }
   stripeSubmitting.value = true
   stripeError.value = ''
   try {
     const { error } = await stripeInstance.confirmPayment({
       elements: elementsInstance,
       confirmParams: {
-        return_url: window.location.origin + '/payment/result?order_id=' + route.query.order_id + '&status=success',
+        return_url: `${window.location.origin}/payment/result?order_id=${encodeURIComponent(String(parsedOrderId))}&status=success`,
       },
       redirect: 'if_required',
     })

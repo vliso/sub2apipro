@@ -53,7 +53,10 @@ describe.each([
     await flushPromises()
     await wrapper.get('input[type="password"]').setValue('incorrect-password')
     if (name === 'setup') await wrapper.get('.btn-primary').trigger('click')
-    else await wrapper.get('form').trigger('submit')
+    else {
+      await wrapper.get('[data-testid="totp-disable-code"]').setValue('123456')
+      await wrapper.get('form').trigger('submit')
+    }
     await flushPromises()
     expect(mocks.showError).toHaveBeenCalledWith(expected)
     expect(wrapper.emitted('success')).toBeUndefined()

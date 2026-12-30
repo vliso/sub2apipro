@@ -63,6 +63,24 @@
             />
           </div>
 
+          <!-- Current TOTP code verification (prevents disabling 2FA without authenticator) -->
+          <div>
+            <label for="disable-totp-code" class="input-label">
+              {{ t('profile.totp.enterCode') }}
+            </label>
+            <input
+              id="disable-totp-code"
+              v-model="form.totpCode"
+              data-testid="totp-disable-code"
+              type="text"
+              maxlength="6"
+              inputmode="numeric"
+              autocomplete="one-time-code"
+              class="input"
+              placeholder="123456"
+            />
+          </div>
+
           <!-- Actions -->
           <div class="flex justify-end gap-3 pt-4">
             <button type="button" class="btn btn-secondary" @click="$emit('close')">
@@ -106,10 +124,13 @@ const codeCooldown = ref(0)
 const cooldownTimer = ref<ReturnType<typeof setInterval> | null>(null)
 const form = ref({
   emailCode: '',
-  password: ''
+  password: '',
+  totpCode: ''
 })
 
 const canSubmit = computed(() => {
+  const totpReady = /^\d{6}$/.test(form.value.totpCode.trim())
+  if (!totpReady) return false
   if (verificationMethod.value === 'email') {
     return form.value.emailCode.length === 6
   }
@@ -120,16 +141,21 @@ const loadVerificationMethod = async () => {
   methodLoading.value = true
   try {
     const method = await totpAPI.getVerificationMethod()
+    if (disposed) return
     verificationMethod.value = method.method
-  } catch (err: any) {
+  } catch (err: unknown) {
+    if (disposed) return
     appStore.showError(extractApiErrorMessage(err, t('common.error')))
     emit('close')
   } finally {
-    methodLoading.value = false
+    if (!disposed) {
+      methodLoading.value = false
+    }
   }
 }
 
 const handleSendCode = async () => {
+  if (sendingCode.value || codeCooldown.value > 0) return
   sendingCode.value = true
   try {
     await totpAPI.sendVerifyCode()
@@ -150,22 +176,27 @@ const handleSendCode = async () => {
         }
       }
     }, 1000)
-  } catch (err: any) {
-    appStore.showError(extractApiErrorMessage(err, t('profile.totp.sendCodeFailed')))
+  } catch (err: unknown) {
+    if (!disposed) {
+      appStore.showError(extractApiErrorMessage(err, t('profile.totp.sendCodeFailed')))
+    }
   } finally {
-    sendingCode.value = false
+    if (!disposed) {
+      sendingCode.value = false
+    }
   }
 }
 
 const handleDisable = async () => {
-  if (!canSubmit.value) return
+  if (loading.value || !canSubmit.value) return
 
   loading.value = true
 
   try {
+    const totp_code = form.value.totpCode.trim()
     const request = verificationMethod.value === 'email'
-      ? { email_code: form.value.emailCode }
-      : { password: form.value.password }
+      ? { email_code: form.value.emailCode, totp_code }
+      : { password: form.value.password, totp_code }
 
     await totpAPI.disable(request)
     appStore.showSuccess(t('profile.totp.disableSuccess'))

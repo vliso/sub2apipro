@@ -277,3 +277,60 @@ func TestBillingAdmission_B03_NaNRequestTiersIntervalsAndNativeAntigravityGuards
 	require.Equal(t, http.StatusBadRequest, wUp.Code)
 	require.Equal(t, int64(0), upstream.calls.Load())
 }
+
+func TestBillingAdmission_RequestModeMixedZeroTiersAndAuthorizedFree(t *testing.T) {
+	bs := newFallbackPricingBillingServiceForTest(t)
+	resolver := NewModelPricingResolver(nil, bs)
+	admission := NewBillingAdmissionService(bs, resolver)
+
+	zero := 0.0
+	pos := 0.05
+	group := &Group{
+		ID: 55,
+		ModelPricing: []ChannelModelPricing{
+			{
+				Models:      []string{"mixed-req-tier"},
+				BillingMode: BillingModePerRequest,
+				Intervals: []PricingInterval{
+					{MinTokens: 0, PerRequestPrice: &zero},
+					{MinTokens: 64000, PerRequestPrice: &pos},
+				},
+			},
+			{
+				Models:          []string{"all-zero-req-tier"},
+				BillingMode:     BillingModePerRequest,
+				PerRequestPrice: &zero,
+				Intervals:       []PricingInterval{{MinTokens: 0, PerRequestPrice: &zero}},
+			},
+		},
+	}
+
+	// Mixed $0 + >$0 request tiers must be allowed for regular paid users (aligns with 3e243aeda).
+	dMixed := admission.EvaluateTokenAdmission(context.Background(), BillingAdmissionInput{
+		Model: "mixed-req-tier",
+		Group: group,
+	})
+	require.Equal(t, BillingAdmissionPaidAllow, dMixed.Action)
+
+	// Explicit all-$0 tier is rejected for regular paid users...
+	dPaidZero := admission.EvaluateTokenAdmission(context.Background(), BillingAdmissionInput{
+		Model: "all-zero-req-tier",
+		Group: group,
+	})
+	require.Equal(t, BillingAdmissionReject, dPaidZero.Action)
+
+	// ...but explicitly allowed when AuthorizedFree or ActiveSubscription!
+	dAuthFree := admission.EvaluateTokenAdmission(context.Background(), BillingAdmissionInput{
+		Model:          "all-zero-req-tier",
+		Group:          group,
+		AuthorizedFree: true,
+	})
+	require.Equal(t, BillingAdmissionAuthorizedAllow, dAuthFree.Action)
+
+	dSub := admission.EvaluateTokenAdmission(context.Background(), BillingAdmissionInput{
+		Model:              "all-zero-req-tier",
+		Group:              group,
+		ActiveSubscription: true,
+	})
+	require.Equal(t, BillingAdmissionAuthorizedAllow, dSub.Action)
+}

@@ -57,7 +57,7 @@
     </template>
 
     <!-- Expired / Failed -->
-    <template v-else-if="outcome === 'expired'">
+    <template v-else-if="outcome === 'expired' || awaitingConfirmation">
       <div class="card p-6">
         <div class="flex flex-col items-center space-y-4 py-4">
           <div class="flex h-16 w-16 items-center justify-center rounded-full bg-orange-100 dark:bg-orange-900/30">
@@ -65,9 +65,18 @@
               <path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z" />
             </svg>
           </div>
-          <p class="text-lg font-bold text-gray-900 dark:text-white">{{ t('payment.qr.expired') }}</p>
-          <p class="text-sm text-gray-500 dark:text-gray-400">{{ t('payment.qr.expiredDesc') }}</p>
-          <button class="btn btn-primary" @click="handleDone">{{ t('common.confirm') }}</button>
+          <p class="text-lg font-bold text-gray-900 dark:text-white">{{ t(awaitingConfirmation ? 'payment.qr.windowClosed' : 'payment.qr.expired') }}</p>
+          <p role="status" class="text-center text-sm text-gray-500 dark:text-gray-400">
+            {{ t(awaitingConfirmation ? 'payment.qr.awaitingConfirmation' : 'payment.qr.expiredDesc') }}
+          </p>
+          <div class="flex flex-wrap justify-center gap-3">
+            <button v-if="awaitingConfirmation" class="btn btn-primary" :disabled="pollInFlight" @click="pollStatus">
+              {{ t(pollInFlight ? 'common.processing' : 'common.refresh') }}
+            </button>
+            <button :class="awaitingConfirmation ? 'btn btn-secondary' : 'btn btn-primary'" @click="handleDone">
+              {{ t(awaitingConfirmation ? 'common.back' : 'common.confirm') }}
+            </button>
+          </div>
         </div>
       </div>
     </template>
@@ -230,6 +239,7 @@ import { useAppStore } from '@/stores'
 import { paymentAPI } from '@/api/payment'
 import { isPaymentConfirmed } from './orderStatus'
 import { extractI18nErrorMessage } from '@/utils/apiError'
+import { sanitizeUrl } from '@/utils/url'
 import { getPaymentPopupFeatures, isBuiltInAlipayMethod, isBuiltInWxpayMethod } from '@/components/payment/providerConfig'
 import { currencySymbol, formatPaymentAmount, normalizePaymentCurrency } from '@/components/payment/currency'
 import type { PaymentOrder } from '@/types/payment'
@@ -289,7 +299,7 @@ const localeCode = computed(() => {
 const outcome = ref<PaymentOutcome | null>(null)
 
 let pollTimer: ReturnType<typeof setInterval> | null = null
-let countdownTimer: ReturnType<typeof setInterval> | null = null
+let countdownTimer: ReturnType<typeof setTimeout> | null = null
 let verifyAttempts = 0
 let lastVerifyAt = 0
 let alipayLauncher: AlipayDeepLinkLauncher | null = null
@@ -346,16 +356,25 @@ function formatGatewayAmount(value: number, currency?: string | null): string {
 }
 
 function reopenPopup() {
-  if (props.payUrl) {
-    const win = window.open(props.payUrl, 'paymentPopup', getPaymentPopupFeatures())
-    if (!win || win.closed) {
-      window.location.href = props.payUrl
-    }
+  if (!props.payUrl) return
+  const safe = sanitizeUrl(props.payUrl, { allowRelative: true })
+  if (!safe) {
+    appStore.showError(t('payment.qr.invalidLink'))
+    return
+  }
+  const sameOriginStripe = safe.startsWith('/payment/stripe')
+  const features = sameOriginStripe
+    ? getPaymentPopupFeatures()
+    : `${getPaymentPopupFeatures()},noopener,noreferrer`
+  const win = window.open(safe, 'paymentPopup', features)
+  if (!win || win.closed) {
+    window.location.assign(safe)
   }
 }
 
 function setOutcome(next: PaymentOutcome) {
   if (outcome.value === next) return
+  awaitingConfirmation.value = false
   outcome.value = next
   emit('settled', next)
 }
@@ -415,19 +434,20 @@ async function tryRecoverPendingOrder(order: PaymentOrder): Promise<PaymentOrder
   }
 }
 
-let pollInFlight = false
+const awaitingConfirmation = ref(false)
+const pollInFlight = ref(false)
+let disposed = false
 async function pollStatus() {
-  if (!props.orderId || outcome.value) return
+  const orderId = props.orderId
+  if (!orderId || disposed || outcome.value) return
   // 防重入：接口（含 verifyOrder 二次确认）响应慢于 3 秒轮询间隔时避免并发重叠请求。
-  if (pollInFlight) return
-  pollInFlight = true
+  if (pollInFlight.value) return
+  pollInFlight.value = true
   try {
-    let order = await paymentStore.pollOrderStatus(props.orderId)
-    if (!order) return
-    // 已进入终态则不再处理迟到的响应。
-    if (outcome.value || pollTimer === null) return
+    let order = await paymentStore.pollOrderStatus(orderId)
+    if (!order || disposed || outcome.value || orderId !== props.orderId || order.id !== orderId) return
     order = await tryRecoverPendingOrder(order)
-    if (outcome.value || pollTimer === null) return
+    if (disposed || outcome.value || orderId !== props.orderId || order.id !== orderId) return
     if (isPaymentConfirmed(order.status)) {
       cleanup()
       paidOrder.value = order
@@ -441,26 +461,30 @@ async function pollStatus() {
       setOutcome('expired')
     }
   } finally {
-    pollInFlight = false
+    pollInFlight.value = false
   }
 }
 
-function startCountdown(seconds: number) {
-  remainingSeconds.value = Math.max(0, seconds)
-  const deadline = Date.now() + remainingSeconds.value * 1000
-  if (!Number.isFinite(seconds) || remainingSeconds.value <= 0) { setOutcome('expired'); return }
-  countdownTimer = setInterval(() => {
-    remainingSeconds.value = Math.max(0, Math.floor((deadline - Date.now()) / 1000))
-    if (remainingSeconds.value <= 0) { setOutcome('expired'); cleanup() }
-  }, 1000)
+// Local expiry closes payment entry. Only the server can settle the order.
+function updateCountdown() {
+  const remainingMs = deadline - Date.now()
+  remainingSeconds.value = Math.max(0, Math.ceil(remainingMs / 1000))
+  if (remainingMs > 0) {
+    countdownTimer = setTimeout(updateCountdown, remainingMs % 1000 || 1000)
+    return
+  }
+  cleanup()
+  awaitingConfirmation.value = true
+  void pollStatus()
 }
 
 async function handleCancel() {
   if (!props.orderId || cancelling.value) return
+  const orderId = props.orderId
   cancelling.value = true
   try {
     const response = await paymentAPI.cancelOrder(props.orderId)
-    if (outcome.value || pollTimer === null) return
+    if (disposed || outcome.value || props.orderId !== orderId) return
     cleanup()
     if (response.data.message === 'already_paid') {
       setOutcome('success')
@@ -469,17 +493,18 @@ async function handleCancel() {
     }
     setOutcome('cancelled')
   } catch (err: unknown) {
+    if (disposed || outcome.value || props.orderId !== orderId) return
     appStore.showError(extractI18nErrorMessage(err, t, 'payment.errors', t('common.error')))
   } finally {
     cancelling.value = false
   }
 }
 
-function handleDone() { cleanup(); emit('done') }
+function handleDone() { disposed = true; cleanup(); emit('done') }
 
 function cleanup() {
   if (pollTimer) { clearInterval(pollTimer); pollTimer = null }
-  if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = null }
+  if (countdownTimer) { clearTimeout(countdownTimer); countdownTimer = null }
   alipayLauncher?.dispose()
   alipayLauncher = null
 }
@@ -488,19 +513,18 @@ function cleanup() {
 qrUrl.value = props.qrCode
 verifyAttempts = 0
 lastVerifyAt = 0
-let seconds = 30 * 60
-if (props.expiresAt) {
-  seconds = Math.floor((new Date(props.expiresAt).getTime() - Date.now()) / 1000)
-}
-startCountdown(seconds)
-if (!outcome.value) {
+const deadline = props.expiresAt ? Date.parse(props.expiresAt) : Date.now() + 30 * 60_000
+if (!Number.isFinite(deadline) || deadline <= Date.now()) {
+  awaitingConfirmation.value = true
+} else {
   pollTimer = setInterval(pollStatus, 3000)
+  updateCountdown()
   renderQR()
 }
 
 watch([() => qrUrl.value, showQRCode], () => renderQR())
 onMounted(() => {
-  if (outcome.value || !isMobileAlipayDeepLink.value) return
+  if (outcome.value || awaitingConfirmation.value || !isMobileAlipayDeepLink.value) return
   alipayLauncher = createAlipayDeepLinkLauncher({
     qrCode: qrUrl.value,
     document,
@@ -511,5 +535,5 @@ onMounted(() => {
   })
   alipayLauncher.launch()
 })
-onUnmounted(() => cleanup())
+onUnmounted(() => { disposed = true; cleanup() })
 </script>

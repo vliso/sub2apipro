@@ -24,6 +24,30 @@ async function openRefund(overrides: Partial<PaymentOrder> = {}) {
 const warning = 'payment.admin.insufficientBalance'
 
 describe('refund balance warning', () => {
+  it('requires a partial subscription refund to preserve the purchased days', async () => {
+    const wrapper = await openRefund({ order_type: 'subscription', subscription_days: 30 })
+    expect(wrapper.text()).toContain('payment.admin.deductDaysHint')
+    expect(wrapper.text()).not.toContain(warning)
+    await wrapper.get('input[type="number"]').setValue('10')
+    expect(wrapper.text()).toContain('payment.admin.partialKeepDays')
+    await wrapper.get('form').trigger('submit')
+    expect(wrapper.emitted('confirm')).toBeUndefined()
+    await wrapper.get('#deduct-balance').setValue(false)
+    await wrapper.get('form').trigger('submit')
+    expect(wrapper.emitted('confirm')?.[0][0]).toMatchObject({ amount: 10, deduct_balance: false })
+  })
+
+  it.each([0.01, 99.99])('blocks JPY partial refunds rounding to zero or the full payment: %s', async amount => {
+    const wrapper = await openRefund({ currency: 'JPY' })
+    await wrapper.get('input[type="number"]').setValue(String(amount))
+    await wrapper.get('form').trigger('submit')
+    expect(wrapper.emitted('confirm')).toBeUndefined()
+    expect(wrapper.text()).toContain('payment.admin.invalidGatewayAmount')
+    await wrapper.get('input[type="number"]').setValue('1')
+    await wrapper.get('form').trigger('submit')
+    expect(wrapper.emitted('confirm')).toHaveLength(1)
+  })
+
   it('compares the available balance with the edited refund amount', async () => {
     const wrapper = await openRefund()
     expect(wrapper.text()).toContain(warning)

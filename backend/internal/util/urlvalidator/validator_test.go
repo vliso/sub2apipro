@@ -1,6 +1,10 @@
 package urlvalidator
 
-import "testing"
+import (
+	"context"
+	"net"
+	"testing"
+)
 
 func TestValidateURLFormat(t *testing.T) {
 	if _, err := ValidateURLFormat("", false); err == nil {
@@ -87,6 +91,34 @@ func TestIsBlockedHost(t *testing.T) {
 	for _, host := range []string{"example.com", "cdn.example.com", "93.184.216.34", "8.8.8.8", "2606:4700:4700::1111", ""} {
 		if IsBlockedHost(host) {
 			t.Fatalf("expected %q to be allowed", host)
+		}
+	}
+}
+
+func TestIsBlockedIPAndHost_CloudMetadataCGNATAndTrailingDot(t *testing.T) {
+	blockedHosts := []string{
+		"localhost.", "sub.localhost.", "100.100.100.200", "100.64.0.1",
+		"0.0.0.0", "0.1.2.3", "192.0.0.1", "198.18.0.1", "240.0.0.1",
+		"::ffff:127.0.0.1", "::ffff:169.254.169.254", "::ffff:100.100.100.200",
+		"fc00::1", "fd12:3456::1", "ff02::1",
+	}
+	for _, host := range blockedHosts {
+		if !IsBlockedHost(host) {
+			t.Fatalf("expected %q to be blocked", host)
+		}
+		if ip := net.ParseIP(host); ip != nil && !IsBlockedIP(ip) {
+			t.Fatalf("expected IP %q to be blocked by IsBlockedIP", host)
+		}
+	}
+
+	dial := SafeDialContext(&net.Dialer{})
+	for _, addr := range []string{"127.0.0.1:80", "100.100.100.200:80", "[::1]:80", "localhost.:80"} {
+		conn, err := dial(context.Background(), "tcp", addr)
+		if conn != nil {
+			_ = conn.Close()
+		}
+		if err == nil {
+			t.Fatalf("SafeDialContext must reject %q", addr)
 		}
 	}
 }

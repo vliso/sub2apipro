@@ -32,9 +32,26 @@ interface AuthSnapshot {
 }
 
 let inFlightRefresh: Promise<RefreshTokenResponse> | null = null
+let inFlightRefreshKey: string | null = null
+
+function safeStorageGet(key: string): string | null {
+  try {
+    return localStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+
+function safeStorageSet(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value)
+  } catch {
+    // Ignore storage quota or restricted-mode errors
+  }
+}
 
 export function getStoredUserID(): number | null {
-  const rawUser = localStorage.getItem(AUTH_USER_KEY)
+  const rawUser = safeStorageGet(AUTH_USER_KEY)
   if (!rawUser) {
     return null
   }
@@ -48,23 +65,23 @@ export function getStoredUserID(): number | null {
 }
 
 function readAuthSnapshot(): AuthSnapshot {
-  const refreshToken = localStorage.getItem(REFRESH_TOKEN_KEY)
+  const refreshToken = safeStorageGet(REFRESH_TOKEN_KEY)
   if (!refreshToken) {
     throw new Error('No refresh token available')
   }
 
   return {
-    accessToken: localStorage.getItem(AUTH_TOKEN_KEY),
+    accessToken: safeStorageGet(AUTH_TOKEN_KEY),
     refreshToken,
-    expiresAt: Number(localStorage.getItem(TOKEN_EXPIRES_AT_KEY)),
+    expiresAt: Number(safeStorageGet(TOKEN_EXPIRES_AT_KEY)),
     userID: getStoredUserID()
   }
 }
 
 function readStoredTokenPair(snapshot: AuthSnapshot): RefreshTokenResponse | null {
-  const accessToken = localStorage.getItem(AUTH_TOKEN_KEY)
-  const refreshToken = localStorage.getItem(REFRESH_TOKEN_KEY)
-  const expiresAt = Number(localStorage.getItem(TOKEN_EXPIRES_AT_KEY))
+  const accessToken = safeStorageGet(AUTH_TOKEN_KEY)
+  const refreshToken = safeStorageGet(REFRESH_TOKEN_KEY)
+  const expiresAt = Number(safeStorageGet(TOKEN_EXPIRES_AT_KEY))
 
   if (
     !accessToken ||
@@ -126,10 +143,10 @@ async function waitForPeerRefresh(
 
 function persistTokenPair(tokens: RefreshTokenResponse): void {
   const expiresAtMs = Date.now() + tokens.expires_in * 1000
-  localStorage.setItem(AUTH_TOKEN_KEY, tokens.access_token)
-  localStorage.setItem(TOKEN_EXPIRES_AT_KEY, String(expiresAtMs))
+  safeStorageSet(AUTH_TOKEN_KEY, tokens.access_token)
+  safeStorageSet(TOKEN_EXPIRES_AT_KEY, String(expiresAtMs))
   // The rotating refresh token is written last so other tabs can treat its change as a commit marker.
-  localStorage.setItem(REFRESH_TOKEN_KEY, tokens.refresh_token)
+  safeStorageSet(REFRESH_TOKEN_KEY, tokens.refresh_token)
   if (typeof window !== 'undefined' && typeof CustomEvent === 'function') {
     window.dispatchEvent(
       new CustomEvent('auth-tokens-refreshed', {
@@ -166,7 +183,7 @@ async function requestTokenPair(
     }
 
     if (
-      localStorage.getItem(REFRESH_TOKEN_KEY) !== snapshot.refreshToken ||
+      safeStorageGet(REFRESH_TOKEN_KEY) !== snapshot.refreshToken ||
       getStoredUserID() !== snapshot.userID
     ) {
       const peerResult = readPeerRefreshResult(snapshot, failedAccessToken)
@@ -226,15 +243,18 @@ async function runRefresh(options: RefreshAuthTokensOptions): Promise<RefreshTok
 export function refreshAuthTokens(
   options: RefreshAuthTokensOptions = {}
 ): Promise<RefreshTokenResponse> {
-  if (inFlightRefresh) {
+  const sessionKey = `${getStoredUserID() ?? 'anon'}:${safeStorageGet(REFRESH_TOKEN_KEY) ?? ''}`
+  if (inFlightRefresh && inFlightRefreshKey === sessionKey) {
     return inFlightRefresh
   }
 
   const pending = runRefresh(options)
   inFlightRefresh = pending
+  inFlightRefreshKey = sessionKey
   const clearPending = (): void => {
     if (inFlightRefresh === pending) {
       inFlightRefresh = null
+      inFlightRefreshKey = null
     }
   }
   void pending.then(clearPending, clearPending)

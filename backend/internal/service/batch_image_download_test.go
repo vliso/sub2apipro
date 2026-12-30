@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -123,6 +124,77 @@ func TestBatchImageDownloadService_StreamZip(t *testing.T) {
 		require.Len(t, errorsJSON, 1)
 		require.Equal(t, "bad", errorsJSON[0]["custom_id"])
 		require.Equal(t, "SAFETY_BLOCKED", errorsJSON[0]["code"])
+	})
+
+	t.Run("downloads all 500 items and detects an extra item despite stale counts", func(t *testing.T) {
+		svc, repo, limiter := newTestBatchImageDownloadService()
+		const batchID = "imgbatch_download"
+		job := repo.jobs[batchID]
+		job.SuccessCount, job.ItemCount, job.FailCount = 500, 500, 0
+		svc.Config.BatchImage.MaxDownloadItemsZip = 500
+		repo.items[batchID] = nil
+		var lines strings.Builder
+		for i := range 500 {
+			id := fmt.Sprintf("item_%d", i)
+			repo.items[batchID] = append(repo.items[batchID], CreateBatchImageItemParams{JobID: batchID, CustomID: id, Status: BatchImageItemStatusSuccess})
+			fmt.Fprintf(&lines, `{"key":"%s","candidates":[{"content":{"parts":[{"inlineData":{"mimeType":"image/png","data":"Zmlyc3Q="}}]}}]}`+"\n", id)
+		}
+		provider, ok := svc.ProviderRegistry.Get(BatchImageProviderGeminiAPI)
+		require.True(t, ok)
+		provider.(*publicBatchImageProvider).result = lines.String()
+		var buf bytes.Buffer
+		result, err := svc.StreamZip(ctx, testBatchImageOwner(), batchID, BatchImageZipOptions{}, &buf)
+		require.NoError(t, err)
+		require.Equal(t, 500, result.FileCount)
+		files := readZipFiles(t, buf.Bytes())
+		require.Len(t, files, 502)
+		require.Equal(t, []byte("first"), files["images/item_499.png"])
+
+		repo.items[batchID] = append(repo.items[batchID], CreateBatchImageItemParams{JobID: batchID, CustomID: "extra", Status: BatchImageItemStatusSuccess})
+		buf.Reset()
+		_, err = svc.StreamZip(ctx, testBatchImageOwner(), batchID, BatchImageZipOptions{MaxItems: 501}, &buf)
+		require.ErrorIs(t, err, ErrBatchImageZipTooManyItems)
+		require.Empty(t, buf.Bytes())
+		require.Equal(t, 1, limiter.acquireCount)
+	})
+
+	t.Run("preserves error details beyond the requested success count", func(t *testing.T) {
+		svc, repo, _ := newTestBatchImageDownloadService()
+		const batchID = "imgbatch_download"
+		for _, id := range []string{"bad2", "bad3"} {
+			repo.items[batchID] = append(repo.items[batchID], CreateBatchImageItemParams{JobID: batchID, CustomID: id, Status: BatchImageItemStatusFailed})
+		}
+		repo.jobs[batchID].ItemCount, repo.jobs[batchID].FailCount = 5, 3
+		var buf bytes.Buffer
+		result, err := svc.StreamZip(ctx, testBatchImageOwner(), batchID, BatchImageZipOptions{MaxItems: 2}, &buf)
+		require.NoError(t, err)
+		require.Equal(t, 3, result.ErrorCount)
+		var failures []batchImageZipError
+		require.NoError(t, json.Unmarshal(readZipFiles(t, buf.Bytes())["errors.json"], &failures))
+		require.Len(t, failures, 3)
+		require.Equal(t, "bad3", failures[2].CustomID)
+	})
+
+	t.Run("omits partial files after invalid base64", func(t *testing.T) {
+		svc, _, _ := newTestBatchImageDownloadService()
+		provider, ok := svc.ProviderRegistry.Get(BatchImageProviderGeminiAPI)
+		require.True(t, ok)
+		provider.(*publicBatchImageProvider).result = strings.Replace(batchImageDownloadResultJSONL(), batchImageDownloadTestBase64, "AAAA%%%", 1)
+		var buf bytes.Buffer
+		result, err := svc.StreamZip(ctx, testBatchImageOwner(), "imgbatch_download", BatchImageZipOptions{}, &buf)
+		require.NoError(t, err)
+		files := readZipFiles(t, buf.Bytes())
+		require.NotContains(t, files, "images/cover___001.png")
+		require.Equal(t, []byte("second"), files["images/cover___001_2.jpg"])
+		require.Equal(t, 2, result.FileCount)
+		require.Len(t, files, result.FileCount+2)
+		var manifest batchImageZipManifest
+		require.NoError(t, json.Unmarshal(files["manifest.json"], &manifest))
+		require.Len(t, manifest.Files, result.FileCount)
+		for _, entry := range manifest.Files {
+			require.Contains(t, files, entry.Filename)
+		}
+		require.Contains(t, string(files["errors.json"]), "IMAGE_DECODE_FAILED")
 	})
 
 	t.Run("limiter denial returns public limit error", func(t *testing.T) {

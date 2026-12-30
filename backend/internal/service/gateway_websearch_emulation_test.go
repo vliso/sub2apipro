@@ -5,11 +5,14 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/websearch"
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
 
@@ -465,4 +468,40 @@ func TestShouldEmulateWebSearchFor_AccountChannelModes(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestWriteWebSearchResponses_PopulateNonZeroUsageAndSearchCount(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	resp := &websearch.SearchResponse{
+		Results: []websearch.SearchResult{
+			{URL: "https://example.com/1", Title: "Result One", Snippet: "Detailed snippet explaining Go interfaces and runtime behavior."},
+		},
+	}
+	query := "golang interface runtime internals"
+
+	t.Run("non-stream response", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+
+		res, err := writeWebSearchNonStreamResponse(c, query, resp, "claude-sonnet-4", time.Now())
+		require.NoError(t, err)
+		require.NotNil(t, res)
+		require.Equal(t, 1, res.SearchCount)
+		require.Greater(t, res.Usage.InputTokens, 0, "emulated websearch must report non-zero input tokens for billing")
+		require.Greater(t, res.Usage.OutputTokens, 0, "emulated websearch must report non-zero output tokens for billing")
+	})
+
+	t.Run("stream response", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+
+		res, err := writeWebSearchStreamResponse(c, query, resp, "claude-sonnet-4", time.Now())
+		require.NoError(t, err)
+		require.NotNil(t, res)
+		require.Equal(t, 1, res.SearchCount)
+		require.Greater(t, res.Usage.InputTokens, 0, "emulated streaming websearch must report non-zero input tokens for billing")
+		require.Greater(t, res.Usage.OutputTokens, 0, "emulated streaming websearch must report non-zero output tokens for billing")
+	})
 }

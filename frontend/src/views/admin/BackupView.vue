@@ -562,19 +562,25 @@ function updateRecordInList(updated: BackupRecord) {
   }
 }
 
+let backupPollInFlight = false
+let restorePollInFlight = false
+
 function startPolling(backupId: string) {
   if (disposed) return
   stopPolling()
   let count = 0
   pollingTimer.value = setInterval(async () => {
+    if (disposed || backupPollInFlight) return
     if (count++ >= MAX_POLL_COUNT) {
       stopPolling()
       creatingBackup.value = false
       appStore.showWarning(t('admin.backup.operations.backupRunning'))
       return
     }
+    backupPollInFlight = true
     try {
       const record = await adminAPI.backup.getBackup(backupId)
+      if (disposed) return
       updateRecordInList(record)
       if (record.status === 'completed' || record.status === 'failed') {
         stopPolling()
@@ -588,6 +594,8 @@ function startPolling(backupId: string) {
       }
     } catch {
       // 轮询失败时不中断
+    } finally {
+      backupPollInFlight = false
     }
   }, 2000)
 }
@@ -604,14 +612,17 @@ function startRestorePolling(backupId: string) {
   stopRestorePolling()
   let count = 0
   restoringPollingTimer.value = setInterval(async () => {
+    if (disposed || restorePollInFlight) return
     if (count++ >= MAX_POLL_COUNT) {
       stopRestorePolling()
       restoringId.value = ''
       appStore.showWarning(t('admin.backup.operations.restoreRunning'))
       return
     }
+    restorePollInFlight = true
     try {
       const record = await adminAPI.backup.getBackup(backupId)
+      if (disposed) return
       updateRecordInList(record)
       if (record.restore_status === 'completed' || record.restore_status === 'failed') {
         stopRestorePolling()
@@ -625,6 +636,8 @@ function startRestorePolling(backupId: string) {
       }
     } catch {
       // 轮询失败时不中断
+    } finally {
+      restorePollInFlight = false
     }
   }, 2000)
 }
@@ -643,6 +656,7 @@ function handleVisibilityChange() {
   } else {
     // 标签页恢复时刷新列表，检查是否仍有活跃操作
     loadBackups().then(() => {
+      if (disposed || document.hidden) return
       const running = backups.value.find(r => r.status === 'running')
       if (running) {
         creatingBackup.value = true
@@ -832,7 +846,8 @@ async function createBackup() {
       creatingBackup.value = false
       return
     }
-    if (error?.response?.status === 409) {
+    const status = (error as { status?: number; response?: { status?: number } })?.status ?? error?.response?.status
+    if (status === 409) {
       appStore.showWarning(t('admin.backup.operations.alreadyInProgress'))
     } else if (error?.reason === 'BACKUP_S3_CONFIG_INCOMPLETE') {
       appStore.showError(t('admin.backup.operations.incompleteS3Config'))
@@ -884,19 +899,28 @@ function closeDownloadParts() {
   downloadParts.value = []
 }
 
-async function restoreBackup(id: string) {
-  if (!window.confirm(t('admin.backup.actions.restoreConfirm'))) return
-  const password = window.prompt(t('admin.backup.actions.restorePasswordPrompt'))
+async function restoreBackup(id: string, allowUnverifiedLegacy = false, reusedPassword?: string) {
+  if (!allowUnverifiedLegacy && !window.confirm(t('admin.backup.actions.restoreConfirm'))) return
+  const password = reusedPassword ?? window.prompt(t('admin.backup.actions.restorePasswordPrompt'))
   if (!password) return
   restoringId.value = id
   try {
-    const record = await backupStepUp.run(() => adminAPI.backup.restoreBackup(id, password))
+    const record = await backupStepUp.run(() =>
+      adminAPI.backup.restoreBackup(id, password, { allowUnverifiedLegacy }),
+    )
     updateRecordInList(record)
     startRestorePolling(id)
   } catch (error: any) {
     restoringId.value = ''
     if (isStepUpCancelled(error)) return
     if (reportStepUpBlocked(error)) return
+    const reason = error?.reason || error?.response?.data?.reason
+    if (!allowUnverifiedLegacy && reason === 'BACKUP_CHECKSUM_REQUIRED') {
+      if (window.confirm(t('admin.backup.actions.restoreUnverifiedConfirm'))) {
+        await restoreBackup(id, true, password)
+      }
+      return
+    }
     // apiClient 拦截器把 HTTP 错误归一化为顶层 { status } 平面对象（无 response 字段）
     if (error?.status === 409 || error?.response?.status === 409) {
       appStore.showWarning(t('admin.backup.operations.restoreRunning'))

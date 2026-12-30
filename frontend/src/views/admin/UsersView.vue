@@ -1717,6 +1717,7 @@ const updateAttributeFilter = (attrId: number, value: string) => {
 
 // Apply filter and save to localStorage
 const applyFilter = () => {
+  pagination.page = 1
   saveFiltersToStorage()
   loadUsers()
 }
@@ -1749,8 +1750,9 @@ const handleToggleStatus = async (user: AdminUser) => {
       row.status = updated.status
       row.updated_at = updated.updated_at
     }
-  } catch (error: any) {
-    appStore.showError(error.response?.data?.detail || t('admin.users.failedToToggle'))
+  } catch (error: unknown) {
+    const errObj = error as { detail?: string; response?: { data?: { detail?: string; message?: string } } }
+    appStore.showError(errObj?.detail || errObj?.response?.data?.detail || t('admin.users.failedToToggle'))
     console.error('Error toggling user status:', error)
   }
 }

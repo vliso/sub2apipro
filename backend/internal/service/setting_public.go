@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/optimization"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/timezone"
 )
 
@@ -203,7 +204,7 @@ func (s *SettingService) GetPublicSettings(ctx context.Context) (*PublicSettings
 		SettingKeyCaptchaOnSendCode,
 		SettingKeyCaptchaOnRegister,
 		SettingKeyCaptchaOnResetPassword,
-		SettingKeySiteSubtitle,
+		SettingKeySiteSubtitle, SettingKeyWebsiteOptimization, SettingKeyFrontendURL,
 		SettingKeyAPIBaseURL,
 		SettingKeyContactInfo,
 		SettingKeyDocURL,
@@ -328,7 +329,9 @@ func (s *SettingService) GetPublicSettings(ctx context.Context) (*PublicSettings
 		parseIntOrDefault(settings, SettingKeyVerifyCodeCooldownSeconds, DefaultVerifyCodeCooldownSeconds),
 	)
 
+	site := s.optimizationSite(settings)
 	return &PublicSettings{
+		OptimizationPages: site.Pages(), SiteVerification: site.Verification,
 		RegistrationEnabled:                 settings[SettingKeyRegistrationEnabled] == "true",
 		EmailVerifyEnabled:                  emailVerifyEnabled,
 		ForceEmailOnThirdPartySignup:        settings[SettingKeyForceEmailOnThirdPartySignup] == "true",
@@ -635,6 +638,8 @@ func (s *SettingService) IsUserErrorViewAllowed(ctx context.Context) bool {
 // A unit test diffs this struct's JSON keys against dto.PublicSettings to catch
 // drift automatically (see setting_service_injection_test.go).
 type PublicSettingsInjectionPayload struct {
+	OptimizationPages                   optimization.Pages       `json:"optimization_pages"`
+	SiteVerification                    map[string]string        `json:"-"`
 	CaptchaOnResetPassword              bool                     `json:"captcha_on_reset_password"`
 	PasswordMaxLength                   int                      `json:"password_max_length"`
 	CaptchaOnRegister                   bool                     `json:"captcha_on_register"`
@@ -752,6 +757,7 @@ func (s *SettingService) GetPublicSettingsForInjection(ctx context.Context) (any
 	}
 
 	return &PublicSettingsInjectionPayload{
+		OptimizationPages: settings.OptimizationPages, SiteVerification: settings.SiteVerification,
 		CaptchaOnResetPassword:              settings.CaptchaOnResetPassword,
 		PasswordMaxLength:                   settings.PasswordMaxLength,
 		CaptchaOnRegister:                   settings.CaptchaOnRegister,

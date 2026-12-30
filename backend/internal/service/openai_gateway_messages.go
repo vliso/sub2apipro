@@ -53,7 +53,16 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 		if err != nil {
 			return nil, err
 		}
-		return &OpenAIForwardResult{Model: res.Model, Stream: stream, Duration: res.Duration}, nil
+		return &OpenAIForwardResult{
+			Model:    res.Model,
+			Stream:   stream,
+			Duration: res.Duration,
+			Usage: OpenAIUsage{
+				InputTokens:  res.Usage.InputTokens,
+				OutputTokens: res.Usage.OutputTokens,
+			},
+			SearchCount: res.SearchCount,
+		}, nil
 	}
 	if shouldForwardOpenAIResponsesViaRawChatCompletions(account) {
 		SetActualOpenAIUpstreamEndpoint(c, "/v1/chat/completions")

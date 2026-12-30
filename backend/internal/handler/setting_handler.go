@@ -92,6 +92,7 @@ func (h *SettingHandler) GetPublicSettings(c *gin.Context) {
 		CaptchaOnSendCode:                   settings.CaptchaOnSendCode,
 		CaptchaOnRegister:                   settings.CaptchaOnRegister,
 		CaptchaOnResetPassword:              settings.CaptchaOnResetPassword,
+		OptimizationPages:                   settings.OptimizationPages,
 		SiteSubtitle:                        settings.SiteSubtitle,
 		APIBaseURL:                          settings.APIBaseURL,
 		ContactInfo:                         settings.ContactInfo,

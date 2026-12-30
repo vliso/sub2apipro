@@ -159,27 +159,11 @@ func (h *UsageHandler) List(c *gin.Context) {
 		upstreamModelMismatch = &value
 	}
 
-	// Parse date range
-	var startTime, endTime *time.Time
-	userTZ := c.Query("timezone") // Get user's timezone from request
-	if startDateStr := c.Query("start_date"); startDateStr != "" {
-		t, err := timezone.ParseInUserLocation("2006-01-02", startDateStr, userTZ)
-		if err != nil {
-			response.BadRequest(c, "Invalid start_date format, use YYYY-MM-DD")
-			return
-		}
-		startTime = &t
-	}
-
-	if endDateStr := c.Query("end_date"); endDateStr != "" {
-		t, err := timezone.ParseInUserLocation("2006-01-02", endDateStr, userTZ)
-		if err != nil {
-			response.BadRequest(c, "Invalid end_date format, use YYYY-MM-DD")
-			return
-		}
-		// Use half-open range [start, end), move to next calendar day start (DST-safe).
-		t = t.AddDate(0, 0, 1)
-		endTime = &t
+	startTime, endTime, rangeErr := timezone.UsageRange(c.Query("start_date"), c.Query("end_date"),
+		c.Query("start_time"), c.Query("end_time"), c.Query("timezone"))
+	if rangeErr != nil {
+		response.BadRequest(c, rangeErr.Error())
+		return
 	}
 
 	params := pagination.PaginationParams{
@@ -313,23 +297,14 @@ func (h *UsageHandler) Stats(c *gin.Context) {
 	now := timezone.NowInUserLocation(userTZ)
 	var startTime, endTime time.Time
 
-	startDateStr := c.Query("start_date")
-	endDateStr := c.Query("end_date")
-
-	if startDateStr != "" && endDateStr != "" {
-		var err error
-		startTime, err = timezone.ParseInUserLocation("2006-01-02", startDateStr, userTZ)
-		if err != nil {
-			response.BadRequest(c, "Invalid start_date format, use YYYY-MM-DD")
-			return
-		}
-		endTime, err = timezone.ParseInUserLocation("2006-01-02", endDateStr, userTZ)
-		if err != nil {
-			response.BadRequest(c, "Invalid end_date format, use YYYY-MM-DD")
-			return
-		}
-		// 与 SQL 条件 created_at < end 对齐，使用次日 00:00 作为上边界（DST-safe）。
-		endTime = endTime.AddDate(0, 0, 1)
+	start, end, rangeErr := timezone.UsageRange(c.Query("start_date"), c.Query("end_date"),
+		c.Query("start_time"), c.Query("end_time"), userTZ)
+	if rangeErr != nil {
+		response.BadRequest(c, rangeErr.Error())
+		return
+	}
+	if start != nil && end != nil {
+		startTime, endTime = *start, *end
 	} else {
 		period := c.DefaultQuery("period", "today")
 		switch period {
@@ -525,7 +500,9 @@ func (h *UsageHandler) CreateCleanupTask(c *gin.Context) {
 		response.BadRequest(c, "Invalid end_date format, use YYYY-MM-DD")
 		return
 	}
-	endTime = endTime.Add(24*time.Hour - time.Nanosecond)
+	// The repository uses an inclusive upper bound. PostgreSQL stores microseconds,
+	// and a local calendar day can have 23 or 25 hours.
+	endTime = endTime.AddDate(0, 0, 1).Add(-time.Microsecond)
 
 	var requestType *int16
 	stream := req.Stream

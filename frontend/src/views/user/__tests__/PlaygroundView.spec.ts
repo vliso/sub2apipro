@@ -21,11 +21,10 @@ vi.mock('@/components/modelPlaza/catalogUtils', () => ({
   buildAggregatedCatalog: () => [{ name: 'test-model', vendor: 'openai', vendorLabel: 'OpenAI', defaultOffer: { effectiveRate: 1 } }],
   detectVendor: (id: string) => (id.startsWith('claude') ? 'anthropic' : 'openai'),
   getVendorLabel: (vendor: string) => (vendor === 'anthropic' ? 'Anthropic' : 'OpenAI'),
-  formatRateMultiplier: () => '1x', getVendorWellClass: () => '',
+  formatRateMultiplier: () => '1x',
 }))
 vi.mock('@/components/layout/AppLayout.vue', () => ({ default: { template: '<div><slot /></div>' } }))
 vi.mock('@/components/icons/Icon.vue', () => ({ default: { template: '<span />' } }))
-vi.mock('@/components/icons/ModelVendorIcon.vue', () => ({ default: { template: '<span />' } }))
 listKeys.mockResolvedValue({ items: [{ id: 1, name: 'test', key: 'test-key', status: 'active' }] })
 afterEach(() => {
   resetPlaygroundSession({ clearStorage: true })
@@ -51,6 +50,84 @@ function withTestModel() {
 }
 
 describe('Playground response rendering', () => {
+  it('keeps historical product logos independent of the selected model and restores picker focus', async () => {
+    sessionStorage.setItem('vsve_playground_session:v1:u_1', JSON.stringify({
+      version: 1, lastActivityAt: Date.now(), selectedKeyId: 1, selectedModelName: 'gpt-4o',
+      messages: [
+        { id: '1', role: 'assistant', content: 'first', model: 'google/gemini-2.5-pro', vendor: 'openai' },
+        { id: '2', role: 'assistant', content: 'second', vendor: 'openai' },
+      ],
+    }))
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ data: [{ id: 'gpt-4o' }, { id: 'claude-sonnet-4' }] })))
+    const view = mountPlayground({ attachTo: document.body })
+    try {
+      await flushPromises()
+      const picker = view.get('[data-test="playground-model-picker"]')
+      expect(picker.get('svg').attributes('data-brand')).toBe('openai')
+      await picker.trigger('click')
+      await flushPromises()
+      const option = document.querySelector<HTMLButtonElement>('[role="dialog"] button[aria-pressed="false"]')!
+      option.focus()
+      option.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      await flushPromises()
+      expect(document.activeElement).toBe(picker.element)
+      expect(picker.attributes('aria-expanded')).toBe('false')
+      await picker.trigger('click')
+      await flushPromises()
+      document.querySelector<HTMLButtonElement>('[role="dialog"] button[aria-pressed="false"]')!.click()
+      await flushPromises()
+      expect(picker.get('svg').attributes('data-brand')).toBe('claude')
+      expect(document.activeElement).toBe(picker.element)
+      const replies = view.findAll('.playground-prose')
+      expect(replies[0].element.parentElement?.previousElementSibling?.querySelector('svg')?.getAttribute('data-brand')).toBe('gemini')
+      expect(replies[1].element.parentElement?.previousElementSibling?.querySelector('svg')?.hasAttribute('data-brand')).toBe(false)
+    } finally {
+      view.unmount()
+    }
+  })
+
+  it('retains the draft across prompt changes and submits only a confirmed Enter', async () => {
+    const fetch = withTestModel().mockResolvedValue(Response.json({ choices: [{ message: { content: 'ok' } }] }))
+    vi.stubGlobal('fetch', fetch)
+    const view = mountPlayground()
+    await flushPromises()
+    const composer = view.get('.playground-composer textarea')
+    await composer.setValue('draft')
+    const toggle = view.findAll('button').find(btn => btn.text() === 'playground.systemPrompt')!
+    await toggle.trigger('click')
+    await view.get('#playground-system-prompt').setValue('context')
+    await composer.trigger('keydown', { key: 'Enter', isComposing: true })
+    await composer.trigger('keydown', { key: 'Enter', shiftKey: true })
+    await composer.trigger('keydown', { key: 'Enter', repeat: true })
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect((composer.element as HTMLTextAreaElement).value).toBe('draft')
+    await composer.trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(view.get('.playground-prose').text()).toBe('ok')
+    view.unmount()
+  })
+
+  it('follows the visual viewport on keyboard resize and cleans up after navigation', async () => {
+    const viewport = Object.assign(new EventTarget(), { height: 480, scale: 1, offsetTop: 0 })
+    vi.stubGlobal('visualViewport', viewport)
+    const remove = vi.spyOn(viewport, 'removeEventListener')
+    const view = mountPlayground()
+    const root = view.get('.playground-shell').element as HTMLElement
+    expect(root.style.maxHeight).toBe('480px')
+    viewport.height = 230
+    viewport.dispatchEvent(new Event('resize'))
+    await new Promise(requestAnimationFrame)
+    expect(root.style.maxHeight).toBe('230px')
+    viewport.height = 480
+    viewport.dispatchEvent(new Event('resize'))
+    await new Promise(requestAnimationFrame)
+    expect(root.style.maxHeight).toBe('480px')
+    view.unmount()
+    expect(remove).toHaveBeenCalledWith('resize', expect.any(Function))
+    expect(remove).toHaveBeenCalledWith('scroll', expect.any(Function))
+  })
+
   it('avoids a disabled model catalog and explains why models are unavailable', async () => {
     settings.model_plaza_enabled = false
     vi.mocked(getModelPlaza).mockClear()

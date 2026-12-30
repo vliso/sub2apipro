@@ -1898,6 +1898,11 @@ function applyConfig(config: ContentModerationConfig) {
   pendingDeleteApiKeyHashes.value = [...pendingDeletes]
 }
 
+let riskControlDisposed = false
+let statusPollInFlight = false
+let logsRequestSeq = 0
+const configLoaded = ref(false)
+
 async function loadAll() {
   loading.value = true
   try {
@@ -1908,7 +1913,9 @@ async function loadAll() {
       // 代理列表加载失败不阻塞风控页面（仅影响下拉可选项）
       adminAPI.proxies.getAll().catch(() => [] as Proxy[]),
     ])
+    if (riskControlDisposed) return
     applyConfig(config)
+    configLoaded.value = true
     groups.value = groupItems
     status.value = runtimeStatus
     proxies.value = proxyItems
@@ -1918,31 +1925,42 @@ async function loadAll() {
     }
     await loadLogs()
   } catch (err: unknown) {
-    appStore.showError(extractApiErrorMessage(err, t('admin.riskControl.loadFailed')))
+    if (!riskControlDisposed) {
+      appStore.showError(extractApiErrorMessage(err, t('admin.riskControl.loadFailed')))
+    }
   } finally {
     loading.value = false
   }
 }
 
 async function loadStatus(silent = true) {
+  if (riskControlDisposed || statusPollInFlight) return
+  statusPollInFlight = true
   statusLoading.value = true
   try {
     const runtimeStatus = await adminAPI.riskControl.getStatus()
+    if (riskControlDisposed) return
     status.value = runtimeStatus
-    if ((runtimeStatus.engine ?? 'openai') === configForm.engine && Array.isArray(runtimeStatus.api_key_statuses)) {
+    if (
+      !settingsOpen.value &&
+      (runtimeStatus.engine ?? 'openai') === configForm.engine &&
+      Array.isArray(runtimeStatus.api_key_statuses)
+    ) {
       configForm.api_key_statuses = [...runtimeStatus.api_key_statuses]
       prunePendingDeleteAPIKeyHashes()
     }
   } catch (err: unknown) {
-    if (!silent) {
+    if (!silent && !riskControlDisposed) {
       appStore.showError(extractApiErrorMessage(err, t('admin.riskControl.statusFailed')))
     }
   } finally {
+    statusPollInFlight = false
     statusLoading.value = false
   }
 }
 
 async function saveConfig() {
+  if (saving.value || loading.value || !configLoaded.value) return
   saving.value = true
   try {
     const modelFilterPayload = buildModelFilterPayload()
@@ -2012,6 +2030,7 @@ async function saveConfig() {
 }
 
 async function loadLogs() {
+  const seq = ++logsRequestSeq
   logsLoading.value = true
   try {
     const params = {
@@ -2025,15 +2044,20 @@ async function loadLogs() {
       to: normalizeDateTimeLocal(filters.to),
     }
     const result = await adminAPI.riskControl.listLogs(params)
+    if (riskControlDisposed || seq !== logsRequestSeq) return
     logs.value = result.items
     pagination.total = result.total
     pagination.page = result.page
     pagination.page_size = result.page_size
     pagination.pages = result.pages
   } catch (err: unknown) {
-    appStore.showError(extractApiErrorMessage(err, t('admin.riskControl.logsFailed')))
+    if (!riskControlDisposed && seq === logsRequestSeq) {
+      appStore.showError(extractApiErrorMessage(err, t('admin.riskControl.logsFailed')))
+    }
   } finally {
-    logsLoading.value = false
+    if (seq === logsRequestSeq) {
+      logsLoading.value = false
+    }
   }
 }
 
@@ -2537,6 +2561,8 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  riskControlDisposed = true
+  logsRequestSeq++
   if (statusTimer !== null) {
     window.clearInterval(statusTimer)
     statusTimer = null

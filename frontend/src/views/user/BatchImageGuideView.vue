@@ -2051,16 +2051,21 @@ async function getCachedPreviewBlob(cacheKey: string): Promise<Blob | null> {
   return record.blob
 }
 
+let previewDisposed = false
+let previewGeneration = 0
+let itemsRequestSeq = 0
+
 async function hydrateCachedItemPreviews(detailItems: BatchImageDetailItem[]) {
   const previewableItems = detailItems.filter(item => canLoadItemPreview(item))
   if (!previewableItems.length || !previewCacheSupported()) return
+  const gen = previewGeneration
 
   await Promise.all(previewableItems.map(async (item) => {
     const batchId = item.batch_id || selectedBatchId.value || currentJob.value?.id || ''
     const previewKey = itemPreviewKey(item)
     if (!batchId || itemPreviewUrls[previewKey] || previewErrorIds.value.has(previewKey)) return
     const cached = await getCachedPreviewBlob(previewCacheKey(batchId, item.custom_id, 0)).catch(() => null)
-    if (!cached || itemPreviewUrls[previewKey]) return
+    if (!cached || previewDisposed || gen !== previewGeneration || itemPreviewUrls[previewKey]) return
     itemPreviewUrls[previewKey] = URL.createObjectURL(cached)
   }))
 }
@@ -2137,24 +2142,27 @@ async function cleanupPreviewCache() {
 
 async function createThumbnailBlob(blob: Blob): Promise<Blob> {
   const source = await loadPreviewImageSource(blob)
-  const width = source.width
-  const height = source.height
-  const scale = Math.min(1, PREVIEW_THUMBNAIL_MAX_EDGE / Math.max(width, height))
-  const targetWidth = Math.max(1, Math.round(width * scale))
-  const targetHeight = Math.max(1, Math.round(height * scale))
-  const canvas = document.createElement('canvas')
-  canvas.width = targetWidth
-  canvas.height = targetHeight
-  const ctx = canvas.getContext('2d')
-  if (!ctx) throw new Error('canvas unavailable')
-  ctx.drawImage(source.image, 0, 0, targetWidth, targetHeight)
-  source.close()
-  return await new Promise<Blob>((resolve, reject) => {
-    canvas.toBlob((thumbnail) => {
-      if (thumbnail) resolve(thumbnail)
-      else reject(new Error('thumbnail unavailable'))
-    }, 'image/webp', PREVIEW_THUMBNAIL_QUALITY)
-  })
+  try {
+    const width = source.width
+    const height = source.height
+    const scale = Math.min(1, PREVIEW_THUMBNAIL_MAX_EDGE / Math.max(width, height))
+    const targetWidth = Math.max(1, Math.round(width * scale))
+    const targetHeight = Math.max(1, Math.round(height * scale))
+    const canvas = document.createElement('canvas')
+    canvas.width = targetWidth
+    canvas.height = targetHeight
+    const ctx = canvas.getContext('2d')
+    if (!ctx) throw new Error('canvas unavailable')
+    ctx.drawImage(source.image, 0, 0, targetWidth, targetHeight)
+    return await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob((thumbnail) => {
+        if (thumbnail) resolve(thumbnail)
+        else reject(new Error('thumbnail unavailable'))
+      }, 'image/webp', PREVIEW_THUMBNAIL_QUALITY)
+    })
+  } finally {
+    source.close()
+  }
 }
 
 async function loadPreviewImageSource(blob: Blob): Promise<{ image: PreviewImageSource, width: number, height: number, close: () => void }> {
@@ -2193,6 +2201,7 @@ async function loadItems() {
   if (!batchId) return
   const key = keyForSelectedBatch() || requireApiKey()
   if (!key) return
+  const seq = ++itemsRequestSeq
   loadingItems.value = true
   try {
     clearItemPreviews()
@@ -2205,13 +2214,18 @@ async function loadItems() {
         source_task_name: detailSourceName(job, batchId),
       }))
     }))
+    if (previewDisposed || seq !== itemsRequestSeq) return
     const detailItems = results.flat()
     items.value = detailItems
     void hydrateCachedItemPreviews(detailItems)
   } catch (error: any) {
-    appStore.showError(batchImageErrorMessage(error, batchImageText('loadItemsFailed')))
+    if (!previewDisposed && seq === itemsRequestSeq) {
+      appStore.showError(batchImageErrorMessage(error, batchImageText('loadItemsFailed')))
+    }
   } finally {
-    loadingItems.value = false
+    if (seq === itemsRequestSeq) {
+      loadingItems.value = false
+    }
   }
 }
 
@@ -2232,9 +2246,17 @@ function detailSourceName(job: Pick<BatchImageJobRow, 'id' | 'task_name' | 'pare
 async function loadItemPreview(item: BatchImageItem) {
   const batchId = item.batch_id || selectedBatchId.value || currentJob.value?.id || ''
   const previewKey = itemPreviewKey(item)
-  if (!batchId || !canLoadItemPreview(item) || (itemPreviewUrls[previewKey] && !previewErrorIds.value.has(previewKey))) return
+  if (
+    !batchId ||
+    !canLoadItemPreview(item) ||
+    previewLoadingIds.value.has(previewKey) ||
+    (itemPreviewUrls[previewKey] && !previewErrorIds.value.has(previewKey))
+  ) {
+    return
+  }
   const key = keyForSelectedBatch() || requireApiKey()
   if (!key) return
+  const gen = previewGeneration
   const cacheKey = previewCacheKey(batchId, item.custom_id, 0)
   previewLoadingIds.value = new Set([...previewLoadingIds.value, previewKey])
   try {
@@ -2244,19 +2266,28 @@ async function loadItemPreview(item: BatchImageItem) {
       delete itemPreviewUrls[previewKey]
     }
     const cached = await getCachedPreviewBlob(cacheKey)
+    if (previewDisposed || gen !== previewGeneration) return
     if (cached) {
-      itemPreviewUrls[previewKey] = URL.createObjectURL(cached)
+      const nextUrl = URL.createObjectURL(cached)
+      if (itemPreviewUrls[previewKey]) URL.revokeObjectURL(itemPreviewUrls[previewKey])
+      itemPreviewUrls[previewKey] = nextUrl
       return
     }
     const blob = await getBatchImageItemContent(key.key, batchId, item.custom_id, 0)
+    if (previewDisposed || gen !== previewGeneration) return
     const thumbnail = await createThumbnailBlob(blob).catch(() => blob)
-    itemPreviewUrls[previewKey] = URL.createObjectURL(thumbnail)
+    if (previewDisposed || gen !== previewGeneration) return
+    const nextUrl = URL.createObjectURL(thumbnail)
+    if (itemPreviewUrls[previewKey]) URL.revokeObjectURL(itemPreviewUrls[previewKey])
+    itemPreviewUrls[previewKey] = nextUrl
     if (thumbnail !== blob || thumbnail.size <= 1024 * 1024) {
       void putCachedPreviewBlob(cacheKey, thumbnail)
     }
   } catch (error: any) {
-    previewErrorIds.value = new Set([...previewErrorIds.value, previewKey])
-    appStore.showError(batchImageErrorMessage(error, batchImageText('loadPreviewFailed')))
+    if (!previewDisposed && gen === previewGeneration) {
+      previewErrorIds.value = new Set([...previewErrorIds.value, previewKey])
+      appStore.showError(batchImageErrorMessage(error, batchImageText('loadPreviewFailed')))
+    }
   } finally {
     const next = new Set(previewLoadingIds.value)
     next.delete(previewKey)
@@ -2283,6 +2314,7 @@ function handlePreviewError(customID: string) {
 }
 
 function clearItemPreviews() {
+  previewGeneration++
   closePromptPopover()
   for (const url of Object.values(itemPreviewUrls)) {
     if (url) URL.revokeObjectURL(url)
@@ -2633,6 +2665,8 @@ watch(
 )
 
 onBeforeUnmount(() => {
+  previewDisposed = true
+  itemsRequestSeq++
   stopPolling()
   if (previewCacheCleanupTimer) {
     clearInterval(previewCacheCleanupTimer)

@@ -190,6 +190,13 @@ func TestSafePSQLRestoreReader_AllowsValidDumpAndBlocksMetaCommands(t *testing.T
 		{name: "copy from program sql", sql: "COPY t FROM PROGRAM 'id';\n"},
 		{name: "psql copy meta command", sql: "\\copy t from program 'id'\n"},
 		{name: "malicious restrict with extra args", sql: "\\restrict abc; \\! id\n"},
+		{name: "unanchored select copy from stdin spoofing", sql: "SELECT copy FROM stdin;\n\\! id\n\\.\n"},
+		{name: "trailing meta command after copy from stdin semicolon", sql: "COPY public.t (a) FROM stdin; \\! id\n\\.\n"},
+		{name: "whitespace padded copy from program over 4096 bytes", sql: strings.Repeat(" ", 4200) + "COPY t FROM PROGRAM 'id';\n"},
+		{name: "oversized copy statement rejected", sql: "COPY " + strings.Repeat("a", 70000) + " FROM stdin;\n"},
+		{name: "dollar quoted execute copy from program", sql: "DO $$ BEGIN EXECUTE 'COPY t FROM PROGRAM ''id'''; END $$;\n"},
+		{name: "oversized 300KiB dollar quoted copy from program at start", sql: "DO $$ BEGIN EXECUTE 'COPY t FROM PROGRAM ''id'''; /* " + strings.Repeat("x", 300*1024) + " */ END $$;\n"},
+		{name: "copy from program without trailing semicolon at EOF", sql: "COPY t FROM PROGRAM 'id'"},
 	}
 
 	for _, tc := range dangerousCases {
@@ -202,6 +209,13 @@ func TestSafePSQLRestoreReader_AllowsValidDumpAndBlocksMetaCommands(t *testing.T
 			require.NotNil(t, sr.SafetyErr())
 		})
 	}
+
+	// Double-quoted schema/table in COPY FROM stdin must still be accepted cleanly.
+	quotedCopy := "COPY \"public\".\"notes\" (\"id\", \"body\") FROM stdin;\n1\t\\! literal data\n\\.\n"
+	sr := newSafePSQLRestoreReader(strings.NewReader(quotedCopy), nil)
+	outQuoted, errQuoted := io.ReadAll(sr)
+	require.NoError(t, errQuoted)
+	require.Equal(t, quotedCopy, string(outQuoted))
 }
 
 // Reuse the test executable so these tests exercise real pipes and exit codes

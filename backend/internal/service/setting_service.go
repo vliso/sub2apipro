@@ -117,6 +117,8 @@ type WebSearchManagerBuilder func(cfg *WebSearchEmulationConfig, proxyURLs map[i
 
 // SettingService 系统设置服务
 type SettingService struct {
+	modelBrandCache             atomic.Pointer[modelBrandSnapshot]
+	modelBrandSF                singleflight.Group
 	scopedAdminKeyRepo          ScopedAdminKeyRepository
 	settingRepo                 SettingRepository
 	defaultSubGroupReader       DefaultSubscriptionGroupReader
@@ -314,6 +316,12 @@ func (s *SettingService) SetDefaultSubscriptionGroupReader(reader DefaultSubscri
 // SetProxyRepository injects a proxy repo for resolving websearch provider proxy URLs.
 func (s *SettingService) SetProxyRepository(repo ProxyRepository) {
 	s.proxyRepo = repo
+}
+
+// AllowPrivateHosts reports whether deployment config explicitly allows dialing
+// private/loopback hosts for outbound URL checks (e.g. local/LAN dev setups).
+func (s *SettingService) AllowPrivateHosts() bool {
+	return s != nil && s.cfg != nil && s.cfg.Security.URLAllowlist.AllowPrivateHosts
 }
 
 func (s *SettingService) LoadForwardedClientIPSettings(ctx context.Context) error {

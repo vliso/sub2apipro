@@ -49,6 +49,7 @@ import VsveModelPlazaCatalog from '@/components/modelPlaza/VsveModelPlazaCatalog
 import { getModelPlaza, type ModelPlazaResponse } from '@/api/modelPlaza'
 import { useAuthModal } from '@/composables/useAuthModal'
 import { useAppStore, useAuthStore } from '@/stores'
+import { extractApiErrorStatus } from '@/utils/apiError'
 
 const route = useRoute()
 const { t } = useI18n()
@@ -68,7 +69,7 @@ onMounted(async () => {
   try {
     plazaData.value = await getModelPlaza()
   } catch (err: unknown) {
-    const status = (err as { response?: { status?: number } })?.response?.status
+    const status = extractApiErrorStatus(err)
     if (status === 401 || status === 403) {
       requiresLoginPrompt.value = true
     } else {

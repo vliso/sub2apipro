@@ -304,6 +304,10 @@ func newTestBackupServiceEphemeralKey(repo *mockSettingRepo) *BackupService {
 	return NewBackupService(repo, cfg, &plainEncryptor{}, factory, &mockDumper{})
 }
 
+func seededBackupStoreID() string {
+	return backupStoreID(&BackupS3Config{Bucket: "test-bucket"})
+}
+
 func seedS3Config(t *testing.T, repo *mockSettingRepo) {
 	t.Helper()
 	cfg := BackupS3Config{
@@ -602,6 +606,7 @@ func TestBackupService_StartBackup_SplitsCompressedArchive(t *testing.T) {
 	final, err := svc.GetBackupRecord(context.Background(), record.ID)
 	require.NoError(t, err)
 	require.Equal(t, "completed", final.Status)
+	require.Equal(t, seededBackupStoreID(), final.StoreID)
 	require.Greater(t, len(final.Parts), 1)
 	require.Empty(t, final.S3Key)
 }
@@ -849,9 +854,17 @@ func TestBackupService_CreateBackup_ConcurrentBlocked(t *testing.T) {
 // afterward. Manual backups (CreateBackup/StartBackup) are intentionally left
 // ungated and are covered by the other tests.
 func TestBackupService_RunScheduledBackup_LeaderElection(t *testing.T) {
+	const expr = "0 2 * * *"
+	seedSchedule := func(t *testing.T, repo *mockSettingRepo) {
+		t.Helper()
+		raw, err := json.Marshal(BackupScheduleConfig{Enabled: true, CronExpr: expr, RetainDays: 14})
+		require.NoError(t, err)
+		require.NoError(t, repo.Set(context.Background(), settingKeyBackupSchedule, string(raw)))
+	}
 	t.Run("non-leader skips", func(t *testing.T) {
 		repo := newMockSettingRepo()
 		seedS3Config(t, repo)
+		seedSchedule(t, repo)
 		store := newMockObjectStore()
 		svc := newTestBackupService(repo, &mockDumper{dumpData: []byte("data")}, store)
 
@@ -862,7 +875,7 @@ func TestBackupService_RunScheduledBackup_LeaderElection(t *testing.T) {
 		defer peerRelease()
 
 		svc.SetLeaderLock(cache, nil)
-		svc.runScheduledBackup()
+		svc.runScheduledBackup(expr)
 
 		store.mu.Lock()
 		require.Empty(t, store.objects, "non-leader must not upload a backup")
@@ -877,12 +890,13 @@ func TestBackupService_RunScheduledBackup_LeaderElection(t *testing.T) {
 	t.Run("leader runs and releases", func(t *testing.T) {
 		repo := newMockSettingRepo()
 		seedS3Config(t, repo)
+		seedSchedule(t, repo)
 		store := newMockObjectStore()
 		svc := newTestBackupService(repo, &mockDumper{dumpData: []byte("-- dump\n")}, store)
 
 		cache := &fakeLeaderLockCache{}
 		svc.SetLeaderLock(cache, nil)
-		svc.runScheduledBackup()
+		svc.runScheduledBackup(expr)
 
 		records, err := svc.ListBackups(context.Background())
 		require.NoError(t, err)
@@ -935,6 +949,7 @@ func TestBackupService_RestoreBackup_SplitParts(t *testing.T) {
 		})
 	}
 	record := &BackupRecord{
+		StoreID:   seededBackupStoreID(),
 		ID:        "split-1",
 		Status:    "completed",
 		Parts:     recordParts,
@@ -968,7 +983,7 @@ func TestBackupService_RestoreBackup_SplitPartsMissingPartDoesNotRestore(t *test
 		})
 	}
 	delete(store.objects, recordParts[1].S3Key)
-	record := &BackupRecord{ID: "split-missing", Status: "completed", Parts: recordParts}
+	record := &BackupRecord{StoreID: seededBackupStoreID(), ID: "split-missing", Status: "completed", Parts: recordParts}
 	require.NoError(t, svc.saveRecord(context.Background(), record))
 
 	require.Error(t, svc.RestoreBackup(context.Background(), record.ID))
@@ -1043,6 +1058,35 @@ func TestBackupService_RestoreBackup_NotCompleted(t *testing.T) {
 
 	err := svc.RestoreBackup(context.Background(), "fail-1")
 	require.Error(t, err)
+}
+
+func TestBackupService_DeleteRemoteRequiresStorageUntilRetry(t *testing.T) {
+	ctx := context.Background()
+	repo := newMockSettingRepo()
+	seedS3Config(t, repo)
+	store := newMockObjectStore()
+	svc := newTestBackupService(repo, &mockDumper{dumpData: []byte("test")}, store)
+	record, err := svc.CreateBackup(ctx, "manual", 1)
+	require.NoError(t, err)
+	_, err = svc.UpdateS3Config(ctx, BackupS3Config{})
+	require.NoError(t, err)
+
+	legacy := &BackupRecord{ID: "legacy", Status: "failed"}
+	require.NoError(t, svc.saveRecord(ctx, legacy))
+	require.NoError(t, svc.DeleteBackup(ctx, legacy.ID))
+	require.ErrorIs(t, svc.DeleteBackup(ctx, record.ID), ErrBackupS3NotConfigured)
+	record.ExpiresAt = time.Now().Add(-time.Hour).Format(time.RFC3339)
+	require.NoError(t, svc.saveRecord(ctx, record))
+	require.ErrorIs(t, svc.cleanupOldBackups(ctx, &BackupScheduleConfig{}), ErrBackupS3NotConfigured)
+	records, err := svc.ListBackups(ctx)
+	require.NoError(t, err)
+	require.Len(t, records, 1)
+	require.Equal(t, record.ID, records[0].ID)
+	require.NotEmpty(t, store.objects)
+
+	seedS3Config(t, repo)
+	require.NoError(t, svc.DeleteBackup(ctx, record.ID))
+	require.Empty(t, store.objects)
 }
 
 func TestBackupService_DeleteBackup(t *testing.T) {
@@ -1135,7 +1179,7 @@ func TestBackupService_DeleteBackup_SplitPartsFailureKeepsRecord(t *testing.T) {
 		store.objects[part.S3Key] = []byte("abc")
 	}
 	store.failDeleteKeys[parts[1].S3Key] = fmt.Errorf("delete failed")
-	record := &BackupRecord{ID: "split-delete", Status: "completed", Parts: parts}
+	record := &BackupRecord{StoreID: seededBackupStoreID(), ID: "split-delete", Status: "completed", Parts: parts}
 	require.NoError(t, svc.saveRecord(context.Background(), record))
 
 	err := svc.DeleteBackup(context.Background(), record.ID)
@@ -1165,7 +1209,7 @@ func TestBackupService_GetDownloadURL_SplitParts(t *testing.T) {
 		{Index: 2, S3Key: "backups/split/payload.part-000002", SizeBytes: 7},
 		{Index: 1, S3Key: "backups/split/payload.part-000001", SizeBytes: 5},
 	}
-	record := &BackupRecord{ID: "split-download", Status: "completed", Parts: parts}
+	record := &BackupRecord{StoreID: seededBackupStoreID(), ID: "split-download", Status: "completed", Parts: parts}
 	require.NoError(t, svc.saveRecord(context.Background(), record))
 
 	download, err := svc.GetBackupDownloadURL(context.Background(), record.ID)
@@ -1199,6 +1243,7 @@ func TestBackupService_CleanupOldBackups_SplitParts(t *testing.T) {
 	require.NoError(t, svc.saveRecord(context.Background(), &BackupRecord{
 		ID:        "old",
 		Status:    "completed",
+		StoreID:   seededBackupStoreID(),
 		StartedAt: now.Add(-2 * time.Hour).Format(time.RFC3339),
 		Parts:     parts,
 	}))
@@ -1509,6 +1554,7 @@ func TestBackupService_RecoverStaleRecords_CleansBackupObjects(t *testing.T) {
 		store.objects[part.S3Key] = []byte("abc")
 	}
 	require.NoError(t, svc.saveRecord(context.Background(), &BackupRecord{
+		StoreID:   seededBackupStoreID(),
 		ID:        "stale-parts",
 		Status:    "running",
 		Parts:     parts,
@@ -1537,6 +1583,7 @@ func TestBackupService_RecoverStaleRecords_PreservesKeysWhenCleanupFails(t *test
 	store.objects[part.S3Key] = []byte("abc")
 	store.failDeleteKeys[part.S3Key] = fmt.Errorf("delete failed")
 	require.NoError(t, svc.saveRecord(context.Background(), &BackupRecord{
+		StoreID:   seededBackupStoreID(),
 		ID:        "stale-cleanup-failed",
 		Status:    "running",
 		Parts:     []BackupPart{part},
@@ -1640,7 +1687,7 @@ func TestBackupService_StartRestore_SplitParts(t *testing.T) {
 			SHA256:    fmt.Sprintf("%x", sha256.Sum256(data)),
 		})
 	}
-	record := &BackupRecord{ID: "split-async", Status: "completed", Parts: recordParts}
+	record := &BackupRecord{StoreID: seededBackupStoreID(), ID: "split-async", Status: "completed", Parts: recordParts}
 	require.NoError(t, svc.saveRecord(context.Background(), record))
 
 	started, err := svc.StartRestore(context.Background(), record.ID)
@@ -1659,9 +1706,12 @@ func TestValidateS3Endpoint_BlocksMetadataAndInvalidTargets(t *testing.T) {
 	blocked := []string{
 		"http://169.254.169.254/latest/meta-data",
 		"https://169.254.170.2/v2/credentials",
+		"http://100.100.100.200/latest/meta-data",
 		"http://[fd00:ec2::254]/latest/meta-data",
+		"http://[::ffff:100.100.100.200]/latest/meta-data",
 		"http://metadata.google.internal/computeMetadata/v1/",
 		"http://0.0.0.0:9000",
+		"http://0.1.2.3:9000",
 		"file:///etc/passwd",
 		"https://user:pass@s3.example.com",
 	}
@@ -1711,4 +1761,127 @@ func TestBackupService_RestoreBackup_RejectsTamperedSingleFileSHA256(t *testing.
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "checksum mismatch")
 	require.Empty(t, dumper.restored, "tampered backup must never reach psql")
+}
+
+func TestBackupServiceStorageChangeProtectsOriginalBackup(t *testing.T) {
+	for _, partSize := range []int64{8, 1024} {
+		t.Run(fmt.Sprintf("part-size-%d", partSize), func(t *testing.T) {
+			ctx := t.Context()
+			repo := newMockSettingRepo()
+			seedS3Config(t, repo)
+			original, other := newMockObjectStore(), newMockObjectStore()
+			svc := newTestBackupService(repo, &mockDumper{dumpData: []byte("test data")}, original)
+			svc.partSizeBytes = partSize
+			svc.storeFactory = func(_ context.Context, cfg *BackupS3Config) (BackupObjectStore, error) {
+				if cfg.Bucket == "test-bucket" {
+					return original, nil
+				}
+				return other, nil
+			}
+			record, err := svc.CreateBackup(ctx, "manual", 1)
+			require.NoError(t, err)
+			require.NotEmpty(t, record.StoreID)
+			require.NotEmpty(t, original.objects)
+			for key := range original.objects {
+				other.objects[key] = []byte("unrelated data")
+			}
+			_, err = svc.UpdateS3Config(ctx, BackupS3Config{Bucket: "other", AccessKeyID: "test"})
+			require.NoError(t, err)
+			require.ErrorIs(t, svc.DeleteBackup(ctx, record.ID), ErrBackupStoreMismatch)
+			_, err = svc.GetBackupDownloadURL(ctx, record.ID)
+			require.ErrorIs(t, err, ErrBackupStoreMismatch)
+			require.ErrorIs(t, svc.RestoreBackup(ctx, record.ID), ErrBackupStoreMismatch)
+			_, err = svc.StartRestore(ctx, record.ID)
+			require.ErrorIs(t, err, ErrBackupStoreMismatch)
+			record.ExpiresAt = time.Now().Add(-time.Minute).Format(time.RFC3339)
+			require.NoError(t, svc.saveRecord(ctx, record))
+			require.ErrorIs(t, svc.cleanupOldBackups(ctx, &BackupScheduleConfig{}), ErrBackupStoreMismatch)
+			_, err = svc.GetBackupRecord(ctx, record.ID)
+			require.NoError(t, err)
+			require.Empty(t, other.deletedKeys)
+			require.Empty(t, original.deletedKeys)
+			_, err = svc.UpdateS3Config(ctx, BackupS3Config{Bucket: "test-bucket", Region: "auto", AccessKeyID: "rotated", SecretAccessKey: "rotated", Prefix: "another-prefix"})
+			require.NoError(t, err)
+			require.NoError(t, svc.DeleteBackup(ctx, record.ID))
+			require.Empty(t, original.objects)
+			require.NotEmpty(t, other.objects)
+		})
+	}
+}
+
+func TestBackupServiceLegacyStorageNeverAssumesCurrentBucket(t *testing.T) {
+	ctx := t.Context()
+	repo := newMockSettingRepo()
+	seedS3Config(t, repo)
+	store := newMockObjectStore()
+	dumper := &mockDumper{}
+	svc := newTestBackupService(repo, dumper, store)
+	record := &BackupRecord{ID: "legacy", Status: "completed", S3Key: "old.sql.gz"}
+	data := gzipBackupBytes(t, []byte("old backup"))
+	store.objects[record.S3Key] = data
+	require.NoError(t, svc.saveRecord(ctx, record))
+	require.ErrorIs(t, svc.DeleteBackup(ctx, record.ID), ErrBackupStoreUnknown)
+	_, err := svc.GetBackupDownloadURL(ctx, record.ID)
+	require.ErrorIs(t, err, ErrBackupStoreUnknown)
+	require.ErrorIs(t, svc.RestoreBackup(ctx, record.ID), ErrBackupStoreUnknown)
+	record.SHA256 = fmt.Sprintf("%x", sha256.Sum256(data))
+	require.NoError(t, svc.saveRecord(ctx, record))
+	_, err = svc.GetBackupDownloadURL(ctx, record.ID)
+	require.NoError(t, err)
+	require.NoError(t, svc.RestoreBackup(ctx, record.ID))
+	require.Equal(t, "old backup", string(dumper.restored))
+	store.objects[record.S3Key] = []byte("different backup")
+	_, err = svc.GetBackupDownloadURL(ctx, record.ID)
+	require.ErrorIs(t, err, ErrBackupStoreMismatch)
+	require.Error(t, svc.RestoreBackup(ctx, record.ID))
+	require.ErrorIs(t, svc.DeleteBackup(ctx, record.ID), ErrBackupStoreUnknown)
+	got, err := svc.GetBackupRecord(ctx, record.ID)
+	require.NoError(t, err)
+	require.Empty(t, got.StoreID)
+	require.Empty(t, store.deletedKeys)
+}
+
+func TestBackupStoreIDUsesOnlyDestination(t *testing.T) {
+	base := BackupS3Config{Bucket: "a", Endpoint: "https://EXAMPLE.test/path/", Region: "r1"}
+	rotated := BackupS3Config{Bucket: "a", Endpoint: "https://example.test/path", Region: "r1", Prefix: "next", AccessKeyID: "rotated", SecretAccessKey: "rotated"}
+	require.Equal(t, backupStoreID(&base), backupStoreID(&rotated))
+	rotated.Region = "r2"
+	require.NotEqual(t, backupStoreID(&base), backupStoreID(&rotated))
+	rotated.Region = "r1"
+	rotated.Endpoint = "https://example.test/PATH"
+	require.NotEqual(t, backupStoreID(&base), backupStoreID(&rotated))
+	require.Empty(t, backupStoreID(nil))
+}
+
+func TestBackupService_RestoreRequiresChecksumUnlessExplicitLegacyOverride(t *testing.T) {
+	ctx := t.Context()
+	repo := newMockSettingRepo()
+	seedS3Config(t, repo)
+	store := newMockObjectStore()
+	dumper := &mockDumper{}
+	svc := newTestBackupService(repo, dumper, store)
+
+	record := &BackupRecord{
+		ID:      "legacy-no-sha",
+		Status:  "completed",
+		Storage: "s3",
+		StoreID: seededBackupStoreID(),
+		S3Key:   "legacy-no-sha.sql.gz",
+	}
+	store.objects[record.S3Key] = gzipBackupBytes(t, []byte("-- legacy sql\n"))
+	require.NoError(t, svc.saveRecord(ctx, record))
+
+	err := svc.RestoreBackup(ctx, record.ID)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "SHA-256")
+
+	_, err = svc.StartRestore(ctx, record.ID)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "SHA-256")
+
+	started, err := svc.StartRestoreWithOptions(ctx, record.ID, BackupRestoreOptions{AllowUnverifiedLegacy: true})
+	require.NoError(t, err)
+	require.Equal(t, "running", started.RestoreStatus)
+	svc.wg.Wait()
+	require.Equal(t, "-- legacy sql\n", string(dumper.restored))
 }

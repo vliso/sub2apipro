@@ -12,6 +12,57 @@ vi.mock('vue-i18n', async () => {
 })
 
 describe('SupportedModelChip', () => {
+  const model = { name: 'openrouter/google/gemini-2.5-pro', platform: 'openai', pricing: null }
+
+  it('shows the product and routing platform separately, then closes on a second tap or outside press', async () => {
+    const wrapper = mount(SupportedModelChip, { attachTo: document.body, props: { model } })
+    try {
+      const trigger = wrapper.get('button')
+      expect(trigger.get('svg').attributes('data-brand')).toBe('gemini')
+      await trigger.trigger('pointerenter', { pointerType: 'touch' })
+      expect(trigger.attributes('aria-expanded')).toBe('false')
+      await trigger.trigger('click')
+      const panel = document.getElementById(trigger.attributes('aria-describedby'))!
+      expect(panel.querySelector('svg')?.getAttribute('data-brand')).toBe('gemini')
+      expect(panel.textContent).toContain('openai')
+      await trigger.trigger('click')
+      expect(panel.isConnected).toBe(false)
+      await trigger.trigger('click')
+      document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+      await nextTick()
+      expect(trigger.attributes('aria-expanded')).toBe('false')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('fits the visual viewport, scrolls with the keyboard and dismisses on Escape without moving focus', async () => {
+    const viewport = Object.assign(new EventTarget(), { width: 290, height: 160, offsetTop: 10, offsetLeft: 4 })
+    vi.stubGlobal('visualViewport', viewport)
+    const wrapper = mount(SupportedModelChip, { attachTo: document.body, props: { model } })
+    try {
+      const trigger = wrapper.get('button')
+      vi.spyOn(trigger.element, 'getBoundingClientRect').mockReturnValue(new DOMRect(212, 110, 75, 30))
+      trigger.element.focus()
+      await nextTick()
+      const panel = document.querySelector<HTMLElement>('[role="tooltip"]')!
+      Object.defineProperties(panel, { scrollHeight: { value: 420 }, clientHeight: { value: 88 } })
+      viewport.dispatchEvent(new Event('resize'))
+      expect(panel.style.left).toBe('12px')
+      expect(panel.style.width).toBe('274px')
+      expect(panel.style.maxHeight).toBe('88px')
+      await trigger.trigger('keydown', { key: 'PageDown' })
+      expect(panel.scrollTop).toBe(88)
+      await trigger.trigger('keydown', { key: 'Escape' })
+      expect(document.activeElement).toBe(trigger.element)
+      expect(trigger.attributes('aria-expanded')).toBe('false')
+      expect(panel.isConnected).toBe(false)
+    } finally {
+      wrapper.unmount()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it.each(['availableChannels.pricing', 'admin.availableChannels.pricing'])(
     'shows video prices per second using %s translations',
     async (pricingKeyPrefix) => {
@@ -40,7 +91,7 @@ describe('SupportedModelChip', () => {
         }
       })
       try {
-        await wrapper.find('[tabindex="0"]').trigger('mouseenter')
+        await wrapper.get('button').trigger('pointerenter', { pointerType: 'mouse' })
         await nextTick()
         const tooltip = document.body.querySelector('[role="tooltip"]')
         expect(tooltip?.textContent).toContain(`${pricingKeyPrefix}.billingModeVideo`)
@@ -100,7 +151,7 @@ describe('SupportedModelChip', () => {
       }
     })
 
-    await wrapper.find('[tabindex="0"]').trigger('mouseenter')
+    await wrapper.get('button').trigger('pointerenter', { pointerType: 'mouse' })
     await nextTick()
 
     expect(document.body.textContent).toContain('$20 / $75')

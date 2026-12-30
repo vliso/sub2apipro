@@ -1,6 +1,6 @@
 <template>
   <AppLayout>
-    <TablePageLayout>
+    <TablePageLayout class="channel-pricing-layout">
       <template #actions>
         <PricingHealthPanel ref="pricingHealthRef" @edit-channel="handleEditChannelById" />
       </template>
@@ -719,10 +719,12 @@ async function handleEditChannelById(channelId: number) {
     await openEditDialog(existing)
     return
   }
+  const version = ++dialogVersion
   try {
     const fetched = await adminAPI.channels.getById(channelId)
-    await openEditDialog(fetched)
+    if (version === dialogVersion) await openEditDialog(fetched)
   } catch (error: unknown) {
+    if (version !== dialogVersion) return
     appStore.showError(extractApiErrorMessage(error, t('admin.channels.loadError', 'Failed to load channels')))
   }
 }
@@ -835,6 +837,7 @@ const sortState = reactive({
 })
 
 // Dialog state
+let dialogVersion = 0
 const showDialog = ref(false)
 const editingChannel = ref<Channel | null>(null)
 const submitting = ref(false)
@@ -1433,24 +1436,27 @@ async function loadChannels() {
   }
 }
 
-async function loadGroups() {
+async function loadGroups(version: number): Promise<boolean> {
   groupsLoading.value = true
   try {
-    allGroups.value = await adminAPI.groups.getAll()
-  } catch (error) {
-    console.error('Error loading groups:', error)
+    const groups = await adminAPI.groups.getAll()
+    if (version !== dialogVersion || !Array.isArray(groups)) return false
+    allGroups.value = groups
+    return true
+  } catch {
+    return false
   } finally {
-    groupsLoading.value = false
+    if (version === dialogVersion) groupsLoading.value = false
   }
 }
 
 async function loadAllChannelsForConflict() {
   try {
     const response = await adminAPI.channels.list(1, 1000)
-    allChannelsForConflict.value = response.items || []
-  } catch (error) {
+    return response.items || []
+  } catch {
     // Fallback to current page data
-    allChannelsForConflict.value = channels.value
+    return channels.value
   }
 }
 
@@ -1497,15 +1503,34 @@ function resetForm() {
   ruleAccountNameCache.value = {}
 }
 
-async function openCreateDialog() {
-  editingChannel.value = null
-  resetForm()
-  await Promise.all([loadGroups(), loadAllChannelsForConflict()])
-  showDialog.value = true
+function openCreateDialog() {
+  return openChannelDialog(null)
 }
 
-async function openEditDialog(channel: Channel) {
+function openEditDialog(channel: Channel) {
+  return openChannelDialog(channel)
+}
+
+async function openChannelDialog(channel: Channel | null) {
+  const version = ++dialogVersion
+  const [loaded, conflicts] = await Promise.all([loadGroups(version), loadAllChannelsForConflict()])
+  if (version !== dialogVersion) return
+
+  // Never turn a failed or partial lookup into an explicit group removal.
+  const sections = loaded && channel ? apiToForm(channel) : []
+  const mappedIds = new Set(sections.flatMap(section => section.group_ids))
+  if (!loaded || channel?.group_ids?.some(id => !mappedIds.has(id))) {
+    appStore.showError(t('admin.users.failedToLoadGroups'))
+    return
+  }
+
+  resetForm()
+  allChannelsForConflict.value = conflicts
   editingChannel.value = channel
+  if (!channel) {
+    showDialog.value = true
+    return
+  }
   form.name = channel.name
   form.description = channel.description || ''
   form.status = channel.status
@@ -1513,17 +1538,14 @@ async function openEditDialog(channel: Channel) {
   form.expose_response_model = channel.features_config?.expose_response_model === true
   form.billing_model_source = channel.billing_model_source || 'channel_mapped'
   form.apply_pricing_to_account_stats = channel.apply_pricing_to_account_stats || false
-  // Must load groups first so apiToForm can map groupID → platform
-  await Promise.all([loadGroups(), loadAllChannelsForConflict()])
-  form.platforms = apiToForm(channel)
+  form.platforms = sections
 
   // Distribute channel-level rules into per-platform sections
   distributeRulesToPlatforms(channel.account_stats_pricing_rules || [])
 
   // Populate ruleAccountNameCache for existing rule accounts
-  await populateRuleAccountNameCache()
-
-  showDialog.value = true
+  await populateRuleAccountNameCache(version)
+  if (version === dialogVersion) showDialog.value = true
 }
 
 /** Distribute flat channel-level rules into the matching platform section based on group_ids */
@@ -1578,7 +1600,7 @@ function distributeRulesToPlatforms(apiRules: AccountStatsPricingRule[]) {
 }
 
 /** Populate ruleAccountNameCache by fetching account details for all account_ids in rules */
-async function populateRuleAccountNameCache() {
+async function populateRuleAccountNameCache(version: number) {
   const allAccountIds = new Set<number>()
   for (const section of form.platforms) {
     for (const rule of section.account_stats_pricing_rules) {
@@ -1594,6 +1616,7 @@ async function populateRuleAccountNameCache() {
   const results = await Promise.allSettled(
     ids.map(id => adminAPI.accounts.getById(id))
   )
+  if (version !== dialogVersion) return
   for (let i = 0; i < ids.length; i++) {
     const result = results[i]
     if (result.status === 'fulfilled') {
@@ -1604,6 +1627,8 @@ async function populateRuleAccountNameCache() {
 }
 
 function closeDialog() {
+  dialogVersion++
+  submitting.value = false
   showDialog.value = false
   editingChannel.value = null
   resetForm()
@@ -1735,6 +1760,7 @@ async function handleSubmit() {
 
   const { group_ids, model_pricing, model_mapping, features_config } = formToAPI()
 
+  const version = dialogVersion
   submitting.value = true
   try {
     if (editingChannel.value) {
@@ -1752,7 +1778,7 @@ async function handleSubmit() {
         account_stats_pricing_rules: accountStatsRulesToAPI()
       }
       await adminAPI.channels.update(editingChannel.value.id, req)
-      appStore.showSuccess(t('admin.channels.updateSuccess', 'Channel updated'))
+      if (version === dialogVersion) appStore.showSuccess(t('admin.channels.updateSuccess', 'Channel updated'))
     } else {
       const req: CreateChannelRequest = {
         name: form.name.trim(),
@@ -1767,17 +1793,18 @@ async function handleSubmit() {
         account_stats_pricing_rules: accountStatsRulesToAPI()
       }
       await adminAPI.channels.create(req)
-      appStore.showSuccess(t('admin.channels.createSuccess', 'Channel created'))
+      if (version === dialogVersion) appStore.showSuccess(t('admin.channels.createSuccess', 'Channel created'))
     }
-    closeDialog()
+    if (version === dialogVersion) closeDialog()
     loadChannels()
     pricingHealthRef.value?.loadHealth()
   } catch (error: unknown) {
+    if (version !== dialogVersion) return
     appStore.showError(extractApiErrorMessage(error, editingChannel.value
       ? t('admin.channels.updateError', 'Failed to update channel')
       : t('admin.channels.createError', 'Failed to create channel')))
   } finally {
-    submitting.value = false
+    if (version === dialogVersion) submitting.value = false
   }
 }
 
@@ -1822,12 +1849,13 @@ async function confirmDelete() {
 // ── Lifecycle ──
 onMounted(() => {
   loadChannels()
-  loadGroups()
+  void loadGroups(dialogVersion)
   loadWebSearchGlobalState()
   document.addEventListener('click', handleRuleAccountClickOutside)
 })
 
 onUnmounted(() => {
+  dialogVersion++
   channelListState.save({
     search: searchQuery.value,
     status: filters.status,
@@ -1847,6 +1875,13 @@ const { canDrag, orderColumn, reorder } = useDisplayOrder(
 </script>
 
 <style scoped>
+/* Keep the rows reachable when the pricing panel and filters wrap in landscape. */
+@media (min-width: 768px) {
+  .channel-pricing-layout :deep(.layout-section-scrollable) {
+    min-height: 14rem;
+  }
+}
+
 .channel-dialog-body {
   display: flex;
   flex-direction: column;

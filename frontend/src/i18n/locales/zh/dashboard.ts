@@ -1008,6 +1008,8 @@ export default {
       name: 'Passkey 名称',
       namePlaceholder: '例如：MacBook 触控 ID',
       passwordPlaceholder: '输入当前登录密码以确认',
+      totpCode: '两步验证码',
+      totpPlaceholder: '输入 6 位动态验证码',
       empty: '尚未添加任何 Passkey。',
       synced: '已同步',
       createdAt: '创建于 {date}',

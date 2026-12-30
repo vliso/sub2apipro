@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -55,6 +56,8 @@ const (
 var (
 	ErrBackupS3NotConfigured    = infraerrors.BadRequest("BACKUP_S3_NOT_CONFIGURED", "backup S3 storage is not configured")
 	ErrBackupS3ConfigIncomplete = infraerrors.BadRequest("BACKUP_S3_CONFIG_INCOMPLETE", "backup S3 settings are incomplete")
+	ErrBackupStoreMismatch      = infraerrors.Conflict("BACKUP_STORE_MISMATCH", "switch back to the original storage endpoint, region and bucket")
+	ErrBackupStoreUnknown       = infraerrors.Conflict("BACKUP_STORE_UNKNOWN", "legacy backup storage is unknown; verify the original storage manually")
 	ErrBackupNotFound           = infraerrors.NotFound("BACKUP_NOT_FOUND", "backup record not found")
 	ErrBackupInProgress         = infraerrors.Conflict("BACKUP_IN_PROGRESS", "a backup is already in progress")
 	ErrRestoreInProgress        = infraerrors.Conflict("RESTORE_IN_PROGRESS", "a restore is already in progress")
@@ -130,6 +133,7 @@ type BackupRecord struct {
 	Status           string                `json:"status"`      // pending, running, completed, failed
 	BackupType       string                `json:"backup_type"` // postgres
 	Storage          string                `json:"storage,omitempty"`
+	StoreID          string                `json:"store_id,omitempty"`
 	LocalKey         string                `json:"local_key,omitempty"`
 	FileName         string                `json:"file_name"`
 	S3Key            string                `json:"s3_key"`
@@ -189,6 +193,7 @@ type BackupService struct {
 	cronMu      sync.Mutex
 	cronSched   *cron.Cron
 	cronEntryID cron.EntryID
+	cronExpr    string
 
 	// lockCache/db elect a single leader for the scheduled backup across
 	// instances; instanceID identifies this process as the lock owner. Injected
@@ -244,23 +249,32 @@ func (s *BackupService) Start() {
 	// A recently interrupted job may still belong to a live peer. Revisit it
 	// after the maximum execution window rather than deleting it at startup.
 	_, _ = s.cronSched.AddFunc("@every 5m", s.recoverStaleRecords)
+	// Pick up changes made through another instance, including re-enabling
+	// a disabled schedule. Every firing also checks the shared configuration.
+	_, _ = s.cronSched.AddFunc("@every 30s", s.refreshCronSchedule)
 	s.cronSched.Start()
 
 	// 清理重启后孤立的 running 记录
 	s.recoverStaleRecords()
 
-	// 加载已有的定时配置
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	s.refreshCronSchedule()
+}
+
+func (s *BackupService) refreshCronSchedule() {
+	s.cronMu.Lock()
+	defer s.cronMu.Unlock()
+	if s.shuttingDown.Load() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(s.bgCtx, 10*time.Second)
 	defer cancel()
 	schedule, err := s.GetSchedule(ctx)
 	if err != nil {
 		logger.LegacyPrintf("service.backup", "[Backup] 加载定时备份配置失败: %v", err)
 		return
 	}
-	if schedule.Enabled && schedule.CronExpr != "" {
-		if err := s.applyCronSchedule(schedule); err != nil {
-			logger.LegacyPrintf("service.backup", "[Backup] 应用定时备份配置失败: %v", err)
-		}
+	if err := s.applyCronScheduleLocked(schedule); err != nil {
+		logger.LegacyPrintf("service.backup", "[Backup] 应用定时备份配置失败: %v", err)
 	}
 }
 
@@ -489,12 +503,6 @@ func (s *BackupService) UpdateS3Config(ctx context.Context, cfg BackupS3Config) 
 }
 
 func (s *BackupService) TestS3Connection(ctx context.Context, cfg BackupS3Config) error {
-	if cfg.Endpoint != "" {
-		if err := ValidateS3Endpoint(ctx, cfg.Endpoint); err != nil {
-			return infraerrors.BadRequest("INVALID_S3_ENDPOINT", err.Error())
-		}
-	}
-
 	// 如果没提供 secret，仅允许在 endpoint 未变更时复用已保存密钥，防止把旧凭证导向外部探测端点
 	if cfg.SecretAccessKey == "" {
 		old, err := s.loadS3Config(ctx)
@@ -506,6 +514,12 @@ func (s *BackupService) TestS3Connection(ctx context.Context, cfg BackupS3Config
 				return infraerrors.BadRequest("S3_SECRET_REQUIRED_ON_ENDPOINT_CHANGE", "secret_access_key is required when changing S3 endpoint")
 			}
 			cfg.SecretAccessKey = old.SecretAccessKey
+		}
+	}
+
+	if cfg.Endpoint != "" {
+		if err := ValidateS3Endpoint(ctx, cfg.Endpoint); err != nil {
+			return infraerrors.BadRequest("INVALID_S3_ENDPOINT", err.Error())
 		}
 	}
 
@@ -556,18 +570,23 @@ func ValidateS3Endpoint(ctx context.Context, raw string) error {
 		return fmt.Errorf("S3 endpoint host is not allowed: %s", host)
 	}
 	if ip := net.ParseIP(host); ip != nil {
-		if isBlockedS3MetadataIP(ip) {
+		if IsBlockedS3MetadataIP(ip) {
 			return fmt.Errorf("S3 endpoint IP is not allowed: %s", ip.String())
 		}
 		return nil
 	}
 	resolveCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	if ips, lookupErr := net.DefaultResolver.LookupIP(resolveCtx, "ip", host); lookupErr == nil {
-		for _, ip := range ips {
-			if isBlockedS3MetadataIP(ip) {
-				return fmt.Errorf("S3 endpoint resolved to blocked IP: %s", ip.String())
-			}
+	ips, lookupErr := net.DefaultResolver.LookupIP(resolveCtx, "ip", host)
+	if lookupErr != nil {
+		return fmt.Errorf("resolve S3 endpoint host %s: %w", host, lookupErr)
+	}
+	if len(ips) == 0 {
+		return fmt.Errorf("S3 endpoint host resolved to no IP: %s", host)
+	}
+	for _, ip := range ips {
+		if IsBlockedS3MetadataIP(ip) {
+			return fmt.Errorf("S3 endpoint resolved to blocked IP: %s", ip.String())
 		}
 	}
 	return nil
@@ -582,16 +601,30 @@ func isBlockedS3MetadataHost(host string) bool {
 	}
 }
 
-func isBlockedS3MetadataIP(ip net.IP) bool {
+var blockedS3MetadataPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"), // CGNAT / Alibaba Cloud IMDS (100.100.100.200)
+	netip.MustParsePrefix("fd00:ec2::/32"), // AWS EC2 IPv6 IMDS
+}
+
+// IsBlockedS3MetadataIP checks whether an IP targets cloud metadata, link-local,
+// CGNAT, unspecified, or multicast ranges (including IPv4-mapped IPv6 forms).
+func IsBlockedS3MetadataIP(ip net.IP) bool {
 	if ip == nil {
 		return true
 	}
-	if ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast() {
+	addr, ok := netip.AddrFromSlice(ip)
+	if !ok {
 		return true
 	}
-	// AWS EC2 IPv6 IMDS endpoint fd00:ec2::254
-	if strings.EqualFold(ip.String(), "fd00:ec2::254") {
+	addr = addr.Unmap()
+	if addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsUnspecified() || addr.IsMulticast() {
 		return true
+	}
+	for _, pfx := range blockedS3MetadataPrefixes {
+		if pfx.Contains(addr) {
+			return true
+		}
 	}
 	return false
 }
@@ -632,58 +665,52 @@ func (s *BackupService) UpdateSchedule(ctx context.Context, cfg BackupScheduleCo
 	if err != nil {
 		return nil, fmt.Errorf("marshal schedule config: %w", err)
 	}
+	s.cronMu.Lock()
+	defer s.cronMu.Unlock()
 	if err := s.settingRepo.Set(ctx, settingKeyBackupSchedule, string(data)); err != nil {
 		return nil, fmt.Errorf("save schedule config: %w", err)
 	}
 
 	// 应用或停止定时任务
-	if cfg.Enabled {
-		if err := s.applyCronSchedule(&cfg); err != nil {
-			return nil, err
-		}
-	} else {
-		s.removeCronSchedule()
+	if err := s.applyCronScheduleLocked(&cfg); err != nil {
+		return nil, err
 	}
 
 	return &cfg, nil
 }
 
-func (s *BackupService) applyCronSchedule(cfg *BackupScheduleConfig) error {
-	s.cronMu.Lock()
-	defer s.cronMu.Unlock()
-
+func (s *BackupService) applyCronScheduleLocked(cfg *BackupScheduleConfig) error {
+	expr := cfg.CronExpr
+	if !cfg.Enabled {
+		expr = ""
+	}
+	if expr == s.cronExpr {
+		return nil
+	}
 	if s.cronSched == nil {
 		return fmt.Errorf("cron scheduler not initialized")
 	}
-
-	// 移除旧任务
+	var entryID cron.EntryID
+	if expr != "" {
+		id, err := s.cronSched.AddFunc(expr, func() {
+			s.runScheduledBackup(expr)
+		})
+		if err != nil {
+			return infraerrors.BadRequest("INVALID_CRON", fmt.Sprintf("failed to schedule: %v", err))
+		}
+		entryID = id
+		logger.LegacyPrintf("service.backup", "[Backup] 定时备份已启用: %s", expr)
+	} else {
+		logger.LegacyPrintf("service.backup", "[Backup] 定时备份已停用")
+	}
 	if s.cronEntryID != 0 {
 		s.cronSched.Remove(s.cronEntryID)
-		s.cronEntryID = 0
 	}
-
-	entryID, err := s.cronSched.AddFunc(cfg.CronExpr, func() {
-		s.runScheduledBackup()
-	})
-	if err != nil {
-		return infraerrors.BadRequest("INVALID_CRON", fmt.Sprintf("failed to schedule: %v", err))
-	}
-	s.cronEntryID = entryID
-	logger.LegacyPrintf("service.backup", "[Backup] 定时备份已启用: %s", cfg.CronExpr)
+	s.cronEntryID, s.cronExpr = entryID, expr
 	return nil
 }
 
-func (s *BackupService) removeCronSchedule() {
-	s.cronMu.Lock()
-	defer s.cronMu.Unlock()
-	if s.cronSched != nil && s.cronEntryID != 0 {
-		s.cronSched.Remove(s.cronEntryID)
-		s.cronEntryID = 0
-		logger.LegacyPrintf("service.backup", "[Backup] 定时备份已停用")
-	}
-}
-
-func (s *BackupService) runScheduledBackup() {
+func (s *BackupService) runScheduledBackup(expr string) {
 	s.wg.Add(1)
 	defer s.wg.Done()
 
@@ -706,10 +733,10 @@ func (s *BackupService) runScheduledBackup() {
 		logger.LegacyPrintf("service.backup", "[Backup] 加载备份配置失败: %v", err)
 		return
 	}
-	expireDays := 14 // 默认14天过期
-	if schedule != nil {
-		expireDays = schedule.RetainDays
+	if !schedule.Enabled || schedule.CronExpr != expr || expr == "" {
+		return
 	}
+	expireDays := schedule.RetainDays
 
 	logger.LegacyPrintf("service.backup", "[Backup] 开始执行定时备份, 过期天数: %d", expireDays)
 	record, err := s.createBackup(ctx, "scheduled", expireDays, schedule)
@@ -724,9 +751,6 @@ func (s *BackupService) runScheduledBackup() {
 	logger.LegacyPrintf("service.backup", "[Backup] 定时备份完成: id=%s size=%d", record.ID, record.SizeBytes)
 
 	// 清理过期备份（复用已加载的 schedule）
-	if schedule == nil {
-		return
-	}
 	if err := s.cleanupOldBackups(ctx, schedule); err != nil {
 		logger.LegacyPrintf("service.backup", "[Backup] 清理过期备份失败: %v", err)
 	}
@@ -790,6 +814,7 @@ func (s *BackupService) createBackup(ctx context.Context, triggeredBy string, ex
 		Storage:     storage,
 		FileName:    fileName,
 		S3Key:       s3Key,
+		StoreID:     backupStoreID(s3Cfg),
 		TriggeredBy: triggeredBy,
 		StartedAt:   now.Format(time.RFC3339),
 		ExpiresAt:   expiresAt,
@@ -886,6 +911,7 @@ func (s *BackupService) StartBackup(ctx context.Context, triggeredBy string, exp
 		Storage:     storage,
 		FileName:    fileName,
 		S3Key:       s3Key,
+		StoreID:     backupStoreID(s3Cfg),
 		TriggeredBy: triggeredBy,
 		StartedAt:   now.Format(time.RFC3339),
 		ExpiresAt:   expiresAt,
@@ -1224,8 +1250,42 @@ func (s *BackupService) buildBackupPartKey(root string, index int) string {
 	return fmt.Sprintf("%s/payload.part-%06d", strings.TrimRight(root, "/"), index)
 }
 
-// RestoreBackup 从 S3 下载备份并流式恢复到数据库
+// BackupRestoreOptions 控制备份恢复的安全校验行为。
+type BackupRestoreOptions struct {
+	// AllowUnverifiedLegacy 允许恢复缺少 SHA-256 完整性校验摘要的历史旧备份。
+	// 默认为 false，须由管理员显式破窗确认后方可开启。
+	AllowUnverifiedLegacy bool
+}
+
+func hasVerifiedBackupChecksum(record *BackupRecord) bool {
+	if record == nil {
+		return false
+	}
+	if strings.TrimSpace(record.SHA256) != "" {
+		return true
+	}
+	if len(record.Parts) == 0 {
+		return false
+	}
+	for _, part := range record.Parts {
+		if strings.TrimSpace(part.SHA256) == "" {
+			return false
+		}
+	}
+	return true
+}
+
+// RestoreBackup 同步从指定备份恢复数据库（默认要求具备 SHA-256 完整性校验）。
 func (s *BackupService) RestoreBackup(ctx context.Context, backupID string) error {
+	return s.RestoreBackupWithOptions(ctx, backupID, BackupRestoreOptions{})
+}
+
+// RestoreBackupWithOptions 同步从指定备份恢复数据库。
+func (s *BackupService) RestoreBackupWithOptions(ctx context.Context, backupID string, opts BackupRestoreOptions) error {
+	if s.shuttingDown.Load() {
+		return infraerrors.ServiceUnavailable("SERVER_SHUTTING_DOWN", "server is shutting down")
+	}
+
 	s.opMu.Lock()
 	if s.restoring {
 		s.opMu.Unlock()
@@ -1251,6 +1311,9 @@ func (s *BackupService) RestoreBackup(ctx context.Context, backupID string) erro
 		return infraerrors.BadRequest("BACKUP_NOT_COMPLETED", "can only restore from a completed backup")
 	}
 	if record.Storage == "local" {
+		if !hasVerifiedBackupChecksum(record) && !opts.AllowUnverifiedLegacy {
+			return infraerrors.BadRequest("BACKUP_CHECKSUM_REQUIRED", "backup record is missing SHA-256 checksum; explicitly confirm legacy unverified restore to proceed")
+		}
 		path, err := localBackupPath(record)
 		if err != nil {
 			if record.LocalKey != "" {
@@ -1264,13 +1327,12 @@ func (s *BackupService) RestoreBackup(ctx context.Context, backupID string) erro
 		return s.restoreArchive(ctx, path, record.SHA256)
 	}
 
-	s3Cfg, err := s.loadS3Config(ctx)
-	if err != nil {
-		return err
-	}
-	objectStore, err := s.getOrCreateStore(ctx, s3Cfg)
+	objectStore, err := s.storeForBackup(ctx, record)
 	if err != nil {
 		return fmt.Errorf("init object store: %w", err)
+	}
+	if !hasVerifiedBackupChecksum(record) && !opts.AllowUnverifiedLegacy {
+		return infraerrors.BadRequest("BACKUP_CHECKSUM_REQUIRED", "backup record is missing SHA-256 checksum; explicitly confirm legacy unverified restore to proceed")
 	}
 
 	if len(record.Parts) > 0 {
@@ -1313,8 +1375,13 @@ func (s *BackupService) RestoreBackup(ctx context.Context, backupID string) erro
 	return nil
 }
 
-// StartRestore 异步恢复备份，立即返回
+// StartRestore 异步恢复备份，立即返回（默认要求具备 SHA-256 完整性校验）。
 func (s *BackupService) StartRestore(ctx context.Context, backupID string) (*BackupRecord, error) {
+	return s.StartRestoreWithOptions(ctx, backupID, BackupRestoreOptions{})
+}
+
+// StartRestoreWithOptions 异步恢复备份，立即返回。
+func (s *BackupService) StartRestoreWithOptions(ctx context.Context, backupID string, opts BackupRestoreOptions) (*BackupRecord, error) {
 	if s.shuttingDown.Load() {
 		return nil, infraerrors.ServiceUnavailable("SERVER_SHUTTING_DOWN", "server is shutting down")
 	}
@@ -1351,19 +1418,18 @@ func (s *BackupService) StartRestore(ctx context.Context, backupID string) (*Bac
 
 	var objectStore BackupObjectStore
 	if record.Storage != "local" {
-		s3Cfg, err := s.loadS3Config(ctx)
-		if err != nil {
-			return nil, err
-		}
-		objectStore, err = s.getOrCreateStore(ctx, s3Cfg)
+		objectStore, err = s.storeForBackup(ctx, record)
 		if err != nil {
 			return nil, fmt.Errorf("init object store: %w", err)
 		}
 	}
+	if !hasVerifiedBackupChecksum(record) && !opts.AllowUnverifiedLegacy {
+		return nil, infraerrors.BadRequest("BACKUP_CHECKSUM_REQUIRED", "backup record is missing SHA-256 checksum; explicitly confirm legacy unverified restore to proceed")
+	}
 
 	// Re-read and reserve under the same lock used by cleanup/deletion. A prior
 	// read above may have become stale while S3 configuration was being loaded.
-	record, err = s.beginBackupRestore(ctx, backupID)
+	record, err = s.beginBackupRestore(ctx, record)
 	if err != nil {
 		return nil, err
 	}
@@ -1733,13 +1799,16 @@ func (s *BackupService) GetBackupDownloadURL(ctx context.Context, backupID strin
 		return download, nil
 	}
 
-	s3Cfg, err := s.loadS3Config(ctx)
+	objectStore, err := s.storeForBackup(ctx, record)
 	if err != nil {
 		return download, err
 	}
-	objectStore, err := s.getOrCreateStore(ctx, s3Cfg)
-	if err != nil {
-		return download, err
+	// Legacy archives have no storage identity. Verify content before issuing
+	// links, without treating a matching copy as proof of the original bucket.
+	if record.StoreID == "" {
+		if err := verifyLegacyBackup(ctx, objectStore, record); err != nil {
+			return download, err
+		}
 	}
 
 	if len(record.Parts) > 0 {
@@ -1800,6 +1869,63 @@ func (s *BackupService) loadS3Config(ctx context.Context) (*BackupS3Config, erro
 		}
 	}
 	return &cfg, nil
+}
+
+// Object keys already include the prefix. Access keys may rotate without
+// changing the physical destination. Never persist credentials in a record.
+func backupStoreID(cfg *BackupS3Config) string {
+	if cfg == nil {
+		return ""
+	}
+	endpoint := normalizeS3Endpoint(cfg.Endpoint)
+	if u, err := url.Parse(endpoint); err == nil {
+		u.Host = strings.ToLower(u.Host)
+		endpoint = u.String()
+	}
+	region := cfg.Region
+	if region == "" {
+		region = "auto" // Match the default in repository.newS3Client.
+	}
+	identity, _ := json.Marshal([3]string{endpoint, region, cfg.Bucket})
+	return fmt.Sprintf("%x", sha256.Sum256(identity))
+}
+
+// Unknown destinations may only be read with a matching archive checksum.
+// Restore verifies this checksum before passing bytes to the database.
+func (s *BackupService) storeForBackup(ctx context.Context, record *BackupRecord) (BackupObjectStore, error) {
+	cfg, err := s.loadS3Config(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if cfg == nil || !cfg.IsConfigured() {
+		return nil, ErrBackupS3NotConfigured
+	}
+	if record.StoreID == "" {
+		if record.SHA256 == "" {
+			return nil, ErrBackupStoreUnknown
+		}
+	} else if record.StoreID != backupStoreID(cfg) {
+		return nil, ErrBackupStoreMismatch
+	}
+	return s.getOrCreateStore(ctx, cfg)
+}
+
+func verifyLegacyBackup(ctx context.Context, store BackupObjectStore, record *BackupRecord) error {
+	sum := sha256.New()
+	for _, key := range backupObjectKeys(record) {
+		body, err := store.Download(ctx, key)
+		if err != nil {
+			return fmt.Errorf("read legacy backup: %w", err)
+		}
+		_, copyErr := io.Copy(sum, body)
+		if err := errors.Join(copyErr, body.Close()); err != nil {
+			return err
+		}
+	}
+	if !strings.EqualFold(record.SHA256, hex.EncodeToString(sum.Sum(nil))) {
+		return ErrBackupStoreMismatch
+	}
+	return nil
 }
 
 func (s *BackupService) getOrCreateStore(ctx context.Context, cfg *BackupS3Config) (BackupObjectStore, error) {
@@ -1995,28 +2121,26 @@ func (s *BackupService) cleanupOldBackups(ctx context.Context, schedule *BackupS
 				shouldDelete = archiveCount > r.MonthlyArchive.RetainCount
 			}
 		} else {
-			ordinaryCount++
-
 			// Explicit expiration is authoritative for manual backups and for
 			// records created before the retention policy was changed.
 			if r.ExpiresAt != "" {
 				expiresAt, err := time.Parse(time.RFC3339, r.ExpiresAt)
-				if err == nil && now.After(expiresAt) {
+				if err == nil && !now.Before(expiresAt) {
 					shouldDelete = true
 				}
-			}
-
-			// 按保留份数清理
-			if schedule.RetainCount > 0 && ordinaryCount > schedule.RetainCount {
-				shouldDelete = true
 			}
 
 			// 按保留天数清理
 			if schedule.RetainDays > 0 && r.StartedAt != "" {
 				startedAt, err := time.Parse(time.RFC3339, r.StartedAt)
-				if err == nil && time.Now().After(startedAt.AddDate(0, 0, schedule.RetainDays)) {
+				if err == nil && !now.Before(startedAt.AddDate(0, 0, schedule.RetainDays)) {
 					shouldDelete = true
 				}
+			}
+			// 已过期的记录不占用有效备份的保留名额。
+			if !shouldDelete && schedule.RetainCount > 0 {
+				ordinaryCount++
+				shouldDelete = ordinaryCount > schedule.RetainCount
 			}
 		}
 
@@ -2101,15 +2225,10 @@ func (s *BackupService) deleteBackupObjects(ctx context.Context, record *BackupR
 	if len(backupObjectKeys(record)) == 0 {
 		return nil
 	}
-	s3Cfg, err := s.loadS3Config(ctx)
-	if err != nil {
-		return err
+	if record.StoreID == "" {
+		return ErrBackupStoreUnknown
 	}
-	if s3Cfg == nil || !s3Cfg.IsConfigured() {
-		// 兼容没有配置对象存储的旧记录：记录仍可被删除。
-		return nil
-	}
-	objectStore, err := s.getOrCreateStore(ctx, s3Cfg)
+	objectStore, err := s.storeForBackup(ctx, record)
 	if err != nil {
 		return err
 	}

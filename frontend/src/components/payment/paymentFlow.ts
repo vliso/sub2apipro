@@ -265,19 +265,68 @@ export function writePaymentRecoverySnapshot(
   snapshot: PaymentRecoverySnapshot,
   key = PAYMENT_RECOVERY_STORAGE_KEY,
 ): void {
-  storage.setItem(key, JSON.stringify(snapshot))
+  try {
+    storage.setItem(key, JSON.stringify(snapshot))
+  } catch {
+    // Ignore storage quota or restricted-mode errors (private browsing / sandboxed iframes).
+  }
 }
 
 export function clearPaymentRecoverySnapshot(
   storage: Pick<Storage, 'removeItem'>,
   key = PAYMENT_RECOVERY_STORAGE_KEY,
 ): void {
-  storage.removeItem(key)
+  try {
+    storage.removeItem(key)
+  } catch {
+    // Ignore restricted-mode storage errors.
+  }
+}
+
+export interface ReadPaymentRecoveryOptions {
+  now?: number
+  resumeToken?: string
+  allowExpired?: boolean
+}
+
+export function safeReadPaymentRecoverySnapshot(
+  options: ReadPaymentRecoveryOptions = {},
+  key = PAYMENT_RECOVERY_STORAGE_KEY,
+): PaymentRecoverySnapshot | null {
+  if (typeof window === 'undefined') return null
+  try {
+    return readPaymentRecoverySnapshot(window.localStorage.getItem(key), options)
+  } catch {
+    return null
+  }
+}
+
+export function safeWritePaymentRecoverySnapshot(
+  snapshot: PaymentRecoverySnapshot,
+  key = PAYMENT_RECOVERY_STORAGE_KEY,
+): void {
+  if (typeof window === 'undefined') return
+  try {
+    writePaymentRecoverySnapshot(window.localStorage, snapshot, key)
+  } catch {
+    // Ignore restricted-mode storage errors when accessing window.localStorage itself throws.
+  }
+}
+
+export function safeClearPaymentRecoverySnapshot(
+  key = PAYMENT_RECOVERY_STORAGE_KEY,
+): void {
+  if (typeof window === 'undefined') return
+  try {
+    clearPaymentRecoverySnapshot(window.localStorage, key)
+  } catch {
+    // Ignore restricted-mode storage errors when accessing window.localStorage itself throws.
+  }
 }
 
 export function readPaymentRecoverySnapshot(
   raw: string | null | undefined,
-  options: { now?: number; resumeToken?: string } = {},
+  options: ReadPaymentRecoveryOptions = {},
 ): PaymentRecoverySnapshot | null {
   if (!raw) return null
 
@@ -307,7 +356,7 @@ export function readPaymentRecoverySnapshot(
 
     const now = options.now ?? Date.now()
     const expiresAt = Date.parse(parsed.expiresAt)
-    if (Number.isFinite(expiresAt) && expiresAt <= now) {
+    if (!options.allowExpired && Number.isFinite(expiresAt) && expiresAt <= now) {
       return null
     }
     if (options.resumeToken && parsed.resumeToken !== options.resumeToken) {

@@ -118,9 +118,9 @@ func (s *BillingAdmissionService) EvaluateTokenAdmission(ctx context.Context, in
 		}
 	}
 
-	// 非 Token 模式（按次 / 图片 / 视频）校验有效正单价或分层（拒收 NaN/Inf/<=0/空价分层）
+	// 非 Token 模式（按次 / 图片 / 视频）校验有效非负单价或分层（兼容 commit 3e243aeda 的显式 $0 免费分层，仍拒收 NaN/Inf/<0/空价分层）
 	if resolved != nil && (resolved.Mode == BillingModePerRequest || resolved.Mode == BillingModeImage || resolved.Mode == BillingModeVideo) {
-		if hasValidRequestModePricing(resolved) {
+		if hasValidRequestModePricing(resolved, in.AuthorizedFree || in.ActiveSubscription) {
 			if in.AuthorizedFree || in.ActiveSubscription {
 				return BillingAdmissionDecision{
 					Action:        BillingAdmissionAuthorizedAllow,
@@ -284,25 +284,27 @@ func (s *BillingAdmissionService) EvaluateTokenAdmission(ctx context.Context, in
 	}
 }
 
-func hasValidRequestModePricing(resolved *ResolvedPricing) bool {
-	if resolved == nil {
-		return false
-	}
-	if resolved.DefaultPerRequestPrice != 0 && !isFinitePositive(resolved.DefaultPerRequestPrice) {
+func hasValidRequestModePricing(resolved *ResolvedPricing, allowZero bool) bool {
+	if resolved == nil || !isFiniteNonNegative(resolved.DefaultPerRequestPrice) {
 		return false
 	}
 	hasPositive := isFinitePositive(resolved.DefaultPerRequestPrice)
+	hasExplicitZero := false
 	for _, tier := range resolved.RequestTiers {
 		if tier.PerRequestPrice != nil {
-			if !isFinitePositive(*tier.PerRequestPrice) {
+			if !isFiniteNonNegative(*tier.PerRequestPrice) {
 				return false
 			}
-			hasPositive = true
+			if *tier.PerRequestPrice > 0 {
+				hasPositive = true
+			} else {
+				hasExplicitZero = true
+			}
 		} else if !isFinitePositive(resolved.DefaultPerRequestPrice) {
 			return false
 		}
 	}
-	return hasPositive
+	return hasPositive || (hasExplicitZero && allowZero)
 }
 
 func extractAndValidateTokenRates(resolved *ResolvedPricing, allowZero bool) (inRate, outRate float64, ok bool, invalidDetail string) {

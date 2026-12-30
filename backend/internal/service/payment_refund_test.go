@@ -276,6 +276,13 @@ func TestExecuteEasyPayRefundSuccessCode(t *testing.T) {
 					"refundSuccessCode": tc.configuredCode,
 				},
 			}}
+			if tc.name == "zero success full" {
+				for _, invalid := range []float64{100.01, 99.999} {
+					plan, _, err := svc.PrepareRefund(ctx, order.ID, invalid, "invalid amount", false, true)
+					require.Error(t, err)
+					require.Nil(t, plan)
+				}
+			}
 			plan, early, err := svc.PrepareRefund(ctx, order.ID, tc.amount, "protocol regression", false, true)
 			require.NoError(t, err)
 			require.Nil(t, early)
@@ -389,6 +396,9 @@ func TestGwRefundRejectsAlipayMerchantIdentitySnapshotMismatch(t *testing.T) {
 }
 
 func TestCalculateGatewayRefundAmountUsesCurrencyPrecision(t *testing.T) {
+	require.Equal(t, 69.93, calculateGatewayRefundAmount(10, 70, 9.99, "CNY"))
+	require.Equal(t, 70.0, calculateGatewayRefundAmount(10, 70, 10, "CNY"))
+	require.Equal(t, 69.86, calculateGatewayRefundAmount(10, 70, 9.98, "CNY"))
 	require.InDelta(t, 6.173, calculateGatewayRefundAmount(100, 12.345, 50, "KWD"), 1e-12)
 	require.InDelta(t, 12.345, calculateGatewayRefundAmount(100, 12.345, 100, "KWD"), 1e-12)
 	require.InDelta(t, 52, calculateGatewayRefundAmount(100, 103, 50, "JPY"), 1e-12)
@@ -819,4 +829,62 @@ type refundQueryProviderTestDouble struct {
 func (p *refundQueryProviderTestDouble) QueryRefund(_ context.Context, req payment.RefundQueryRequest) (*payment.RefundResponse, error) {
 	p.lastQuery = req
 	return p.refundResponse, nil
+}
+
+func TestLegacyPendingPartialRefundPreservesSubscription(t *testing.T) {
+	order := &dbent.PaymentOrder{OrderType: payment.OrderTypeSubscription, Amount: 100, RefundAmount: 50}
+	svc := &PaymentService{}
+	plan := svc.refundFinalizePlan(order)
+	require.Nil(t, svc.prepDeduct(context.Background(), order, plan, true))
+	require.Equal(t, payment.DeductionTypeNone, plan.DeductionType)
+	require.False(t, plan.DeductBalance)
+	require.Zero(t, plan.SubDaysToDeduct)
+}
+
+type refundSubscriptionRepo struct{ UserSubscriptionRepository }
+
+func (*refundSubscriptionRepo) GetActiveByUserIDAndGroupID(_ context.Context, user, group int64) (*UserSubscription, error) {
+	return &UserSubscription{ID: 8, UserID: user, GroupID: group, Status: SubscriptionStatusActive, ExpiresAt: time.Now().AddDate(0, 0, 45)}, nil
+}
+
+func TestPrepareRefundGatewayRoundingAndSubscriptionDays(t *testing.T) {
+	ctx := context.Background()
+	client := newPaymentConfigServiceTestClient(t)
+	u, err := client.User.Create().SetEmail("refund-rounding@example.invalid").SetPasswordHash("hash").SetUsername("sample").Save(ctx)
+	require.NoError(t, err)
+	inst, err := client.PaymentProviderInstance.Create().SetProviderKey(payment.TypeStripe).
+		SetName("stripe-jpy").SetConfig("{}").SetSupportedTypes("stripe").SetEnabled(true).SetRefundEnabled(true).Save(ctx)
+	require.NoError(t, err)
+	order, err := client.PaymentOrder.Create().SetUserID(u.ID).SetUserEmail(u.Email).SetUserName(u.Username).
+		SetAmount(100).SetPayAmount(100).SetFeeRate(0).SetRechargeCode("sample").SetOutTradeNo("sample").
+		SetPaymentType(payment.TypeStripe).SetPaymentTradeNo("sample").SetOrderType(payment.OrderTypeBalance).
+		SetStatus(OrderStatusCompleted).SetExpiresAt(time.Now().Add(time.Hour)).SetPaidAt(time.Now()).
+		SetClientIP("127.0.0.1").SetSrcHost("example.invalid").SetProviderInstanceID(strconv.FormatInt(inst.ID, 10)).
+		SetProviderSnapshot(map[string]any{"currency": "JPY"}).Save(ctx)
+	require.NoError(t, err)
+	svc := &PaymentService{entClient: client, subscriptionSvc: &SubscriptionService{userSubRepo: &refundSubscriptionRepo{}}}
+	for _, amount := range []float64{0.01, 0.49, 99.99} {
+		plan, _, err := svc.PrepareRefund(ctx, order.ID, amount, "test", false, false)
+		require.Error(t, err)
+		require.Nil(t, plan)
+	}
+	for _, amount := range []float64{0.50, 1} {
+		plan, _, err := svc.PrepareRefund(ctx, order.ID, amount, "test", false, false)
+		require.NoError(t, err)
+		require.Equal(t, 1.0, plan.GatewayAmount)
+	}
+	err = client.PaymentOrder.UpdateOneID(order.ID).SetOrderType(payment.OrderTypeSubscription).
+		SetSubscriptionGroupID(2).SetSubscriptionDays(30).Exec(ctx)
+	require.NoError(t, err)
+	for _, force := range []bool{false, true} {
+		plan, _, err := svc.PrepareRefund(ctx, order.ID, 10, "test", force, true)
+		require.Error(t, err)
+		require.Nil(t, plan)
+	}
+	plan, _, err := svc.PrepareRefund(ctx, order.ID, 50, "test", false, false)
+	require.NoError(t, err)
+	require.Zero(t, plan.SubDaysToDeduct)
+	plan, _, err = svc.PrepareRefund(ctx, order.ID, 100, "test", false, true)
+	require.NoError(t, err)
+	require.Equal(t, 30, plan.SubDaysToDeduct)
 }

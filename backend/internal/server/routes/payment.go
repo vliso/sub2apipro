@@ -73,7 +73,9 @@ func RegisterPaymentRoutes(
 		public.POST("/orders/verify",
 			publicRateLimiter.Limit("payment-public-order-verify", publicOrderVerifyRateLimit, publicOrderVerifyRateLimitWindow),
 			paymentHandler.VerifyOrderPublic)
-		public.POST("/orders/resolve", paymentHandler.ResolveOrderPublicByResumeToken)
+		public.POST("/orders/resolve",
+			publicRateLimiter.Limit("payment-public-order-resolve", publicOrderVerifyRateLimit, publicOrderVerifyRateLimitWindow),
+			paymentHandler.ResolveOrderPublicByResumeToken)
 	}
 
 	// --- Webhook endpoints (no auth) ---

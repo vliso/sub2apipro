@@ -376,6 +376,16 @@ func (s *SettingService) buildSystemSettingsUpdates(ctx context.Context, setting
 	updates[SettingKeyCaptchaOnRegister] = strconv.FormatBool(settings.CaptchaOnRegister)
 	updates[SettingKeyCaptchaOnResetPassword] = strconv.FormatBool(settings.CaptchaOnResetPassword)
 	updates[SettingKeySiteSubtitle] = settings.SiteSubtitle
+	if settings.WebsiteOptimization.Indexing.Pages != nil {
+		if err := settings.WebsiteOptimization.Validate(); err != nil {
+			return nil, infraerrors.BadRequest("INVALID_WEBSITE_OPTIMIZATION", err.Error())
+		}
+		raw, err := json.Marshal(settings.WebsiteOptimization)
+		if err != nil {
+			return nil, err
+		}
+		updates[SettingKeyWebsiteOptimization] = string(raw)
+	}
 	updates[SettingKeyAPIBaseURL] = settings.APIBaseURL
 	updates[SettingKeyContactInfo] = settings.ContactInfo
 	updates[SettingKeyDocURL] = settings.DocURL

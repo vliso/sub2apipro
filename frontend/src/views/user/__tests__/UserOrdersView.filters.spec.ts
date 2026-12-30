@@ -5,10 +5,11 @@ import Select from '@/components/common/Select.vue'
 import Pagination from '@/components/common/Pagination.vue'
 import OrderTable from '@/components/payment/OrderTable.vue'
 
-const api = vi.hoisted(() => ({ getMyOrders: vi.fn(), getRefundEligibleProviders: vi.fn() }))
+const api = vi.hoisted(() => ({ getMyOrders: vi.fn(), requestRefund: vi.fn(), cancelOrder: vi.fn(), getRefundEligibleProviders: vi.fn() }))
 vi.mock('@/api/payment', () => ({ paymentAPI: api }))
 const showError = vi.hoisted(() => vi.fn())
-vi.mock('@/stores', () => ({ useAppStore: () => ({ showError }) }))
+vi.mock('@/stores', () => ({ useAppStore: () => ({ showError, showSuccess: vi.fn() }) }))
+vi.mock('@/composables/useSiteCurrency', () => ({ formatSiteMoney: String }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 vi.mock('vue-i18n', async (importOriginal) => ({
   ...await importOriginal<typeof import('vue-i18n')>(),
@@ -34,6 +35,50 @@ async function openOrders() {
   await flushPromises()
   return wrapper
 }
+
+describe('order dialog isolation', () => {
+  async function openDialogs(status: string) {
+    const items = [1, 2].map(id => ({ id, status, provider_instance_id: 'a', amount: 5 }))
+    api.getMyOrders.mockResolvedValue({ data: { items, total: 2 } })
+    api.getRefundEligibleProviders.mockResolvedValue({ data: { provider_instance_ids: ['a'] } })
+    const wrapper = mount(UserOrdersView, { props: { embedded: true }, global: { stubs: {
+      Select: true, Pagination: true, Icon: true,
+      OrderTable: { props: ['orders'], template: '<section><slot v-for="row in orders" name="actions" :row="row"/></section>' },
+      BaseDialog: { props: ['show'], template: '<aside v-if="show"><slot/><slot name="footer"/></aside>' }
+    } } })
+    await flushPromises()
+    return wrapper
+  }
+
+  it.each([1, 2])('preserves a reopened draft on order %i', async id => {
+    let finish!: () => void
+    api.requestRefund.mockReturnValueOnce(new Promise<void>(resolve => { finish = resolve }))
+    const wrapper = await openDialogs('COMPLETED')
+    await wrapper.findAll('section button')[0].trigger('click')
+    await wrapper.get('textarea').setValue('draft A')
+    await wrapper.get('aside button.btn-primary').trigger('click')
+    await wrapper.get('aside button.btn-secondary').trigger('click')
+    await wrapper.findAll('section button')[id - 1].trigger('click')
+    await wrapper.get('textarea').setValue('draft B')
+    finish()
+    await flushPromises()
+    expect(api.requestRefund).toHaveBeenCalledWith(1, { reason: 'draft A' })
+    expect(wrapper.get('textarea').element.value).toBe('draft B')
+  })
+
+  it('keeps a reopened cancel dialog active', async () => {
+    let finish!: () => void
+    api.cancelOrder.mockReturnValueOnce(new Promise(resolve => { finish = () => resolve({ data: {} }) }))
+    const wrapper = await openDialogs('PENDING')
+    await wrapper.findAll('section button')[0].trigger('click')
+    await wrapper.get('aside button.btn-danger').trigger('click')
+    await wrapper.get('aside button.btn-secondary').trigger('click')
+    await wrapper.findAll('section button')[0].trigger('click')
+    finish()
+    await flushPromises()
+    expect(wrapper.find('aside button.btn-danger').exists()).toBe(true)
+  })
+})
 
 describe('order status filtering', () => {
   it.each(['success', 'error'])('ignores a late refresh %s after changing filters', async (result) => {

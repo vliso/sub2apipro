@@ -32,12 +32,19 @@ func calculateCreditedBalance(paymentAmount, multiplier float64) float64 {
 		InexactFloat64()
 }
 
+// The ledger and fee settings allow two decimal places. Multiplying a float
+// by 100 first can reject valid values such as 0.29.
+func hasExcessPaymentPrecision(value float64) bool {
+	amount := decimal.NewFromFloat(value)
+	return !amount.Equal(amount.Round(2))
+}
+
 func calculateGatewayRefundAmount(orderAmount, payAmount, refundAmount float64, currency string) float64 {
 	if orderAmount <= 0 || payAmount <= 0 || refundAmount <= 0 {
 		return 0
 	}
 	fractionDigits := int32(payment.CurrencyMaxFractionDigits(currency))
-	if math.Abs(refundAmount-orderAmount) <= paymentAmountToleranceForCurrency(currency) {
+	if refundAmount == orderAmount {
 		return decimal.NewFromFloat(payAmount).Round(fractionDigits).InexactFloat64()
 	}
 	return decimal.NewFromFloat(payAmount).

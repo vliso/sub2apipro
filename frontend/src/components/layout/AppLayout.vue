@@ -9,6 +9,7 @@
 
       <main
         ref="mainScrollRef"
+        data-app-scroll
         class="min-w-0 flex-1 scrollbar-hide transition-all duration-200"
         :class="fullBleed ? 'flex flex-col overflow-hidden' : 'overflow-y-auto'"
       >

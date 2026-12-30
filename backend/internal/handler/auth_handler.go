@@ -403,6 +403,19 @@ func (h *AuthHandler) Login2FA(c *gin.Context) {
 		return
 	}
 
+	// Atomically consume the 2FA login session BEFORE applying OAuth bind or issuing tokens
+	// so concurrent requests with the same temp_token cannot race and mint multiple token pairs.
+	consumedSession, consumeErr := h.totpService.ConsumeLoginSession(c.Request.Context(), req.TempToken)
+	if consumeErr != nil {
+		response.ErrorFrom(c, consumeErr)
+		return
+	}
+	if consumedSession == nil {
+		response.BadRequest(c, "Invalid or expired 2FA session")
+		return
+	}
+	session = consumedSession
+
 	if session.PendingOAuthBind != nil {
 		pendingSvc, err := h.pendingIdentityService()
 		if err != nil {
@@ -459,9 +472,6 @@ func (h *AuthHandler) Login2FA(c *gin.Context) {
 			return
 		}
 	}
-
-	// Delete the login session (only after all checks pass)
-	_ = h.totpService.DeleteLoginSession(c.Request.Context(), req.TempToken)
 
 	if session.PendingOAuthBind == nil {
 		h.authService.RecordSuccessfulLogin(c.Request.Context(), user.ID)
@@ -624,10 +634,14 @@ func (h *AuthHandler) ValidateInvitationCode(c *gin.Context) {
 		return
 	}
 
-	if redeemCode.Status != service.StatusUnused {
+	if !redeemCode.CanUse() {
+		errCode := "INVITATION_CODE_USED"
+		if redeemCode.Status == service.StatusUnused && redeemCode.IsExpired() {
+			errCode = "INVITATION_CODE_EXPIRED"
+		}
 		response.Success(c, ValidateInvitationCodeResponse{
 			Valid:     false,
-			ErrorCode: "INVITATION_CODE_USED",
+			ErrorCode: errCode,
 		})
 		return
 	}

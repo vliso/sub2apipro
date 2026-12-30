@@ -1,49 +1,62 @@
 <template>
-  <div>
+  <div class="min-w-0">
     <!-- Multi-select Dropdown -->
-    <div class="relative mb-3">
+    <div ref="picker" class="mb-3" @keydown.esc="handleEscape" @focusout="handleFocusOut">
       <div
         @click="toggleDropdown"
         class="cursor-pointer rounded-lg border border-gray-300 bg-white px-3 py-2 dark:border-dark-500 dark:bg-dark-700"
       >
-        <div class="grid grid-cols-2 gap-1.5">
+        <div v-if="modelValue.length" class="selected-models grid max-h-48 gap-1.5 overflow-y-auto">
           <span
             v-for="model in modelValue"
             :key="model"
-            class="inline-flex items-center justify-between gap-1 rounded bg-gray-100 px-2 py-1 text-xs text-gray-700 dark:bg-dark-600 dark:text-gray-300"
+            class="inline-flex min-w-0 items-center justify-between gap-1 rounded bg-gray-100 pl-2 text-xs text-gray-700 dark:bg-dark-600 dark:text-gray-300"
           >
-            <span class="flex items-center gap-1 truncate">
+            <span class="flex min-w-0 items-center gap-1.5 py-1">
               <ModelIcon :model="model" size="14px" />
-              <span class="truncate">{{ model }}</span>
+              <span class="min-w-0 [overflow-wrap:anywhere]">{{ model }}</span>
             </span>
             <button
               type="button"
-              @click.stop="removeModel(model)"
-              class="shrink-0 rounded-full hover:bg-gray-200 dark:hover:bg-dark-500"
+              :aria-label="`${t('common.remove')} ${model}`"
+              @click.stop="removeChip(model)"
+              class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded hover:bg-gray-200 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary-500 dark:hover:bg-dark-500 [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11"
             >
               <Icon name="x" size="xs" class="h-3.5 w-3.5" :stroke-width="2" />
             </button>
           </span>
         </div>
-        <div class="mt-2 flex items-center justify-between border-t border-gray-200 pt-2 dark:border-dark-600">
+        <button
+          ref="trigger"
+          type="button"
+          :aria-expanded="showDropdown"
+          :aria-controls="showDropdown ? panelId : undefined"
+          :class="{ 'mt-2 border-t border-gray-200 pt-2 dark:border-dark-600': modelValue.length }"
+          class="flex w-full items-center justify-between gap-2 rounded-sm focus-visible:ring-2 focus-visible:ring-primary-500 [@media(pointer:coarse)]:min-h-11"
+          @click.stop="toggleDropdown"
+        >
+          <span class="sr-only">{{ t('admin.accounts.modelWhitelist') }}</span>
           <span class="text-xs text-gray-400">{{ t('admin.accounts.modelCount', { count: modelValue.length }) }}</span>
-          <svg class="h-5 w-5 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <svg aria-hidden="true" class="h-5 w-5 text-gray-400" :class="{ 'rotate-180': showDropdown }" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
           </svg>
-        </div>
+        </button>
       </div>
       <!-- Dropdown List -->
       <div
         v-if="showDropdown"
-        class="absolute left-0 right-0 top-full z-50 mt-1 rounded-lg border border-gray-200 bg-white shadow-lg dark:border-dark-600 dark:bg-dark-700"
+        :id="panelId"
+        class="mt-1 rounded-lg border border-gray-200 bg-white dark:border-dark-600 dark:bg-dark-700"
       >
-        <div class="sticky top-0 border-b border-gray-200 bg-white p-2 dark:border-dark-600 dark:bg-dark-700">
+        <div class="border-b border-gray-200 p-2 dark:border-dark-600">
           <input
+            ref="searchInput"
             v-model="searchQuery"
             type="text"
             class="input w-full text-sm"
             :placeholder="t('admin.accounts.searchModels')"
-            @click.stop
+            :aria-label="t('admin.accounts.searchModels')"
+            @keydown.enter.prevent
           />
         </div>
         <div class="max-h-52 overflow-auto">
@@ -56,7 +69,8 @@
             <button
               type="button"
               data-testid="select-model"
-              class="flex min-w-0 flex-1 items-center gap-2 px-3 py-2 text-left text-sm"
+              :aria-pressed="modelValue.includes(model.value)"
+              class="flex min-w-0 flex-1 items-center gap-2 px-3 py-2 text-left text-sm focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary-500 [@media(pointer:coarse)]:min-h-11"
               @click="toggleModel(model.value)"
             >
               <span
@@ -72,12 +86,12 @@
                 </svg>
               </span>
               <ModelIcon :model="model.value" size="18px" />
-              <span class="truncate text-gray-900 dark:text-white">{{ model.value }}</span>
+              <span class="min-w-0 text-gray-900 [overflow-wrap:anywhere] dark:text-white">{{ model.value }}</span>
             </button>
             <button
               type="button"
               data-testid="copy-model-id"
-              class="mr-2 rounded p-1.5 text-gray-400 opacity-70 transition-colors hover:bg-gray-200 hover:text-primary-600 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 group-hover:opacity-100 dark:text-gray-500 dark:hover:bg-dark-500 dark:hover:text-primary-400"
+              class="mr-1 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded text-gray-500 transition-colors hover:bg-gray-200 hover:text-primary-600 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary-500 dark:text-dark-300 dark:hover:bg-dark-500 dark:hover:text-primary-400 [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11"
               :title="`${t('common.copy')} ${model.value}`"
               :aria-label="`${t('common.copy')} ${model.value}`"
               @click="copyModelId(model.value)"
@@ -127,7 +141,8 @@
         <input
           v-model="customModel"
           type="text"
-          class="input flex-1"
+          class="input min-w-0 flex-1"
+          :aria-label="t('admin.accounts.customModelName')"
           :placeholder="t('admin.accounts.enterCustomModelName')"
           @keydown.enter.prevent="handleEnter"
           @compositionstart="isComposing = true"
@@ -146,7 +161,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onUnmounted } from 'vue'
+import { ref, computed, watch, onUnmounted, nextTick, useId } from 'vue'
+import { onClickOutside } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { accountsAPI } from '@/api/admin/accounts'
@@ -185,6 +201,10 @@ const appStore = useAppStore()
 const { copyToClipboard } = useClipboard()
 
 const showDropdown = ref(false)
+const panelId = useId()
+const picker = ref<HTMLElement | null>(null)
+const trigger = ref<HTMLButtonElement | null>(null)
+const searchInput = ref<HTMLInputElement | null>(null)
 const searchQuery = ref('')
 const customModel = ref('')
 const isComposing = ref(false)
@@ -254,9 +274,36 @@ const filteredModels = computed(() => {
   )
 })
 
-const toggleDropdown = () => {
-  showDropdown.value = !showDropdown.value
-  if (!showDropdown.value) searchQuery.value = ''
+function closeDropdown() {
+  showDropdown.value = false
+  searchQuery.value = ''
+}
+
+onClickOutside(picker, closeDropdown)
+
+function handleFocusOut(event: FocusEvent) {
+  if (event.relatedTarget instanceof Node && !picker.value?.contains(event.relatedTarget)) closeDropdown()
+}
+
+function handleEscape(event: KeyboardEvent) {
+  if (!showDropdown.value) return
+  event.stopPropagation()
+  if (event.isComposing) return
+  event.preventDefault()
+  closeDropdown()
+  trigger.value?.focus()
+}
+
+async function toggleDropdown() {
+  if (showDropdown.value) return closeDropdown()
+  showDropdown.value = true
+  await nextTick()
+  searchInput.value?.focus()
+}
+
+function removeChip(model: string) {
+  removeModel(model)
+  trigger.value?.focus({ preventScroll: true })
 }
 
 const removeModel = (model: string) => {
@@ -395,3 +442,9 @@ const clearAll = () => {
 }
 
 </script>
+
+<style scoped>
+.selected-models {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(14rem, 48%)), 1fr));
+}
+</style>

@@ -6,11 +6,11 @@
     ]"
   >
     <!-- Platform logo -->
-    <PlatformIcon v-if="platform" :platform="platform" size="xs" />
+    <PlatformIcon v-if="platform" :platform="platform" size="sm" branded />
     <!-- Group name -->
-    <span :class="truncate ? 'truncate whitespace-nowrap' : 'min-w-0 whitespace-normal [overflow-wrap:anywhere]'">{{ name }}</span>
+    <span :title="truncate ? name : undefined" :class="truncate ? 'truncate whitespace-nowrap' : 'min-w-0 whitespace-normal [overflow-wrap:anywhere]'">{{ name }}</span>
     <!-- Right side label -->
-    <span v-if="showLabel" :class="labelClass">
+    <span v-if="showLabel" class="group-rate" :class="labelClass">
       <template v-if="hasCustomRate">
         <!-- 原倍率删除线 + 专属倍率高亮 -->
         <span class="line-through opacity-50 mr-0.5">{{ rateMultiplier }}x</span>
@@ -35,6 +35,8 @@ import { formatPeakRateWindow, serverTimezoneLabel } from '@/utils/peak-rate'
 import PlatformIcon from './PlatformIcon.vue'
 
 interface Props {
+  /** Let the logo carry platform color on neutral model and key surfaces. */
+  neutral?: boolean
   name: string
   platform?: GroupPlatform
   subscriptionType?: SubscriptionType
@@ -149,6 +151,8 @@ const labelClass = computed(() => {
     }
   }
 
+  if (props.neutral) return `${base} bg-black/5 dark:bg-white/10`
+
   // 正常状态或无天数：根据平台显示主题色
   if (props.platform === 'anthropic') {
     return `${base} bg-orange-200/60 text-orange-800 dark:bg-orange-800/40 dark:text-orange-300`
@@ -195,6 +199,9 @@ const peakRateClass = computed(() => {
 
 // Badge color aligned 1:1 with GroupsView platform pills for instant visual recognition
 const badgeClass = computed(() => {
+  if (props.neutral) {
+    return 'min-w-0 max-w-full bg-[var(--vsve-kumo-elevated)] ring-[var(--vsve-kumo-hairline)] text-gray-700 dark:text-dark-200'
+  }
   if (props.platform === 'anthropic') {
     return isSubscription.value
       ? 'bg-orange-100 text-orange-800 ring-orange-300/80 dark:bg-orange-900/40 dark:text-orange-300 dark:ring-orange-500/40'

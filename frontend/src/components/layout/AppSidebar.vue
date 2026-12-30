@@ -794,6 +794,7 @@ const adminNavSections = computed((): NavSection[] => {
       expandOnly: true,
       children: [
         { path: '/admin/channels/pricing', label: t('nav.channelPricing'), icon: PriceTagIcon },
+        { path: '/admin/channels/brands', label: t('admin.modelBrands.title'), icon: FolderIcon },
         monitor,
       ],
     },

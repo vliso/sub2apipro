@@ -247,6 +247,7 @@ func RegisterAuthRoutes(
 	settings.Use(panelRateLimiter.PublicIP())
 	{
 		settings.GET("/public", h.Setting.GetPublicSettings)
+		settings.GET("/model-brands", h.Setting.GetModelBrands)
 		settings.GET("/exchange-rates", h.Setting.ExchangeRates)
 		settings.GET("/email-unsubscribe", h.Setting.UnsubscribeNotificationEmail)
 	}

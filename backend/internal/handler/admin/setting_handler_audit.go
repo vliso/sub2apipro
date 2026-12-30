@@ -2,6 +2,7 @@ package admin
 
 import (
 	"log/slog"
+	"reflect"
 
 	"github.com/Wei-Shaw/sub2api/internal/handler/dto"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
@@ -394,6 +395,9 @@ func diffSettings(before *service.SystemSettings, after *service.SystemSettings,
 	}
 	if before.CaptchaOnResetPassword != after.CaptchaOnResetPassword {
 		changed = append(changed, "captcha_on_reset_password")
+	}
+	if !reflect.DeepEqual(before.WebsiteOptimization, after.WebsiteOptimization) {
+		changed = append(changed, "website_optimization")
 	}
 	if before.SiteSubtitle != after.SiteSubtitle {
 		changed = append(changed, "site_subtitle")

@@ -47,6 +47,7 @@ import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { useAppStore } from '@/stores'
 import VsveBrandMark from '@/components/common/VsveBrandMark.vue'
+import { sanitizeAuthRedirect } from '@/utils/url'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -80,10 +81,7 @@ function parseFragmentParams(): URLSearchParams {
 }
 
 function normalizeRedirectPath(path: string | null | undefined): string {
-  const value = (path || '').trim()
-  if (!value) return '/purchase'
-  if (!value.startsWith('/')) return '/purchase'
-  if (value.startsWith('//') || value.includes('://')) return '/purchase'
+  const value = sanitizeAuthRedirect(path, '/purchase')
   if (value === '/payment') return '/purchase'
   if (value.startsWith('/payment?')) return '/purchase' + value.slice('/payment'.length)
   return value

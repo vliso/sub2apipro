@@ -2,6 +2,7 @@
   <div class="relative" ref="containerRef">
     <button
       type="button"
+      :aria-expanded="isOpen"
       @click="toggle"
       :class="['date-picker-trigger', isOpen && 'date-picker-trigger-open']"
     >
@@ -21,10 +22,11 @@
     </button>
 
     <Transition name="date-picker-dropdown">
-      <div v-if="isOpen" class="date-picker-dropdown">
+      <div v-if="isOpen" ref="panelRef" class="date-picker-dropdown">
         <!-- Quick presets -->
         <div class="date-picker-presets">
           <button
+            type="button"
             v-for="preset in presets"
             :key="preset.value"
             @click="selectPreset(preset)"
@@ -66,7 +68,7 @@
 
         <!-- Apply button -->
         <div class="date-picker-actions">
-          <button @click="apply" class="date-picker-apply">
+          <button type="button" @click="apply" class="date-picker-apply">
             {{ t('dates.apply') }}
           </button>
         </div>
@@ -78,6 +80,8 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useAnchoredPanel } from '@/composables/useAnchoredPanel'
+import { localDateLabel as formatDateToString, rollingDay } from '@/composables/useUsageDateRange'
 import Icon from '@/components/icons/Icon.vue'
 
 interface DatePreset {
@@ -87,6 +91,7 @@ interface DatePreset {
 }
 
 interface Props {
+  rolling?: boolean
   startDate: string
   endDate: string
 }
@@ -103,10 +108,11 @@ const emit = defineEmits<Emits>()
 const { t, locale } = useI18n()
 
 const isOpen = ref(false)
+const panelRef = useAnchoredPanel(isOpen, 'start', 368)
 const containerRef = ref<HTMLElement | null>(null)
 const localStartDate = ref(props.startDate)
 const localEndDate = ref(props.endDate)
-const activePreset = ref<string | null>('last24Hours')
+const activePreset = ref<string | null>(null)
 
 const today = () => formatDateToString(new Date())
 
@@ -116,14 +122,6 @@ const tomorrow = () => {
   const d = new Date()
   d.setDate(d.getDate() + 1)
   return formatDateToString(d)
-}
-
-// Helper function to format date to YYYY-MM-DD using local timezone
-const formatDateToString = (date: Date): string => {
-  const year = date.getFullYear()
-  const month = String(date.getMonth() + 1).padStart(2, '0')
-  const day = String(date.getDate()).padStart(2, '0')
-  return `${year}-${month}-${day}`
 }
 
 const presets: DatePreset[] = [
@@ -148,14 +146,7 @@ const presets: DatePreset[] = [
   {
     labelKey: 'dates.last24Hours',
     value: 'last24Hours',
-    getRange: () => {
-      const end = new Date()
-      const start = new Date(end.getTime() - 24 * 60 * 60 * 1000)
-      return {
-        start: formatDateToString(start),
-        end: formatDateToString(end)
-      }
-    }
+    getRange: () => rollingDay()
   },
   {
     labelKey: 'dates.last7Days',
@@ -248,6 +239,8 @@ const onDateChange = () => {
   // Check if current dates match any preset
   activePreset.value = null
   for (const preset of presets) {
+    // Calendar dates alone never imply a rolling window.
+    if (preset.value === 'last24Hours') continue
     const range = preset.getRange()
     if (range.start === localStartDate.value && range.end === localEndDate.value) {
       activePreset.value = preset.value
@@ -277,47 +270,24 @@ const handleClickOutside = (event: MouseEvent) => {
   }
 }
 
-const handleEscape = (event: KeyboardEvent) => {
-  if (event.key === 'Escape' && isOpen.value) {
-    isOpen.value = false
-  }
-}
-
-// Restore the applied range after dismissal, including parent updates from Apply.
-watch(isOpen, (open) => {
-  if (open) return
+// Restore the last applied selection, even if the draft was dismissed.
+function syncFromProps() {
   localStartDate.value = props.startDate
   localEndDate.value = props.endDate
-  onDateChange()
-}, { flush: 'post' })
+  if (props.rolling) activePreset.value = 'last24Hours'
+  else onDateChange()
+}
 
-// Sync local state with props
-watch(
-  () => props.startDate,
-  (val) => {
-    localStartDate.value = val
-    onDateChange()
-  }
-)
-
-watch(
-  () => props.endDate,
-  (val) => {
-    localEndDate.value = val
-    onDateChange()
-  }
-)
+watch([isOpen, () => props.startDate, () => props.endDate, () => props.rolling], () => {
+  if (!isOpen.value) syncFromProps()
+}, { flush: 'post', immediate: true })
 
 onMounted(() => {
   document.addEventListener('click', handleClickOutside)
-  document.addEventListener('keydown', handleEscape)
-  // Initialize active preset detection
-  onDateChange()
 })
 
 onUnmounted(() => {
   document.removeEventListener('click', handleClickOutside)
-  document.removeEventListener('keydown', handleEscape)
 })
 </script>
 
@@ -351,13 +321,13 @@ onUnmounted(() => {
 }
 
 .date-picker-dropdown {
-  @apply absolute left-0 z-[100] mt-2;
+  @apply absolute z-[100] w-[23rem] max-w-[calc(100vw-1rem)];
   @apply bg-white dark:bg-dark-800;
   @apply rounded-xl;
   @apply border border-gray-200 dark:border-dark-700;
   @apply shadow-lg shadow-black/10 dark:shadow-black/30;
-  @apply overflow-hidden;
-  @apply min-w-[320px];
+  @apply overflow-y-auto overscroll-contain;
+  container-type: inline-size;
 }
 
 .date-picker-presets {
@@ -385,7 +355,7 @@ onUnmounted(() => {
 }
 
 .date-picker-field {
-  @apply flex-1;
+  @apply min-w-0 flex-1;
 }
 
 .date-picker-label {
@@ -424,10 +394,24 @@ onUnmounted(() => {
   @apply transition-colors duration-150;
 }
 
+@container (max-width: 22rem) {
+  .date-picker-custom {
+    @apply flex-col items-stretch;
+  }
+
+  .date-picker-separator {
+    @apply hidden;
+  }
+
+  .date-picker-field {
+    @apply flex-none;
+  }
+}
+
 /* Dropdown animation */
 .date-picker-dropdown-enter-active,
 .date-picker-dropdown-leave-active {
-  transition: all 0.2s ease;
+  transition: opacity 0.2s ease, transform 0.2s ease;
 }
 
 .date-picker-dropdown-enter-from,

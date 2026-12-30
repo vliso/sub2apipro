@@ -1,11 +1,13 @@
 package service
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"hash/fnv"
 	"io"
+	"net"
 	"net/http"
 	"sort"
 	"strings"
@@ -14,6 +16,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/httpclient"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/servertiming"
+	"github.com/Wei-Shaw/sub2api/internal/util/urlvalidator"
 )
 
 const (
@@ -30,9 +33,50 @@ const (
 )
 
 var (
-	defaultModerationHTTPClientOnce sync.Once
-	defaultModerationHTTPClientInst *http.Client
+	defaultModerationHTTPClientOnce     sync.Once
+	defaultModerationHTTPClientInst     *http.Client
+	defaultModerationSafeHTTPClientOnce sync.Once
+	defaultModerationSafeHTTPClientInst *http.Client
 )
+
+func moderationNoRedirect(_ *http.Request, _ []*http.Request) error {
+	return http.ErrUseLastResponse
+}
+
+func moderationMetadataSafeDialContext(base *net.Dialer) func(ctx context.Context, network, addr string) (net.Conn, error) {
+	if base == nil {
+		base = &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}
+	}
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, fmt.Errorf("invalid target address %q: %w", addr, err)
+		}
+		trimmedHost := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+		if isBlockedS3MetadataHost(trimmedHost) {
+			return nil, fmt.Errorf("moderation host %s is not allowed", host)
+		}
+		if ip := net.ParseIP(trimmedHost); ip != nil {
+			if IsBlockedS3MetadataIP(ip) {
+				return nil, fmt.Errorf("moderation ip %s is not allowed", ip.String())
+			}
+			return base.DialContext(ctx, network, addr)
+		}
+		ips, err := net.DefaultResolver.LookupIPAddr(ctx, trimmedHost)
+		if err != nil {
+			return nil, fmt.Errorf("resolve moderation host %s: %w", host, err)
+		}
+		if len(ips) == 0 {
+			return nil, fmt.Errorf("moderation host %s resolved to no IP", host)
+		}
+		for _, ipAddr := range ips {
+			if IsBlockedS3MetadataIP(ipAddr.IP) {
+				return nil, fmt.Errorf("moderation resolved ip %s is not allowed", ipAddr.IP.String())
+			}
+		}
+		return base.DialContext(ctx, network, net.JoinHostPort(ips[0].IP.String(), port))
+	}
+}
 
 func sharedModerationDirectHTTPClient() *http.Client {
 	defaultModerationHTTPClientOnce.Do(func() {
@@ -43,13 +87,41 @@ func sharedModerationDirectHTTPClient() *http.Client {
 			cloned.MaxIdleConnsPerHost = moderationDirectMaxIdleConnsPerHost
 			cloned.IdleConnTimeout = moderationIdleConnTimeout
 			cloned.ForceAttemptHTTP2 = true
+			cloned.DialContext = moderationMetadataSafeDialContext(&net.Dialer{
+				Timeout:   15 * time.Second,
+				KeepAlive: 30 * time.Second,
+			})
 			transport = cloned
 		}
 		defaultModerationHTTPClientInst = servertiming.InstrumentClient(&http.Client{
-			Transport: transport,
+			Transport:     transport,
+			CheckRedirect: moderationNoRedirect,
 		})
 	})
 	return defaultModerationHTTPClientInst
+}
+
+func sharedModerationSafeDirectHTTPClient() *http.Client {
+	defaultModerationSafeHTTPClientOnce.Do(func() {
+		var transport http.RoundTripper
+		if base, ok := http.DefaultTransport.(*http.Transport); ok && base != nil {
+			cloned := base.Clone()
+			cloned.MaxIdleConns = moderationDirectMaxIdleConns
+			cloned.MaxIdleConnsPerHost = moderationDirectMaxIdleConnsPerHost
+			cloned.IdleConnTimeout = moderationIdleConnTimeout
+			cloned.ForceAttemptHTTP2 = true
+			cloned.DialContext = urlvalidator.SafeDialContext(&net.Dialer{
+				Timeout:   15 * time.Second,
+				KeepAlive: 30 * time.Second,
+			})
+			transport = cloned
+		}
+		defaultModerationSafeHTTPClientInst = servertiming.InstrumentClient(&http.Client{
+			Transport:     transport,
+			CheckRedirect: moderationNoRedirect,
+		})
+	})
+	return defaultModerationSafeHTTPClientInst
 }
 
 func buildModerationProxyHTTPClient(proxyURL string) (*http.Client, error) {

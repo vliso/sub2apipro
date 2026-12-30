@@ -6,6 +6,7 @@
 import { defineStore } from 'pinia'
 import { resetSiteChangesState } from '@/composables/useSiteChangesState'
 import { resetPlaygroundSession } from '@/composables/usePlaygroundSession'
+import { useOnboardingStore } from '@/stores/onboarding'
 import { ref, computed, readonly } from 'vue'
 import { authAPI, isTotp2FARequired, passkeyAPI, type LoginResponse } from '@/api'
 import { getStoredUserID } from '@/api/tokenRefresh'
@@ -402,13 +403,20 @@ export const useAuthStore = defineStore('auth', () => {
    */
   function setAuthFromResponse(response: AuthResponse): void {
     sessionVersion++
+    // Clear any prior proactive refresh timer before installing the new session
+    stopTokenRefresh()
     // Store token and user
     token.value = response.access_token
 
-    // Store refresh token if present
+    // Store refresh token if present; otherwise clear stale refresh credentials from a prior account
     if (response.refresh_token) {
       refreshTokenValue.value = response.refresh_token
-      localStorage.setItem(REFRESH_TOKEN_KEY, response.refresh_token)
+      safeStorageSet(REFRESH_TOKEN_KEY, response.refresh_token)
+    } else {
+      refreshTokenValue.value = null
+      tokenExpiresAt.value = null
+      safeStorageRemove(REFRESH_TOKEN_KEY)
+      safeStorageRemove(TOKEN_EXPIRES_AT_KEY)
     }
 
     // Extract run_mode if present
@@ -419,8 +427,8 @@ export const useAuthStore = defineStore('auth', () => {
     user.value = userData
 
     // Persist to localStorage
-    localStorage.setItem(AUTH_TOKEN_KEY, response.access_token)
-    localStorage.setItem(AUTH_USER_KEY, JSON.stringify(userData))
+    safeStorageSet(AUTH_TOKEN_KEY, response.access_token)
+    safeStorageSet(AUTH_USER_KEY, JSON.stringify(userData))
     clearPendingAuthSession()
 
     // Start auto-refresh interval for user data
@@ -549,10 +557,10 @@ export const useAuthStore = defineStore('auth', () => {
 
     const session = sessionVersion
     const request = ++profileRequest
-    const savedToken = localStorage.getItem(AUTH_TOKEN_KEY)
+    const savedToken = safeStorageGet(AUTH_TOKEN_KEY)
     try {
       const response = await authAPI.getCurrentUser()
-      const currentToken = localStorage.getItem(AUTH_TOKEN_KEY)
+      const currentToken = safeStorageGet(AUTH_TOKEN_KEY)
       if (
         session !== sessionVersion ||
         (savedToken !== currentToken && (!currentToken || getStoredUserID() !== response.data.id))
@@ -569,7 +577,7 @@ export const useAuthStore = defineStore('auth', () => {
       user.value = userData
 
       // Update localStorage
-      localStorage.setItem(AUTH_USER_KEY, JSON.stringify(userData))
+      safeStorageSet(AUTH_USER_KEY, JSON.stringify(userData))
 
       return userData
     } catch (error) {
@@ -596,6 +604,12 @@ export const useAuthStore = defineStore('auth', () => {
     stopAutoRefresh()
     // Stop token refresh
     stopTokenRefresh()
+    // Destroy any active onboarding tour so global keyboard/viewport listeners cannot leak across sessions
+    try {
+      useOnboardingStore().destroyActiveTour()
+    } catch {
+      // Ignore if onboarding store is unavailable in isolated unit tests
+    }
 
     token.value = null
     refreshTokenValue.value = null

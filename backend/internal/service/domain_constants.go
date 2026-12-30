@@ -416,23 +416,24 @@ const (
 	DefaultVerifyCodeTTLMinutes      = 10
 	DefaultVerifyCodeCooldownSeconds = 60
 
-	SettingKeySiteName                    = "site_name"                     // 网站名称（默认 VSVE）
-	SettingKeySiteLogo                    = "site_logo"                     // 网站通用Logo (兼容历史配置)
-	SettingKeySiteLogoLight               = "site_logo_light"               // 浅色模式正方形 Logo
-	SettingKeySiteLogoDark                = "site_logo_dark"                // 深色模式正方形 Logo
-	SettingKeySiteFavicon                 = "site_favicon"                  // 浏览器标签页 Favicon 图标
-	SettingKeyDefaultThemeMode            = "default_theme_mode"            // 默认主题模式：light | dark | system
-	SettingKeySiteCurrency                = "site_currency"                 // 全站展示币种，见 IsSupportedSiteCurrency
-	SettingKeySiteCurrencyRate            = "site_currency_rate"            // 全站展示汇率（1 USD = ? CNY）
-	SettingKeyLoginAllowUsername          = "login_allow_username"          // 是否允许用户名或邮箱混合登录
-	SettingKeyPasswordMinLength           = "password_min_length"           // 注册/改密最小密码长度
-	SettingKeyPasswordMaxLength           = "password_max_length"           // 注册/改密最大密码长度
-	SettingKeyVerifyCodeTTLMinutes        = "verify_code_ttl_minutes"       // 邮箱验证码有效时长（分钟）
-	SettingKeyVerifyCodeCooldownSeconds   = "verify_code_cooldown_seconds"  // 获取邮箱验证码冷却时间（秒）
-	SettingKeyCaptchaOnLogin              = "captcha_on_login"              // 登录时是否要求真人验证
-	SettingKeyCaptchaOnSendCode           = "captcha_on_send_code"          // 发送邮箱验证码时是否要求真人验证
-	SettingKeyCaptchaOnRegister           = "captcha_on_register"           // 注册提交时是否要求真人验证
-	SettingKeyCaptchaOnResetPassword      = "captcha_on_reset_password"     // 重置密码时是否要求真人验证
+	SettingKeySiteName                    = "site_name"                    // 网站名称（默认 VSVE）
+	SettingKeySiteLogo                    = "site_logo"                    // 网站通用Logo (兼容历史配置)
+	SettingKeySiteLogoLight               = "site_logo_light"              // 浅色模式正方形 Logo
+	SettingKeySiteLogoDark                = "site_logo_dark"               // 深色模式正方形 Logo
+	SettingKeySiteFavicon                 = "site_favicon"                 // 浏览器标签页 Favicon 图标
+	SettingKeyDefaultThemeMode            = "default_theme_mode"           // 默认主题模式：light | dark | system
+	SettingKeySiteCurrency                = "site_currency"                // 全站展示币种，见 IsSupportedSiteCurrency
+	SettingKeySiteCurrencyRate            = "site_currency_rate"           // 全站展示汇率（1 USD = ? CNY）
+	SettingKeyLoginAllowUsername          = "login_allow_username"         // 是否允许用户名或邮箱混合登录
+	SettingKeyPasswordMinLength           = "password_min_length"          // 注册/改密最小密码长度
+	SettingKeyPasswordMaxLength           = "password_max_length"          // 注册/改密最大密码长度
+	SettingKeyVerifyCodeTTLMinutes        = "verify_code_ttl_minutes"      // 邮箱验证码有效时长（分钟）
+	SettingKeyVerifyCodeCooldownSeconds   = "verify_code_cooldown_seconds" // 获取邮箱验证码冷却时间（秒）
+	SettingKeyCaptchaOnLogin              = "captcha_on_login"             // 登录时是否要求真人验证
+	SettingKeyCaptchaOnSendCode           = "captcha_on_send_code"         // 发送邮箱验证码时是否要求真人验证
+	SettingKeyCaptchaOnRegister           = "captcha_on_register"          // 注册提交时是否要求真人验证
+	SettingKeyCaptchaOnResetPassword      = "captcha_on_reset_password"    // 重置密码时是否要求真人验证
+	SettingKeyWebsiteOptimization         = "website_optimization"
 	SettingKeySiteSubtitle                = "site_subtitle"                 // 网站副标题
 	SettingKeyAPIBaseURL                  = "api_base_url"                  // API端点地址（用于客户端配置和导入）
 	SettingKeyContactInfo                 = "contact_info"                  // 客服联系方式

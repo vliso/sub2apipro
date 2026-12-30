@@ -4,9 +4,13 @@
       <div
         v-if="displayedAnnouncement"
         class="fixed inset-0 z-[120] flex items-start justify-center overflow-y-auto bg-gradient-to-br from-black/70 via-black/60 to-black/70 p-4 pt-[8vh] backdrop-blur-md"
+        role="dialog"
+        aria-modal="true"
       >
         <div
-          class="w-full max-w-[680px] overflow-hidden rounded-3xl bg-white shadow-2xl ring-1 ring-black/5 dark:bg-dark-800 dark:ring-white/10"
+          ref="popupPanelRef"
+          tabindex="-1"
+          class="w-full max-w-[680px] overflow-hidden rounded-3xl bg-white shadow-2xl ring-1 ring-black/5 outline-none dark:bg-dark-800 dark:ring-white/10"
           @click.stop
         >
           <!-- Header with warm gradient -->
@@ -88,9 +92,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAnnouncementStore } from '@/stores/announcements'
+import { getTopDialogElement, isTopDialog, registerDialog } from '@/utils/dialogStack'
 import { formatRelativeWithDateTime } from '@/utils/format'
 import { renderSafeMarkdown } from '@/utils/safeMarkdown'
 import type { Announcement, UserAnnouncement } from '@/types'
@@ -129,24 +134,36 @@ function handleDismiss() {
   announcementStore.dismissPopup()
 }
 
-// Manage body overflow — only set, never unset (bell component handles restore)
-watch(
-  displayedAnnouncement,
-  (popup) => {
-    if (popup) {
-      document.body.style.overflow = 'hidden'
-    } else if (props.preview) {
-      document.body.style.overflow = ''
-    }
-  },
-  { immediate: true },
-)
+const popupPanelRef = ref<HTMLElement | null>(null)
 
-onBeforeUnmount(() => {
-  if (props.preview) {
-    document.body.style.overflow = ''
-  }
-})
+// Register with dialogStack so body scroll lock, focus trap, and Escape work
+// consistently across AppLayout and PortalLayout routes without leaking overflow.
+watch(
+  [displayedAnnouncement, popupPanelRef],
+  ([popup, panel], _, onCleanup) => {
+    if (!popup || !panel) return
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const unregister = registerDialog({
+      element: () => panel,
+      zIndex: 120,
+      trapFocus: true,
+      onEscape: handleDismiss,
+    })
+    panel.focus({ preventScroll: true })
+    onCleanup(() => {
+      const restore = isTopDialog(panel)
+      unregister()
+      if (!restore) return
+      const fallback = getTopDialogElement()
+      if (fallback) {
+        fallback.focus({ preventScroll: true })
+      } else if (previous?.isConnected) {
+        previous.focus({ preventScroll: true })
+      }
+    })
+  },
+  { flush: 'post', immediate: true },
+)
 </script>
 
 <style scoped>

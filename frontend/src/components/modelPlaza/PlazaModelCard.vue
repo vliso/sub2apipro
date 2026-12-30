@@ -7,10 +7,9 @@
       <!-- 1. Header -->
       <div class="flex items-start gap-3">
         <div
-          class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border"
-          :class="vendorWellClass"
+          class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)]"
         >
-          <ModelVendorIcon :vendor="item.vendor" size="md" />
+          <ModelVendorIcon :vendor="item.vendor" :model="item.name" size="lg" />
         </div>
 
         <div class="min-w-0 flex-1">
@@ -221,7 +220,6 @@ import {
   formatUsdPrice,
   getActiveOffer,
   getDisplayPrice,
-  getVendorWellClass,
   type AggregatedModelItem,
   type CapabilityTag,
   type PriceMode,
@@ -244,7 +242,6 @@ const copied = ref(false)
 let copyTimer: ReturnType<typeof setTimeout> | null = null
 
 const offer = computed(() => getActiveOffer(props.item, props.selectedGroupId))
-const vendorWellClass = computed(() => getVendorWellClass(props.item.vendor))
 
 const visibleTags = computed(() => props.item.tags.slice(0, 3))
 const hiddenTags = computed(() => props.item.tags.slice(3))

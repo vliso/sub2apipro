@@ -16,6 +16,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/ent/paymentproviderinstance"
 	"github.com/Wei-Shaw/sub2api/internal/payment"
 	"github.com/Wei-Shaw/sub2api/internal/payment/provider"
+	"golang.org/x/sync/singleflight"
 )
 
 // --- Order Status Constants ---
@@ -122,17 +123,18 @@ type OrderListParams struct {
 }
 
 type RefundPlan struct {
-	OrderID         int64
-	Order           *dbent.PaymentOrder
-	RefundAmount    float64
-	GatewayAmount   float64
-	Reason          string
-	Force           bool
-	DeductBalance   bool
-	DeductionType   string
-	BalanceToDeduct float64
-	SubDaysToDeduct int
-	SubscriptionID  int64
+	OrderID             int64
+	Order               *dbent.PaymentOrder
+	RefundAmount        float64
+	GatewayAmount       float64
+	Reason              string
+	Force               bool
+	DeductBalance       bool
+	DeductionType       string
+	BalanceToDeduct     float64
+	SubDaysToDeduct     int
+	SubscriptionID      int64
+	SubscriptionRevoked bool
 	// deductionHeld 表示扣减已在进入 REFUND_PENDING 前执行并保留，终态收敛时不再重复扣减。
 	deductionHeld bool
 }
@@ -191,6 +193,9 @@ type PaymentService struct {
 	reconcileCursor          pendingPaymentCursor
 	expireMu                 sync.Mutex
 	expireCursor             int64
+	publicReconcileMu        sync.Mutex
+	publicReconcileCooldown  map[int64]time.Time
+	publicReconcileSF        singleflight.Group
 	providerMu               sync.Mutex
 	providersLoaded          bool
 	entClient                *dbent.Client

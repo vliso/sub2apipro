@@ -15,6 +15,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/antigravity"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/optimization"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/xai"
 )
 
@@ -399,6 +400,7 @@ func (s *SettingService) parseSettings(settings map[string]string) *SystemSettin
 		CaptchaOnSendCode:                      parseBoolOrDefault(settings, SettingKeyCaptchaOnSendCode, true),
 		CaptchaOnRegister:                      parseBoolOrDefault(settings, SettingKeyCaptchaOnRegister, true),
 		CaptchaOnResetPassword:                 parseBoolOrDefault(settings, SettingKeyCaptchaOnResetPassword, true),
+		WebsiteOptimization:                    optimization.Parse(settings[SettingKeyWebsiteOptimization]),
 		SiteSubtitle:                           s.getStringOrDefault(settings, SettingKeySiteSubtitle, "Subscription to API Conversion Platform"),
 		APIBaseURL:                             settings[SettingKeyAPIBaseURL],
 		ContactInfo:                            settings[SettingKeyContactInfo],

@@ -14,6 +14,7 @@
             @update:model-value="applyQuickRange"
           />
           <DateRangePicker
+            :rolling="!!exactTimes.start_time"
             v-model:start-date="startDate"
             v-model:end-date="endDate"
             @change="onDateRangeChange"
@@ -172,6 +173,7 @@
             :loading="chartsLoading"
             :ranking-loading="rankingLoading"
             :ranking-error="rankingError"
+            :filters="exactTimes"
             :start-date="startDate"
             :end-date="endDate"
             @ranking-click="goToUserUsage"
@@ -208,6 +210,7 @@
 </template>
 
 <script setup lang="ts">
+import { quickRangeOptions, useUsageDateRange, type UsageRangeSelection } from '@/composables/useUsageDateRange'
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
@@ -284,49 +287,12 @@ let usersTrendLoadSeq = 0
 let rankingLoadSeq = 0
 const rankingLimit = 12
 
-const formatLocalDate = (date: Date): string => {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
-}
-
-const getLast24HoursRangeDates = (): { start: string; end: string } => {
-  const end = new Date()
-  const start = new Date(end.getTime() - 24 * 60 * 60 * 1000)
-  return {
-    start: formatLocalDate(start),
-    end: formatLocalDate(end)
-  }
-}
-
 const granularity = ref<'day' | 'hour'>('hour')
-const defaultRange = getLast24HoursRangeDates()
-const startDate = ref(defaultRange.start)
-const endDate = ref(defaultRange.end)
-const quickRange = ref<string>('24h')
-
-const quickRangeOptions = [
-  { value: '24h', label: '24H' },
-  { value: '7d', label: '7D' },
-  { value: '30d', label: '30D' }
-]
+const { startDate, endDate, exactTimes, quickRange, selectRange, selectQuickRange, selectRollingDay } = useUsageDateRange()
 
 const applyQuickRange = (preset: string) => {
-  const end = new Date()
-  if (preset === '24h') {
-    const start = new Date(end.getTime() - 24 * 60 * 60 * 1000)
-    startDate.value = formatLocalDate(start)
-    endDate.value = formatLocalDate(end)
-    granularity.value = 'hour'
-  } else if (preset === '7d') {
-    const start = new Date(end.getTime() - 6 * 24 * 60 * 60 * 1000)
-    startDate.value = formatLocalDate(start)
-    endDate.value = formatLocalDate(end)
-    granularity.value = 'day'
-  } else {
-    const start = new Date(end.getTime() - 29 * 24 * 60 * 60 * 1000)
-    startDate.value = formatLocalDate(start)
-    endDate.value = formatLocalDate(end)
-    granularity.value = 'day'
-  }
+  selectQuickRange(preset)
+  granularity.value = preset === '24h' ? 'hour' : 'day'
   loadChartData()
 }
 
@@ -557,17 +523,19 @@ const goToUserUsage = (item: UserSpendingRankingItem) => {
     path: '/admin/usage',
     query: {
       user_id: String(item.user_id),
+      ...exactTimes.value,
       start_date: startDate.value,
       end_date: endDate.value
     }
   })
 }
 
-const onDateRangeChange = (range: { startDate: string; endDate: string; preset: string | null }) => {
+const onDateRangeChange = (range: UsageRangeSelection) => {
+  selectRange(range)
   const start = new Date(range.startDate)
   const end = new Date(range.endDate)
   const daysDiff = Math.ceil((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24))
-  granularity.value = daysDiff <= 1 ? 'hour' : 'day'
+  granularity.value = quickRange.value === '24h' || daysDiff <= 1 ? 'hour' : 'day'
   loadChartData()
 }
 
@@ -577,6 +545,7 @@ const loadDashboardSnapshot = async (includeStats: boolean) => {
   chartsLoading.value = true
   try {
     const response = await adminAPI.dashboard.getSnapshotV2({
+      ...exactTimes.value,
       start_date: startDate.value,
       end_date: endDate.value,
       granularity: granularity.value,
@@ -616,6 +585,7 @@ const loadUsersTrend = async () => {
   userTrendLoading.value = true
   try {
     const response = await adminAPI.dashboard.getUserUsageTrend({
+      ...exactTimes.value,
       start_date: startDate.value,
       end_date: endDate.value,
       granularity: granularity.value,
@@ -641,6 +611,7 @@ const loadUserSpendingRanking = async () => {
   rankingError.value = false
   try {
     const response = await adminAPI.dashboard.getUserSpendingRanking({
+      ...exactTimes.value,
       start_date: startDate.value,
       end_date: endDate.value,
       limit: rankingLimit
@@ -666,6 +637,7 @@ const loadUserSpendingRanking = async () => {
 }
 
 const loadDashboardStats = async () => {
+  if (quickRange.value === '24h') selectRollingDay()
   await Promise.all([
     loadDashboardSnapshot(true),
     loadUsersTrend(),

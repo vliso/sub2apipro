@@ -503,6 +503,79 @@ func (c *billingCache) DeleteUserPlatformQuotaCache(ctx context.Context, userID 
 	return c.rdb.Del(ctx, userPlatformQuotaCacheKey(userID, platform)).Err()
 }
 
+// resetExpiredUserPlatformQuotaWindowsScript 原子 CAS 重置已过期的窗口：
+// 仅当 Redis 当前对应的 *_window_start 仍等于调用方读到的旧值（未被其他并发请求推进到新窗口）时，
+// 才将该窗口 usage 置 0 并写入新的 window_start，防止跨零点并发请求覆盖刚累加的新窗口消费。
+// KEYS[1] = hash key
+// ARGV[1] = expected schema_version
+// ARGV[2] = ttl seconds
+// ARGV[3..5]  = dailyResetFlag ("1"/"0"), oldDailyStartStr, newDailyStartStr
+// ARGV[6..8]  = weeklyResetFlag ("1"/"0"), oldWeeklyStartStr, newWeeklyStartStr
+// ARGV[9..11] = monthlyResetFlag ("1"/"0"), oldMonthlyStartStr, newMonthlyStartStr
+const resetExpiredUserPlatformQuotaWindowsScript = `
+if redis.call("EXISTS", KEYS[1]) == 0 then
+    return 0
+end
+local ver = redis.call("HGET", KEYS[1], "schema_version")
+if ver == false or tonumber(ver) ~= tonumber(ARGV[1]) then
+    return 0
+end
+local updated = 0
+local function cas_reset(flag, start_field, usage_field, old_val, new_val)
+    if flag ~= "1" then
+        return
+    end
+    local cur = redis.call("HGET", KEYS[1], start_field)
+    if cur == false then
+        cur = ""
+    end
+    if cur == old_val then
+        redis.call("HSET", KEYS[1], usage_field, "0", start_field, new_val)
+        updated = 1
+    end
+end
+cas_reset(ARGV[3], "daily_window_start", "daily_usage", ARGV[4], ARGV[5])
+cas_reset(ARGV[6], "weekly_window_start", "weekly_usage", ARGV[7], ARGV[8])
+cas_reset(ARGV[9], "monthly_window_start", "monthly_usage", ARGV[10], ARGV[11])
+if updated == 1 then
+    redis.call("HINCRBY", KEYS[1], "version", 1)
+    redis.call("EXPIRE", KEYS[1], ARGV[2])
+end
+return updated
+`
+
+func (c *billingCache) ResetExpiredUserPlatformQuotaWindows(
+	ctx context.Context,
+	userID int64,
+	platform string,
+	resetDaily bool, oldDaily, newDaily *time.Time,
+	resetWeekly bool, oldWeekly, newWeekly *time.Time,
+	resetMonthly bool, oldMonthly, newMonthly *time.Time,
+	ttl time.Duration,
+) error {
+	flag := func(b bool) string {
+		if b {
+			return "1"
+		}
+		return "0"
+	}
+	fmtTimePtr := func(p *time.Time) string {
+		if p == nil {
+			return ""
+		}
+		return strconv.FormatInt(p.Unix(), 10)
+	}
+	_, err := c.rdb.Eval(ctx, resetExpiredUserPlatformQuotaWindowsScript,
+		[]string{userPlatformQuotaCacheKey(userID, platform)},
+		service.UserPlatformQuotaCacheSchemaV1,
+		int(ttl.Seconds()),
+		flag(resetDaily), fmtTimePtr(oldDaily), fmtTimePtr(newDaily),
+		flag(resetWeekly), fmtTimePtr(oldWeekly), fmtTimePtr(newWeekly),
+		flag(resetMonthly), fmtTimePtr(oldMonthly), fmtTimePtr(newMonthly),
+	).Result()
+	return err
+}
+
 // updateUserPlatformQuotaUsageScript 缓存累加：EXISTS + schema_version 双重守卫。
 // 旧版 entry（schema_version != ARGV[3]，包括缺字段的 0 值）不参与累加，由上层走 DB fallback 后
 // SetCache 重建为新版 entry —— 若此处仍累加，上层覆盖时会丢失这部分增量，导致 Redis usage 比真实偏小。

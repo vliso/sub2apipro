@@ -17,7 +17,7 @@
             v-model="filters.status"
             :options="filterStatusOptions"
             class="w-36"
-            @change="loadCodes"
+            @change="applyFilters"
           />
 
           <!-- Right: Action buttons -->
@@ -318,7 +318,7 @@
       :show="showUsagesDialog"
       :title="t('admin.promo.usageRecords')"
       width="wide"
-      @close="showUsagesDialog = false"
+      @close="closeUsagesDialog"
     >
       <div v-if="usagesLoading" class="flex items-center justify-center py-8">
         <Icon name="refresh" size="lg" class="animate-spin text-gray-400" />
@@ -364,7 +364,7 @@
       </div>
       <template #footer>
         <div class="flex justify-end">
-          <button type="button" @click="showUsagesDialog = false" class="btn btn-secondary">
+          <button type="button" @click="closeUsagesDialog" class="btn btn-secondary">
             {{ t('common.close') }}
           </button>
         </div>
@@ -558,10 +558,13 @@ const loadCodes = async () => {
 let searchTimeout: ReturnType<typeof setTimeout>
 const handleSearch = () => {
   clearTimeout(searchTimeout)
-  searchTimeout = setTimeout(() => {
-    pagination.page = 1
-    loadCodes()
-  }, 300)
+  searchTimeout = setTimeout(applyFilters, 300)
+}
+
+const applyFilters = () => {
+  clearTimeout(searchTimeout)
+  pagination.page = 1
+  loadCodes()
 }
 
 const handlePageChange = (page: number) => {
@@ -578,8 +581,7 @@ const handlePageSizeChange = (pageSize: number) => {
 const handleSort = (key: string, order: 'asc' | 'desc') => {
   sortState.sort_by = key
   sortState.sort_order = order
-  pagination.page = 1
-  loadCodes()
+  applyFilters()
 }
 
 const copyToClipboard = async (text: string) => {
@@ -623,6 +625,7 @@ const resetCreateForm = () => {
 }
 
 // Edit
+let initialExpiration = ''
 const handleEdit = (code: PromoCode) => {
   editingCode.value = code
   editForm.code = code.code
@@ -632,6 +635,7 @@ const handleEdit = (code: PromoCode) => {
   editForm.expires_at_str = code.expires_at
     ? formatDateTimeLocalInput(Math.floor(new Date(code.expires_at).getTime() / 1000))
     : ''
+  initialExpiration = editForm.expires_at_str
   editForm.notes = code.notes || ''
   showEditDialog.value = true
 }
@@ -644,6 +648,11 @@ const closeEditDialog = () => {
 const handleUpdate = async () => {
   if (!editingCode.value) return
 
+  // The input displays minutes only. Omit unedited timestamps to preserve seconds.
+  const expiration = editForm.expires_at_str
+  const expiresAt = expiration === initialExpiration
+    ? undefined
+    : expiration ? Math.floor(new Date(expiration).getTime() / 1000) : 0
   updating.value = true
   try {
     await adminAPI.promo.update(editingCode.value.id, {
@@ -651,7 +660,7 @@ const handleUpdate = async () => {
       bonus_amount: editForm.bonus_amount,
       max_uses: editForm.max_uses,
       status: editForm.status,
-      expires_at: editForm.expires_at_str ? Math.floor(new Date(editForm.expires_at_str).getTime() / 1000) : 0,
+      expires_at: expiresAt,
       notes: editForm.notes
     })
     appStore.showSuccess(t('admin.promo.codeUpdated'))
@@ -705,6 +714,17 @@ const confirmDelete = async () => {
 }
 
 // View Usages
+let usageRequest = 0
+
+const closeUsagesDialog = () => {
+  usageRequest++
+  showUsagesDialog.value = false
+  currentViewingCode.value = null
+  usagesLoading.value = false
+  usages.value = []
+  usagesTotal.value = 0
+}
+
 const handleViewUsages = async (code: PromoCode) => {
   currentViewingCode.value = code
   showUsagesDialog.value = true
@@ -714,7 +734,9 @@ const handleViewUsages = async (code: PromoCode) => {
 
 const loadUsages = async () => {
   if (!currentViewingCode.value) return
+  const request = ++usageRequest
   usagesLoading.value = true
+  usagesTotal.value = 0
   usages.value = []
 
   try {
@@ -723,12 +745,14 @@ const loadUsages = async () => {
       usagesPage.value,
       usagesPageSize.value
     )
+    if (request !== usageRequest) return
     usages.value = response.items
     usagesTotal.value = response.total
   } catch (error: any) {
-    appStore.showError(error.response?.data?.detail || t('admin.promo.failedToLoadUsages'))
+    if (request !== usageRequest) return
+    appStore.showError(error?.response?.data?.detail || t('admin.promo.failedToLoadUsages'))
   } finally {
-    usagesLoading.value = false
+    if (request === usageRequest) usagesLoading.value = false
   }
 }
 
@@ -742,6 +766,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  usageRequest++
   clearTimeout(searchTimeout)
   abortController?.abort()
 })

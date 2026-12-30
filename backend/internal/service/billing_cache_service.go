@@ -115,13 +115,14 @@ type BillingCacheService struct {
 	circuitBreaker        *billingCircuitBreaker
 	userPlatformQuotaRepo UserPlatformQuotaRepository
 
-	cacheWriteChan     chan cacheWriteTask
-	cacheWriteWg       sync.WaitGroup
-	cacheWriteStopOnce sync.Once
-	cacheWriteMu       sync.RWMutex
-	stopped            atomic.Bool
-	balanceLoadSF      singleflight.Group
-	quotaLoadSF        singleflight.Group
+	cacheWriteChan      chan cacheWriteTask
+	cacheWriteWg        sync.WaitGroup
+	cacheWriteStopOnce  sync.Once
+	cacheWriteMu        sync.RWMutex
+	stopped             atomic.Bool
+	balanceLoadSF       singleflight.Group
+	quotaLoadSF         singleflight.Group
+	apiKeyResetInflight sync.Map
 	// 丢弃日志节流计数器（减少高负载下日志噪音）
 	cacheWriteDropFullCount     uint64
 	cacheWriteDropFullLastLog   int64
@@ -658,29 +659,33 @@ func (s *BillingCacheService) evaluateRateLimits(ctx context.Context, apiKey *AP
 		needsReset = true
 	}
 
-	// Trigger async DB reset if any window expired
+	// Trigger async DB reset if any window expired (deduplicated per API key)
 	if needsReset {
 		keyID := apiKey.ID
-		go func() {
-			resetCtx, cancel := context.WithTimeout(context.Background(), cacheWriteTimeout)
-			defer cancel()
-			if s.apiKeyRateLimitLoader != nil {
-				// Use the repo directly - reset then reload cache
-				if loader, ok := s.apiKeyRateLimitLoader.(interface {
-					ResetRateLimitWindows(ctx context.Context, id int64) error
-				}); ok {
-					if err := loader.ResetRateLimitWindows(resetCtx, keyID); err != nil {
-						logger.LegacyPrintf("service.billing_cache", "Warning: reset rate limit windows failed for api key %d: %v", keyID, err)
+		if _, loaded := s.apiKeyResetInflight.LoadOrStore(keyID, struct{}{}); !loaded {
+			go func() {
+				defer s.apiKeyResetInflight.Delete(keyID)
+				resetCtx, cancel := context.WithTimeout(context.Background(), cacheWriteTimeout)
+				defer cancel()
+				if s.apiKeyRateLimitLoader != nil {
+					// Use the repo directly - reset then reload cache
+					if loader, ok := s.apiKeyRateLimitLoader.(interface {
+						ResetRateLimitWindows(ctx context.Context, id int64) error
+					}); ok {
+						if err := loader.ResetRateLimitWindows(resetCtx, keyID); err != nil {
+							logger.LegacyPrintf("service.billing_cache", "Warning: reset rate limit windows failed for api key %d: %v", keyID, err)
+							return
+						}
 					}
 				}
-			}
-			// Invalidate cache so next request loads fresh data
-			if s.cache != nil {
-				if err := s.cache.InvalidateAPIKeyRateLimit(resetCtx, keyID); err != nil {
-					logger.LegacyPrintf("service.billing_cache", "Warning: invalidate rate limit cache failed for api key %d: %v", keyID, err)
+				// Invalidate cache so next request loads fresh data
+				if s.cache != nil {
+					if err := s.cache.InvalidateAPIKeyRateLimit(resetCtx, keyID); err != nil {
+						logger.LegacyPrintf("service.billing_cache", "Warning: invalidate rate limit cache failed for api key %d: %v", keyID, err)
+					}
 				}
-			}
-		}()
+			}()
+		}
 	}
 
 	// Check limits
@@ -1259,55 +1264,72 @@ func (s *BillingCacheService) checkUserPlatformQuotaEligibility(
 		// 同时记录新窗口起点用于后续刷新 cache entry。
 		// 本次请求用本地清零值继续判断;DB 层 IncrementUsageWithReset 已有窗口自愈能力,
 		// 持久化数据始终正确。
-		windowExpired := false
+		dailyExpired := false
+		weeklyExpired := false
+		monthlyExpired := false
 		newDailyStart := entry.DailyWindowStart
 		newWeeklyStart := entry.WeeklyWindowStart
 		newMonthlyStart := entry.MonthlyWindowStart
 		if quotaWindowExpired(entry.DailyWindowStart, timezone.StartOfDay(now)) {
 			dailyUsage = 0
-			windowExpired = true
+			dailyExpired = true
 			dayStart := timezone.StartOfDay(now)
 			newDailyStart = &dayStart
 		}
 		if quotaWindowExpired(entry.WeeklyWindowStart, timezone.StartOfWeek(now)) {
 			weeklyUsage = 0
-			windowExpired = true
+			weeklyExpired = true
 			weekStart := timezone.StartOfWeek(now)
 			newWeeklyStart = &weekStart
 		}
 		if monthlyQuotaWindowExpired(entry.MonthlyWindowStart, now) {
 			monthlyUsage = 0
-			windowExpired = true
+			monthlyExpired = true
 			monthStart := now
 			newMonthlyStart = &monthStart
 		}
-		// 检测到任意窗口过期：用 reset 后的 entry 覆盖 Redis（而非 Delete）。
-		// 旧实现 Delete 后,期间到达的 IncrUserPlatformQuotaUsage 调用让 Lua 看到
-		// EXISTS=0 直接 return 0,并发请求的 cost 永久丢失,直到下次 cache MISS 回填。
-		// 改为 SetCache 原子覆盖:key 不断链,Lua INCR 可在新窗口 entry 上正确累加。
-		// 超时 50ms:覆盖正常路径与可接受抖动;Redis 异常时 hot path 不阻塞超过此值。
-		// 用 context.Background()+短超时,避免请求 ctx 取消导致刷新丢失。
-		// 显式 setCancel()(而非 defer):缩短 context 生命周期,避免 defer 延迟到函数返回。
-		// isSentinel 判定「该 entry 无任何 limit」(DB 无行时回填的短 TTL sentinel),跨窗口命中时跳过 refresh:
-		// refresh 会把短 TTL 误升级为 86400s;其 enforcement(下方 limit!=nil 比较)因 limit 全 nil 永远放行,
-		// 跳过 refresh 不改变结果。
+		windowExpired := dailyExpired || weeklyExpired || monthlyExpired
+		// 检测到任意窗口过期：优先使用 Redis Lua CAS 仅重置仍处于旧窗口起点的字段，
+		// 防止零点并发请求覆盖刚累加到新窗口的真实消费。
 		isSentinel := entry.DailyLimitUSD == nil && entry.WeeklyLimitUSD == nil && entry.MonthlyLimitUSD == nil
 		if windowExpired && s.cache != nil && !isSentinel {
-			refreshed := &UserPlatformQuotaCacheEntry{
-				DailyUsageUSD:      dailyUsage,
-				WeeklyUsageUSD:     weeklyUsage,
-				MonthlyUsageUSD:    monthlyUsage,
-				SchemaVersion:      UserPlatformQuotaCacheSchemaV1,
-				DailyLimitUSD:      entry.DailyLimitUSD,
-				WeeklyLimitUSD:     entry.WeeklyLimitUSD,
-				MonthlyLimitUSD:    entry.MonthlyLimitUSD,
-				DailyWindowStart:   newDailyStart,
-				WeeklyWindowStart:  newWeeklyStart,
-				MonthlyWindowStart: newMonthlyStart,
-			}
 			ttl := time.Duration(s.cfg.Billing.UserPlatformQuotaCacheTTLSeconds) * time.Second
 			setCtx, setCancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-			if setErr := s.cache.SetUserPlatformQuotaCache(setCtx, userID, platform, refreshed, ttl); setErr != nil {
+			var setErr error
+			if casResetter, ok := s.cache.(interface {
+				ResetExpiredUserPlatformQuotaWindows(
+					ctx context.Context,
+					userID int64,
+					platform string,
+					resetDaily bool, oldDaily, newDaily *time.Time,
+					resetWeekly bool, oldWeekly, newWeekly *time.Time,
+					resetMonthly bool, oldMonthly, newMonthly *time.Time,
+					ttl time.Duration,
+				) error
+			}); ok {
+				setErr = casResetter.ResetExpiredUserPlatformQuotaWindows(
+					setCtx, userID, platform,
+					dailyExpired, entry.DailyWindowStart, newDailyStart,
+					weeklyExpired, entry.WeeklyWindowStart, newWeeklyStart,
+					monthlyExpired, entry.MonthlyWindowStart, newMonthlyStart,
+					ttl,
+				)
+			} else {
+				refreshed := &UserPlatformQuotaCacheEntry{
+					DailyUsageUSD:      dailyUsage,
+					WeeklyUsageUSD:     weeklyUsage,
+					MonthlyUsageUSD:    monthlyUsage,
+					SchemaVersion:      UserPlatformQuotaCacheSchemaV1,
+					DailyLimitUSD:      entry.DailyLimitUSD,
+					WeeklyLimitUSD:     entry.WeeklyLimitUSD,
+					MonthlyLimitUSD:    entry.MonthlyLimitUSD,
+					DailyWindowStart:   newDailyStart,
+					WeeklyWindowStart:  newWeeklyStart,
+					MonthlyWindowStart: newMonthlyStart,
+				}
+				setErr = s.cache.SetUserPlatformQuotaCache(setCtx, userID, platform, refreshed, ttl)
+			}
+			if setErr != nil {
 				logger.LegacyPrintf("service.billing_cache",
 					"Warning: refresh expired user platform quota cache failed user=%d platform=%s: %v",
 					userID, platform, setErr)
@@ -1386,17 +1408,26 @@ func (s *BillingCacheService) checkUserPlatformQuotaEligibility(
 	}
 
 	now := time.Now()
+	dayStart := timezone.StartOfDay(now)
+	weekStart := timezone.StartOfWeek(now)
 	dailyUsage := rec.DailyUsageUSD
 	weeklyUsage := rec.WeeklyUsageUSD
 	monthlyUsage := rec.MonthlyUsageUSD
-	if quotaWindowExpired(rec.DailyWindowStart, timezone.StartOfDay(now)) {
+	newDailyStart := rec.DailyWindowStart
+	newWeeklyStart := rec.WeeklyWindowStart
+	newMonthlyStart := rec.MonthlyWindowStart
+	if quotaWindowExpired(rec.DailyWindowStart, dayStart) {
 		dailyUsage = 0
+		newDailyStart = &dayStart
 	}
-	if quotaWindowExpired(rec.WeeklyWindowStart, timezone.StartOfWeek(now)) {
+	if quotaWindowExpired(rec.WeeklyWindowStart, weekStart) {
 		weeklyUsage = 0
+		newWeeklyStart = &weekStart
 	}
 	if monthlyQuotaWindowExpired(rec.MonthlyWindowStart, now) {
 		monthlyUsage = 0
+		monthStart := now
+		newMonthlyStart = &monthStart
 	}
 
 	// Redis 故障时 fail-open：不回填，直接用 DB 数据做一次性检查
@@ -1413,7 +1444,7 @@ func (s *BillingCacheService) checkUserPlatformQuotaEligibility(
 		return nil
 	}
 
-	// cache MISS 或旧版 entry → 回填完整 entry（含 limits 和 window_start）
+	// cache MISS 或旧版 entry → 回填完整 entry（含推进后的最新 window_start，避免下次命中误清空首单消费）
 	newEntry := &UserPlatformQuotaCacheEntry{
 		DailyUsageUSD:      dailyUsage,
 		WeeklyUsageUSD:     weeklyUsage,
@@ -1422,9 +1453,9 @@ func (s *BillingCacheService) checkUserPlatformQuotaEligibility(
 		DailyLimitUSD:      rec.DailyLimitUSD,
 		WeeklyLimitUSD:     rec.WeeklyLimitUSD,
 		MonthlyLimitUSD:    rec.MonthlyLimitUSD,
-		DailyWindowStart:   rec.DailyWindowStart,
-		WeeklyWindowStart:  rec.WeeklyWindowStart,
-		MonthlyWindowStart: rec.MonthlyWindowStart,
+		DailyWindowStart:   newDailyStart,
+		WeeklyWindowStart:  newWeeklyStart,
+		MonthlyWindowStart: newMonthlyStart,
 	}
 	if s.cache != nil {
 		ttl := time.Duration(s.cfg.Billing.UserPlatformQuotaCacheTTLSeconds) * time.Second

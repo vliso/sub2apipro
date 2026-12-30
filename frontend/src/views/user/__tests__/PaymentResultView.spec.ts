@@ -579,4 +579,33 @@ describe('PaymentResultView', () => {
     expect(resolveOrderPublicByResumeToken).toHaveBeenCalledTimes(3)
     expect(refreshUser).toHaveBeenCalledTimes(1)
   })
+
+  it('completes rendering cleanly when localStorage throws SecurityError in restricted environments', async () => {
+    routeState.query = { resume_token: 'resume-restricted' }
+    resolveOrderPublicByResumeToken.mockResolvedValueOnce({
+      data: orderFactory('COMPLETED'),
+    })
+    const getItemSpy = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new DOMException('Blocked', 'SecurityError')
+    })
+    const removeItemSpy = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+      throw new DOMException('Blocked', 'SecurityError')
+    })
+
+    try {
+      const wrapper = mount(PaymentResultView, {
+        global: {
+          stubs: {
+            OrderStatusBadge: true,
+          },
+        },
+      })
+      await flushPromises()
+      expect(wrapper.text()).toContain('payment.result.success')
+      expect(resolveOrderPublicByResumeToken).toHaveBeenCalledWith('resume-restricted')
+    } finally {
+      getItemSpy.mockRestore()
+      removeItemSpy.mockRestore()
+    }
+  })
 })

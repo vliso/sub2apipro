@@ -43,16 +43,20 @@ func (s *DashboardService) GetBusinessOverview(ctx context.Context) (*DashboardB
 		return nil, fmt.Errorf("dashboard service is nil")
 	}
 
-	now := timezone.Now()
 	s.businessOverviewMu.Lock()
-	if s.businessOverviewCache != nil && now.Sub(s.businessOverviewCacheAt) < dashboardBusinessOverviewCacheTTL {
+	now := timezone.Now()
+	todayStart := timezone.StartOfDay(now)
+	if s.businessOverviewCache != nil && !s.businessOverviewCacheAt.Before(todayStart) &&
+		!s.businessOverviewCacheAt.After(now) &&
+		now.Sub(s.businessOverviewCacheAt) < dashboardBusinessOverviewCacheTTL {
 		cached := s.businessOverviewCache
 		s.businessOverviewMu.Unlock()
 		return cached, nil
 	}
+	s.businessOverviewStarted++
+	request := s.businessOverviewStarted
 	s.businessOverviewMu.Unlock()
 
-	todayStart := timezone.Today()
 	raw := &DashboardBusinessOverview{}
 	if querier, ok := s.usageRepo.(DashboardBusinessOverviewQuerier); ok && querier != nil {
 		var err error
@@ -68,11 +72,16 @@ func (s *DashboardService) GetBusinessOverview(ctx context.Context) (*DashboardB
 	overview := finalizeBusinessOverview(raw, now)
 
 	s.businessOverviewMu.Lock()
-	s.businessOverviewCache = overview
-	s.businessOverviewCacheAt = now
+	// A slower query may finish after a newer snapshot has been published.
+	if request > s.businessOverviewPublished {
+		s.businessOverviewPublished = request
+		s.businessOverviewCache = overview
+		s.businessOverviewCacheAt = now
+	}
+	latest := s.businessOverviewCache
 	s.businessOverviewMu.Unlock()
 
-	return overview, nil
+	return latest, nil
 }
 
 func finalizeBusinessOverview(raw *DashboardBusinessOverview, now time.Time) *DashboardBusinessOverview {

@@ -238,6 +238,7 @@ export default {
         downloadFailed: '下载地址为空',
         restore: '恢复',
         restoreConfirm: '确定要从此备份恢复吗？这将覆盖当前数据库！',
+        restoreUnverifiedConfirm: '该历史备份缺少 SHA-256 完整性校验摘要，无法验证文件未被篡改。确定仍要强制恢复吗？',
         restorePasswordPrompt: '请输入管理员密码以确认恢复操作',
         restoreSuccess: '数据库恢复成功',
         deleteConfirm: '确定要删除此备份吗？',

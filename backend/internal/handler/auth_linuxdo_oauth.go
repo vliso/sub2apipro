@@ -334,7 +334,7 @@ func (h *AuthHandler) LinuxDoOAuthCallback(c *gin.Context) {
 			redirectOAuthError(c, frontendCallback, "session_error", infraerrors.Reason(err), infraerrors.Message(err))
 			return
 		}
-		tokenPair, user, err := h.authService.LoginOrRegisterOAuthWithTokenPairAndPromoCode(
+		_, user, err := h.authService.LoginOrRegisterOAuthWithTokenPairAndPromoCode(
 			c.Request.Context(),
 			email,
 			username,
@@ -343,7 +343,7 @@ func (h *AuthHandler) LinuxDoOAuthCallback(c *gin.Context) {
 			readOAuthPromoCode(c),
 			"linuxdo",
 		)
-		if err == nil {
+		if err == nil && user != nil {
 			if err := applyPendingOAuthBinding(
 				c.Request.Context(),
 				h.entClient(),
@@ -365,10 +365,25 @@ func (h *AuthHandler) LinuxDoOAuthCallback(c *gin.Context) {
 				redirectOAuthError(c, frontendCallback, "session_error", "failed to bind oauth identity", "")
 				return
 			}
-			h.authService.RecordSuccessfulLogin(c.Request.Context(), user.ID)
-			clearOAuthPendingSessionCookie(c, secureCookie)
-			clearOAuthPendingBrowserCookie(c, secureCookie)
-			redirectOAuthTokenPair(c, frontendCallback, tokenPair, redirectTo)
+			// 统一走一次性 PendingAuthSession + /auth/oauth/pending/exchange，
+			// 避免通过 URL Fragment 暴露 JWT，并确保统一经过 TOTP 2FA 门禁。
+			targetUserID := user.ID
+			if err := h.createOAuthPendingSession(c, oauthPendingSessionPayload{
+				Intent:                 oauthIntentLogin,
+				Identity:               identityKey,
+				TargetUserID:           &targetUserID,
+				ResolvedEmail:          user.Email,
+				RedirectTo:             redirectTo,
+				BrowserSessionKey:      browserSessionKey,
+				UpstreamIdentityClaims: upstreamClaims,
+				CompletionResponse: map[string]any{
+					"redirect": redirectTo,
+				},
+			}); err != nil {
+				redirectOAuthError(c, frontendCallback, "session_error", "failed to continue oauth login", "")
+				return
+			}
+			redirectToFrontendCallback(c, frontendCallback)
 			return
 		}
 		if !errors.Is(err, service.ErrOAuthInvitationRequired) {

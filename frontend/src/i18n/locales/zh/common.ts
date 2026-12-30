@@ -480,6 +480,8 @@ export default {
     // VSVE 弹窗式认证
     modal: {
       closeAria: '关闭认证窗口',
+      showPassword: '显示密码',
+      showConfirmationPassword: '显示确认密码',
       orDivider: '或',
       humanVerification: '确认你是真人',
       loginTitle: '登录到 {siteName}',

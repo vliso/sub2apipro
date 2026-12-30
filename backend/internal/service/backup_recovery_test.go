@@ -75,6 +75,7 @@ func TestBackupRecovery_RestoreRejectsRemovedArchive(t *testing.T) {
 	for i, id := range []string{"old", "new"} {
 		record := archiveRecord(id, []string{"2026-09-01T04:00:00Z", "2026-09-15T04:00:00Z"}[i])
 		record.MonthlyArchive = &BackupMonthlyArchive{RetainCount: 1}
+		record.StoreID = seededBackupStoreID()
 		record.S3Key = id
 		store.objects[id] = []byte("payload")
 		require.NoError(t, cleaner.saveRecord(ctx, record))
@@ -116,13 +117,14 @@ func TestBackupRecovery_RestoreRequiresDurableProtection(t *testing.T) {
 	store := newMockObjectStore()
 	svc := newTestBackupService(repo, &mockDumper{}, store)
 	record := archiveRecord("finite-archive", "2026-09-01T04:00:00Z")
+	record.StoreID = seededBackupStoreID()
 	record.MonthlyArchive = &BackupMonthlyArchive{RetainCount: 1}
 	record.S3Key = record.ID
 	require.NoError(t, svc.saveRecord(ctx, record))
 	svc.settingRepo = &backupFailRecordWriteRepo{repo}
 	_, err := svc.StartRestore(ctx, record.ID)
 	svc.wg.Wait()
-	require.Error(t, err, "failed restore-running marker must prevent restore from starting")
+	require.ErrorIs(t, err, context.DeadlineExceeded, "failed restore-running marker must prevent restore from starting")
 }
 
 func TestBackupRecovery_ActiveAndLegacyRestoresKeepProtection(t *testing.T) {
@@ -180,10 +182,10 @@ func TestBackupRecovery_RestoreReservationProtectsFromPeerCleanup(t *testing.T) 
 	record.S3Key = record.ID
 	store.objects[record.ID] = []byte("payload")
 	require.NoError(t, svc.saveRecord(ctx, record))
-	restoring, err := svc.beginBackupRestore(ctx, record.ID)
+	restoring, err := svc.beginBackupRestore(ctx, record)
 	require.NoError(t, err)
 	require.Equal(t, "running", restoring.RestoreStatus)
-	_, err = peer.beginBackupRestore(ctx, record.ID)
+	_, err = peer.beginBackupRestore(ctx, record)
 	require.ErrorIs(t, err, ErrRestoreInProgress)
 	require.NoError(t, peer.cleanupOldBackups(ctx, archiveSchedule(1)))
 	require.Contains(t, store.objects, record.ID)
@@ -208,7 +210,7 @@ func TestBackupRecovery_LateRestoreResultCannotReleaseNewProtection(t *testing.T
 	record.RestoreStartedAt = time.Now().Add(-time.Hour).Format(time.RFC3339)
 	require.NoError(t, svc.saveRecord(ctx, record))
 	svc.recoverStaleRecords()
-	current, err := svc.beginBackupRestore(ctx, record.ID)
+	current, err := svc.beginBackupRestore(ctx, record)
 	require.NoError(t, err)
 	for _, status := range []string{"failed", "completed"} {
 		record.RestoreStatus = status
@@ -219,4 +221,19 @@ func TestBackupRecovery_LateRestoreResultCannotReleaseNewProtection(t *testing.T
 		require.Equal(t, current.RestoreStartedAt, saved.RestoreStartedAt)
 		require.ErrorIs(t, svc.DeleteBackup(ctx, record.ID), ErrRestoreInProgress)
 	}
+}
+
+func TestBackupRecoveryRejectsChangedDestinationDuringRestore(t *testing.T) {
+	ctx := t.Context()
+	svc := newTestBackupService(newMockSettingRepo(), &mockDumper{}, newMockObjectStore())
+	record := &BackupRecord{ID: "identical", Status: "completed", Storage: "s3", StoreID: seededBackupStoreID(), S3Key: "original"}
+	replacement := *record
+	replacement.StoreID = backupStoreID(&BackupS3Config{Bucket: "changed"})
+	require.NoError(t, svc.saveRecord(ctx, &replacement))
+	_, err := svc.beginBackupRestore(ctx, record)
+	require.ErrorContains(t, err, "BACKUP_RECORD_CHANGED")
+	current, err := svc.GetBackupRecord(ctx, record.ID)
+	require.NoError(t, err)
+	require.Empty(t, current.RestoreStatus)
+	require.Equal(t, replacement.StoreID, current.StoreID)
 }

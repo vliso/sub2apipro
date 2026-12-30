@@ -269,21 +269,14 @@ func (s *SubscriptionService) findOrCreateSubscription(ctx context.Context, inpu
 }
 
 func (s *SubscriptionService) maybeInvalidateAssignmentCaches(userID, groupID int64, deferred bool) {
-	// Payment fulfillment owns an outer transaction and performs a synchronous
-	// invalidation after commit. Invalidating inside that transaction can reload
-	// the pre-commit subscription into cache.
+	// Payment fulfillment and redemption own an outer transaction and perform a
+	// synchronous invalidation after commit. Invalidating inside that transaction
+	// can reload the pre-commit subscription into cache.
 	if deferred {
 		return
 	}
 
-	s.InvalidateSubCache(userID, groupID)
-	if s.billingCacheService != nil {
-		go func() {
-			cacheCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			_ = s.billingCacheService.InvalidateSubscription(cacheCtx, userID, groupID)
-		}()
-	}
+	_ = s.invalidateSubscriptionCaches(userID, groupID)
 }
 
 func (s *SubscriptionService) updateExistingSubscriptionTerm(
@@ -693,16 +686,8 @@ func (s *SubscriptionService) ExtendSubscription(ctx context.Context, subscripti
 		return nil, err
 	}
 
-	// 失效订阅缓存
-	s.InvalidateSubCache(sub.UserID, sub.GroupID)
-	if s.billingCacheService != nil {
-		userID, groupID := sub.UserID, sub.GroupID
-		go func() {
-			cacheCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			_ = s.billingCacheService.InvalidateSubscription(cacheCtx, userID, groupID)
-		}()
-	}
+	// 失效订阅缓存（含跨实例 Pub/Sub L1 失效）
+	_ = s.invalidateSubscriptionCaches(sub.UserID, sub.GroupID)
 
 	return sub, nil
 }
@@ -874,13 +859,8 @@ func (s *SubscriptionService) AdminResetQuota(ctx context.Context, subscriptionI
 	if err := s.userSubRepo.ResetUsageWindows(ctx, sub.ID, resetDaily, resetWeekly, resetMonthly, timezone.StartOfDay(now), now); err != nil {
 		return nil, err
 	}
-	// Invalidate L1 ristretto cache. Ristretto's Del() is asynchronous by design,
-	// so call Wait() immediately after to flush pending operations and guarantee
-	// the deleted key is not returned on the very next Get() call.
-	s.InvalidateSubCacheSync(sub.UserID, sub.GroupID)
-	if s.billingCacheService != nil {
-		_ = s.billingCacheService.InvalidateSubscription(ctx, sub.UserID, sub.GroupID)
-	}
+	// Invalidate L1 ristretto cache, Redis billing cache, and cross-instance L1 caches.
+	_ = s.invalidateSubscriptionCaches(sub.UserID, sub.GroupID)
 	// Return the refreshed subscription from DB
 	return s.userSubRepo.GetByID(ctx, subscriptionID)
 }
@@ -923,12 +903,9 @@ func (s *SubscriptionService) CheckAndResetWindows(ctx context.Context, sub *Use
 		needsInvalidateCache = true
 	}
 
-	// 如果有窗口被重置，失效缓存以保持一致性
+	// 如果有窗口被重置，失效缓存以保持跨实例一致性
 	if needsInvalidateCache {
-		s.InvalidateSubCache(sub.UserID, sub.GroupID)
-		if s.billingCacheService != nil {
-			_ = s.billingCacheService.InvalidateSubscription(ctx, sub.UserID, sub.GroupID)
-		}
+		_ = s.invalidateSubscriptionCaches(sub.UserID, sub.GroupID)
 	}
 
 	return nil

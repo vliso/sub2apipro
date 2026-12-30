@@ -229,6 +229,7 @@ export interface LoginAgreementDocument {
 }
 
 export interface PublicSettings {
+  optimization_pages?: Record<string, import('./optimization').PublishedPage>
   registration_enabled: boolean
   email_verify_enabled: boolean
   force_email_on_third_party_signup: boolean
@@ -2342,6 +2343,8 @@ export interface UserErrorListParams {
   page_size?: number
   start_date?: string
   end_date?: string
+  start_time?: string
+  end_time?: string
   timezone?: string
   model?: string
   status_code?: number
@@ -2367,6 +2370,8 @@ export interface UsageQueryParams {
   billing_mode?: string | null
   start_date?: string
   end_date?: string
+  start_time?: string
+  end_time?: string
   timezone?: string
   sort_by?: string
   sort_order?: 'asc' | 'desc'
@@ -2600,6 +2605,7 @@ export interface TotpEnableResponse {
 export interface TotpDisableRequest {
   email_code?: string
   password?: string
+  totp_code: string
 }
 
 export interface TotpVerificationMethod {

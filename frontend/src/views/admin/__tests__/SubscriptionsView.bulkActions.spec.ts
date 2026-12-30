@@ -2,14 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import SubscriptionsView from '../SubscriptionsView.vue'
 
-const { list, bulkAction, bulkAssign, listUsers, showError } = vi.hoisted(() => ({
-  list: vi.fn(), bulkAction: vi.fn(), bulkAssign: vi.fn(), listUsers: vi.fn(), showError: vi.fn()
+const { list, bulkAction, bulkAssign, listUsers, searchUsers, showError } = vi.hoisted(() => ({
+  list: vi.fn(), bulkAction: vi.fn(), bulkAssign: vi.fn(), listUsers: vi.fn(), searchUsers: vi.fn(), showError: vi.fn()
 }))
 
 vi.mock('@/api/admin', () => ({
   adminAPI: {
     subscriptions: { list, bulkAction, bulkAssign },
     groups: { getAll: vi.fn().mockResolvedValue([]) },
+    usage: { searchUsers },
     users: { list: listUsers }
   }
 }))
@@ -140,4 +141,74 @@ describe('subscription bulk operations', () => {
     expect(bulkAssign).toHaveBeenLastCalledWith({ user_ids: [22], group_id: 7, validity_days: 30 })
     expect(form.find('[data-test="assign-users"]').exists()).toBe(false)
   })
+})
+
+it('keeps the newest assignment search results', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  await wrapper.findAll('button').find(button => button.text() === 'admin.subscriptions.assignSubscription')!.trigger('click')
+  const form = wrapper.get('#assign-subscription-form')
+  const input = form.get('[data-assign-user-search] input')
+  let finish!: (value: unknown) => void
+  listUsers.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    .mockResolvedValueOnce({ items: [{ id: 22, email: 'second@example.com' }] })
+  await input.trigger('focus')
+  for (const keyword of ['first', 'second']) {
+    await input.setValue(keyword)
+    await vi.advanceTimersByTimeAsync(300)
+    await flushPromises()
+  }
+  expect(form.text()).toContain('second@example.com')
+  finish({ items: [{ id: 11, email: 'first@example.com' }] })
+  await flushPromises()
+  expect((input.element as HTMLInputElement).value).toBe('second')
+  expect(form.get('[data-assign-user-search] button').text()).toContain('second@example.com')
+})
+
+it('invalidates toolbar candidates immediately during debounce and on clear', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const field = wrapper.get('[data-filter-user-search]')
+  const input = field.get('input')
+  let finish!: (value: unknown) => void
+  searchUsers.mockResolvedValueOnce([{ id: 11, email: 'first@example.com' }])
+    .mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  await input.trigger('focus')
+  await input.setValue('first')
+  await vi.advanceTimersByTimeAsync(300)
+  expect(field.text()).toContain('first@example.com')
+  await input.setValue('second')
+  expect(field.find('button').exists()).toBe(false)
+  await vi.advanceTimersByTimeAsync(300)
+  await input.setValue('third')
+  finish([{ id: 22, email: 'second@example.com' }])
+  await flushPromises()
+  expect(field.text()).toContain('common.loading')
+  expect(field.find('button').exists()).toBe(false)
+  await input.setValue('')
+  await vi.advanceTimersByTimeAsync(300)
+  expect(searchUsers).toHaveBeenCalledTimes(2)
+  expect(field.text()).not.toContain('common.loading')
+})
+
+it.each(['close', 'batch'])('discards assignment responses after %s', async action => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const open = wrapper.findAll('button').find(button => button.text() === 'admin.subscriptions.assignSubscription')!
+  await open.trigger('click')
+  const form = wrapper.get('#assign-subscription-form')
+  const input = form.get('[data-assign-user-search] input')
+  let finish!: (value: unknown) => void
+  listUsers.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  await input.trigger('focus')
+  await input.setValue('first')
+  await vi.advanceTimersByTimeAsync(300)
+  if (action === 'batch') {
+    await form.get('input[type="checkbox"]').setValue(true)
+  } else {
+    await wrapper.findAll('button').find(button => button.text() === 'common.cancel')!.trigger('click')
+    expect(wrapper.find('#assign-subscription-form').exists()).toBe(false)
+    await open.trigger('click')
+  }
+  finish({ items: [{ id: 11, email: 'first@example.com' }] })
+  await flushPromises()
+  await wrapper.get('[data-assign-user-search] input').trigger('focus')
+  expect(wrapper.get('[data-assign-user-search]').text()).not.toContain('first@example.com')
 })

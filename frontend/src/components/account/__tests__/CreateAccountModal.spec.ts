@@ -224,6 +224,25 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
 
   afterEach(() => vi.useRealTimers())
 
+  it('keeps the platform icon and pressed state aligned across platform rows', async () => {
+    const wrapper = mountModal()
+    const row = wrapper.get('[data-tour="account-form-platform"]')
+    const buttons = row.findAll('button')
+    expect(buttons.map(button => button.get('platform-icon-stub').attributes('platform'))).toEqual([
+      'anthropic', 'openai', 'gemini', 'antigravity', 'grok', 'typesafe',
+    ])
+    for (const icon of wrapper.findAll('.account-platform-row platform-icon-stub')) {
+      expect(icon.attributes('size')).toBe('md')
+      expect(icon.attributes('branded')).toBe('true')
+    }
+    await buttons[1].trigger('click')
+    expect(buttons[1].attributes('aria-pressed')).toBe('true')
+    await selectButtonByText(wrapper, 'Kimi')
+    expect(buttons[1].attributes('aria-pressed')).toBe('false')
+    expect(wrapper.get('.account-platform-row button[aria-pressed="true"]').text()).toBe('Kimi')
+    wrapper.unmount()
+  })
+
   it('fills the name and notes from the unsaved API key and its adaptive Chat URL', async () => {
     const wrapper = mountModal()
     await selectButtonByText(wrapper, 'Kimi')

@@ -15,6 +15,30 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestBatchImageCleanupService_RestartAfterImmediateStop(t *testing.T) {
+	svc, _, _ := newTestBatchImageCleanupService()
+	svc.Config.BatchImage.Enabled = true
+	t.Cleanup(svc.Stop)
+
+	var previous chan struct{}
+	for range 5 {
+		svc.Start()
+		done := svc.done
+		require.NotNil(t, done)
+		require.NotEqual(t, previous, done)
+		svc.Start()
+		require.Equal(t, done, svc.done)
+		svc.Stop()
+		svc.Stop()
+		select {
+		case <-done:
+		default:
+			t.Fatal("Stop returned before the cleanup worker finished")
+		}
+		previous = done
+	}
+}
+
 func TestBatchImageCleanupService_DeleteOutputsForOwner(t *testing.T) {
 	ctx := context.Background()
 

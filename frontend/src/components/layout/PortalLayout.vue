@@ -185,6 +185,7 @@ import { useAuthModal } from '@/composables/useAuthModal'
 import { useJellyScroll } from '@/composables/useJellyScroll'
 import { useThemeMode } from '@/composables/useThemeMode'
 import { useAppStore, useAuthStore } from '@/stores'
+import { sanitizeUrl } from '@/utils/url'
 
 withDefaults(
   defineProps<{
@@ -208,7 +209,7 @@ useJellyScroll(portalFrameRef)
 const currentYear = new Date().getFullYear()
 const siteName = computed(() => appStore.siteName || 'VSVE')
 const siteSubtitle = computed(() => appStore.cachedPublicSettings?.site_subtitle?.trim() || '')
-const docUrl = computed(() => appStore.docUrl || appStore.cachedPublicSettings?.doc_url || '')
+const docUrl = computed(() => sanitizeUrl(appStore.docUrl || appStore.cachedPublicSettings?.doc_url || ''))
 const contactInfo = computed(() => appStore.contactInfo || appStore.cachedPublicSettings?.contact_info || '')
 const modelPlazaEnabled = computed(
   () => appStore.cachedPublicSettings?.model_plaza_enabled !== false

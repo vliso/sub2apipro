@@ -315,7 +315,7 @@ func plazaImageDisplayPricing(p *ChannelModelPricing, g *Group) *ChannelModelPri
 	}
 	channelExplicitTierPrice := func(label string) *float64 {
 		for i := range p.Intervals {
-			if p.Intervals[i].TierLabel == label && p.Intervals[i].PerRequestPrice != nil {
+			if strings.EqualFold(p.Intervals[i].TierLabel, label) && p.Intervals[i].PerRequestPrice != nil {
 				return p.Intervals[i].PerRequestPrice
 			}
 		}

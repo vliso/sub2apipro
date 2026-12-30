@@ -51,4 +51,18 @@ describe('Airwallex checkout lifecycle', () => {
     await flushPromises()
     expect(mocks.redirectToCheckout).toHaveBeenCalledTimes(leave ? 0 : 1)
   })
+
+  it('recovers cleanly with missing-params error instead of infinite spinner when localStorage throws SecurityError', async () => {
+    const getItemSpy = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new DOMException('Blocked by sandbox', 'SecurityError')
+    })
+    try {
+      const wrapper = mountView()
+      await flushPromises()
+      expect(wrapper.text()).toContain('payment.airwallexMissingParams')
+      expect(mocks.init).not.toHaveBeenCalled()
+    } finally {
+      getItemSpy.mockRestore()
+    }
+  })
 })

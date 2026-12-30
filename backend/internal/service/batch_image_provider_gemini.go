@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/base64"
@@ -12,6 +13,7 @@ import (
 	"net/http"
 	"net/textproto"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -102,9 +104,25 @@ func (p *GeminiAPIBatchImageProvider) Submit(ctx context.Context, job *BatchImag
 		input.Model = job.Model
 	}
 
-	jsonl, err := BuildGeminiBatchJSONL(input)
+	tmpFile, err := os.CreateTemp("", "sub2api-gemini-batch-*.jsonl")
 	if err != nil {
+		return nil, fmt.Errorf("create batch jsonl temp file: %w", err)
+	}
+	tmpPath := tmpFile.Name()
+	defer func() {
+		_ = tmpFile.Close()
+		_ = os.Remove(tmpPath)
+	}()
+
+	bw := bufio.NewWriterSize(tmpFile, 64*1024)
+	if err := WriteGeminiBatchJSONL(bw, input); err != nil {
 		return nil, err
+	}
+	if err := bw.Flush(); err != nil {
+		return nil, fmt.Errorf("flush batch jsonl temp file: %w", err)
+	}
+	if _, err := tmpFile.Seek(0, io.SeekStart); err != nil {
+		return nil, fmt.Errorf("rewind batch jsonl temp file: %w", err)
 	}
 
 	displayName := strings.TrimSpace(input.DisplayName)
@@ -112,7 +130,7 @@ func (p *GeminiAPIBatchImageProvider) Submit(ctx context.Context, job *BatchImag
 		displayName = strings.TrimSpace(input.BatchID)
 	}
 
-	uploaded, err := p.client.UploadJSONL(ctx, apiKey, displayName, bytes.NewReader(jsonl))
+	uploaded, err := p.client.UploadJSONL(ctx, apiKey, displayName, tmpFile)
 	if err != nil {
 		return nil, mapGeminiClientError(err)
 	}
@@ -270,33 +288,42 @@ type geminiGenerationConfig struct {
 }
 
 func BuildGeminiBatchJSONL(input BatchImageInput) ([]byte, error) {
+	var buf bytes.Buffer
+	if err := WriteGeminiBatchJSONL(&buf, input); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// WriteGeminiBatchJSONL streams JSONL batch lines directly to w without buffering
+// the full payload in memory.
+func WriteGeminiBatchJSONL(w io.Writer, input BatchImageInput) error {
 	if strings.TrimSpace(input.Model) == "" {
-		return nil, batchImageProviderInputError("model is required")
+		return batchImageProviderInputError("model is required")
 	}
 	if len(input.Items) == 0 {
-		return nil, batchImageProviderInputError("at least one item is required")
+		return batchImageProviderInputError("at least one item is required")
 	}
 
 	seen := make(map[string]struct{}, len(input.Items))
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
+	enc := json.NewEncoder(w)
 	for _, item := range input.Items {
 		customID := strings.TrimSpace(item.CustomID)
 		if customID == "" {
-			return nil, batchImageProviderInputError("custom_id is required")
+			return batchImageProviderInputError("custom_id is required")
 		}
 		if _, ok := seen[customID]; ok {
-			return nil, batchImageProviderInputError("duplicate custom_id %q", customID)
+			return batchImageProviderInputError("duplicate custom_id %q", customID)
 		}
 		seen[customID] = struct{}{}
 
 		prompt := strings.TrimSpace(item.Prompt)
 		if prompt == "" {
-			return nil, batchImageProviderInputError("prompt is required for custom_id %q", customID)
+			return batchImageProviderInputError("prompt is required for custom_id %q", customID)
 		}
 		parts, err := batchImageGeminiParts(prompt, item.ReferenceImages)
 		if err != nil {
-			return nil, err
+			return err
 		}
 
 		// TODO(batch-image): add response_mime_type/aspect_ratio/image_size once the
@@ -313,10 +340,10 @@ func BuildGeminiBatchJSONL(input BatchImageInput) ([]byte, error) {
 			},
 		}
 		if err := enc.Encode(line); err != nil {
-			return nil, err
+			return err
 		}
 	}
-	return buf.Bytes(), nil
+	return nil
 }
 
 func batchImageGeminiParts(prompt string, refs []BatchImageReference) ([]geminiPart, error) {
@@ -480,38 +507,49 @@ func batchImageDefaultHTTPClient() *http.Client {
 }
 
 func (c *GeminiBatchHTTPClient) UploadJSONL(ctx context.Context, apiKey string, displayName string, r io.Reader) (*GeminiUploadedFile, error) {
-	var body bytes.Buffer
-	writer := multipart.NewWriter(&body)
-	metadataHeader := textproto.MIMEHeader{}
-	metadataHeader.Set("Content-Disposition", `form-data; name="metadata"`)
-	metadataHeader.Set("Content-Type", "application/json; charset=utf-8")
-	metadataPart, err := writer.CreatePart(metadataHeader)
-	if err != nil {
-		return nil, err
-	}
-	metadata := map[string]any{"file": map[string]any{"displayName": displayName, "mimeType": "application/jsonl"}}
-	if err := json.NewEncoder(metadataPart).Encode(metadata); err != nil {
-		return nil, err
-	}
-	fileHeader := textproto.MIMEHeader{}
-	fileHeader.Set("Content-Disposition", `form-data; name="file"; filename="batch.jsonl"`)
-	fileHeader.Set("Content-Type", "application/jsonl")
-	filePart, err := writer.CreatePart(fileHeader)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := io.Copy(filePart, r); err != nil {
-		return nil, err
-	}
-	if err := writer.Close(); err != nil {
-		return nil, err
-	}
+	pr, pw := io.Pipe()
+	writer := multipart.NewWriter(pw)
+	contentType := writer.FormDataContentType()
 
-	req, err := c.newRequest(ctx, http.MethodPost, "/upload/v1beta/files?uploadType=multipart", apiKey, &body)
+	go func() {
+		metadataHeader := textproto.MIMEHeader{}
+		metadataHeader.Set("Content-Disposition", `form-data; name="metadata"`)
+		metadataHeader.Set("Content-Type", "application/json; charset=utf-8")
+		metadataPart, err := writer.CreatePart(metadataHeader)
+		if err != nil {
+			_ = pw.CloseWithError(err)
+			return
+		}
+		metadata := map[string]any{"file": map[string]any{"displayName": displayName, "mimeType": "application/jsonl"}}
+		if err := json.NewEncoder(metadataPart).Encode(metadata); err != nil {
+			_ = pw.CloseWithError(err)
+			return
+		}
+		fileHeader := textproto.MIMEHeader{}
+		fileHeader.Set("Content-Disposition", `form-data; name="file"; filename="batch.jsonl"`)
+		fileHeader.Set("Content-Type", "application/jsonl")
+		filePart, err := writer.CreatePart(fileHeader)
+		if err != nil {
+			_ = pw.CloseWithError(err)
+			return
+		}
+		if _, err := io.Copy(filePart, r); err != nil {
+			_ = pw.CloseWithError(err)
+			return
+		}
+		if err := writer.Close(); err != nil {
+			_ = pw.CloseWithError(err)
+			return
+		}
+		_ = pw.Close()
+	}()
+
+	req, err := c.newRequest(ctx, http.MethodPost, "/upload/v1beta/files?uploadType=multipart", apiKey, pr)
 	if err != nil {
+		_ = pr.CloseWithError(err)
 		return nil, err
 	}
-	req.Header.Set("Content-Type", writer.FormDataContentType())
+	req.Header.Set("Content-Type", contentType)
 
 	var resp struct {
 		File *GeminiUploadedFile `json:"file"`

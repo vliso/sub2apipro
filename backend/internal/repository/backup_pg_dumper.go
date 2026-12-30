@@ -153,9 +153,14 @@ var (
 	// pg_dump 17.6+/18 emits \restrict <alnum> and \unrestrict <alnum> guards;
 	// all other psql backslash meta-commands outside COPY data blocks are rejected.
 	safePSQLRestrictLineRe = regexp.MustCompile(`^\\(?:restrict|unrestrict)\s+[A-Za-z0-9_-]+$`)
-	copyFromStdinRe        = regexp.MustCompile(`(?i)\bcopy\b.*\bfrom\s+stdin\b`)
-	copyProgramRe          = regexp.MustCompile(`(?i)\bcopy\b.*\b(?:from|to)\s+program\b`)
+	copyFromStdinRe        = regexp.MustCompile(`(?i)^\s*copy\s+[a-z0-9_."]+\s*(?:\([^)]*\)\s*)?from\s+stdin\b`)
+	copyProgramRe          = regexp.MustCompile(`(?i)(?:^\s*copy\b[\s\S]*\b(?:from|to)\s+program\b|\b(?:from|to)\s+program\b)`)
 	dollarQuoteTagRe       = regexp.MustCompile(`^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$`)
+)
+
+const (
+	maxSafePSQLStmtBufBytes   = 64 * 1024
+	maxSafePSQLDollarBufBytes = 256 * 1024
 )
 
 // safePSQLRestoreReader wraps a SQL stream and blocks psql client meta-commands
@@ -172,7 +177,9 @@ type safePSQLRestoreReader struct {
 	inDoubleQuote  bool
 	blockComment   int
 	dollarTag      string
+	dollarBuf      strings.Builder
 	stmtBuf        strings.Builder
+	lastBufByte    byte
 	safetyErr      error
 	eof            bool
 }
@@ -210,6 +217,13 @@ func (s *safePSQLRestoreReader) Read(p []byte) (int, error) {
 		}
 		if err != nil {
 			if errors.Is(err, io.EOF) {
+				if vErr := s.inspectEOF(); vErr != nil {
+					s.safetyErr = vErr
+					if s.onUnsafe != nil {
+						s.onUnsafe()
+					}
+					return 0, vErr
+				}
 				s.eof = true
 				if len(s.pending) == 0 {
 					return 0, io.EOF
@@ -222,6 +236,74 @@ func (s *safePSQLRestoreReader) Read(p []byte) (int, error) {
 	n := copy(p, s.pending)
 	s.pending = s.pending[n:]
 	return n, nil
+}
+
+func (s *safePSQLRestoreReader) inspectEOF() error {
+	if s.stmtBuf.Len() > 0 {
+		stmt := strings.TrimSpace(s.stmtBuf.String())
+		s.stmtBuf.Reset()
+		s.lastBufByte = 0
+		if copyProgramRe.MatchString(stmt) {
+			return fmt.Errorf("rejected unsafe COPY PROGRAM statement on line %d", s.lineNum)
+		}
+	}
+	if s.dollarBuf.Len() > 0 {
+		body := s.dollarBuf.String()
+		s.dollarBuf.Reset()
+		if copyProgramRe.MatchString(body) {
+			return fmt.Errorf("rejected unsafe COPY PROGRAM inside dollar-quoted block on line %d", s.lineNum)
+		}
+	}
+	return nil
+}
+
+func (s *safePSQLRestoreReader) appendStmtByte(ch byte) error {
+	if ch == ' ' || ch == '\t' {
+		if s.stmtBuf.Len() > 0 && s.lastBufByte != ' ' && s.stmtBuf.Len() < maxSafePSQLStmtBufBytes {
+			_ = s.stmtBuf.WriteByte(' ')
+			s.lastBufByte = ' '
+		}
+		return nil
+	}
+	if s.stmtBuf.Len() >= maxSafePSQLStmtBufBytes {
+		if strings.HasPrefix(strings.ToUpper(s.stmtBuf.String()), "COPY ") {
+			return fmt.Errorf("rejected oversized COPY statement on line %d", s.lineNum)
+		}
+		return nil
+	}
+	_ = s.stmtBuf.WriteByte(ch)
+	s.lastBufByte = ch
+	return nil
+}
+
+func (s *safePSQLRestoreReader) appendStmtString(str string) error {
+	for idx := 0; idx < len(str); idx++ {
+		if err := s.appendStmtByte(str[idx]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *safePSQLRestoreReader) appendDollarByte(ch byte) error {
+	if s.dollarBuf.Len() >= maxSafePSQLDollarBufBytes {
+		// Scan the full chunk before retaining the overlapping tail so an
+		// attacker cannot hide COPY ... PROGRAM at the start of a >256 KiB
+		// dollar-quoted body and pad it out of the buffer.
+		tail := s.dollarBuf.String()
+		if copyProgramRe.MatchString(tail) {
+			s.dollarBuf.Reset()
+			return fmt.Errorf("rejected unsafe COPY PROGRAM inside dollar-quoted block on line %d", s.lineNum)
+		}
+		s.dollarBuf.Reset()
+		if len(tail) > 4096 {
+			_, _ = s.dollarBuf.WriteString(tail[len(tail)-4096:])
+		} else {
+			_, _ = s.dollarBuf.WriteString(tail)
+		}
+	}
+	_ = s.dollarBuf.WriteByte(ch)
+	return nil
 }
 
 func (s *safePSQLRestoreReader) inspectLine(raw []byte) error {
@@ -261,9 +343,16 @@ func (s *safePSQLRestoreReader) inspectLine(raw []byte) error {
 
 		if s.dollarTag != "" {
 			if strings.HasPrefix(line[i:], s.dollarTag) {
+				if copyProgramRe.MatchString(s.dollarBuf.String()) {
+					return fmt.Errorf("rejected unsafe COPY PROGRAM inside dollar-quoted block on line %d", s.lineNum)
+				}
+				s.dollarBuf.Reset()
 				i += len(s.dollarTag)
 				s.dollarTag = ""
 				continue
+			}
+			if err := s.appendDollarByte(line[i]); err != nil {
+				return err
 			}
 			i++
 			continue
@@ -313,26 +402,33 @@ func (s *safePSQLRestoreReader) inspectLine(raw []byte) error {
 		if (line[i] == 'E' || line[i] == 'e') && i+1 < len(line) && line[i+1] == '\'' {
 			s.inSingleQuote = true
 			s.singleQuoteEsc = true
-			_, _ = s.stmtBuf.WriteString("''")
+			if err := s.appendStmtString("''"); err != nil {
+				return err
+			}
 			i += 2
 			continue
 		}
 		if line[i] == '\'' {
 			s.inSingleQuote = true
 			s.singleQuoteEsc = false
-			_, _ = s.stmtBuf.WriteString("''")
+			if err := s.appendStmtString("''"); err != nil {
+				return err
+			}
 			i++
 			continue
 		}
 		if line[i] == '"' {
 			s.inDoubleQuote = true
-			_ = s.stmtBuf.WriteByte(' ')
+			if err := s.appendStmtString(`"_"`); err != nil {
+				return err
+			}
 			i++
 			continue
 		}
 		if line[i] == '$' {
 			if tag := dollarQuoteTagRe.FindString(line[i:]); tag != "" {
 				s.dollarTag = tag
+				s.dollarBuf.Reset()
 				i += len(tag)
 				continue
 			}
@@ -340,22 +436,37 @@ func (s *safePSQLRestoreReader) inspectLine(raw []byte) error {
 
 		ch := line[i]
 		if ch == ';' {
-			stmt := s.stmtBuf.String()
+			stmt := strings.TrimSpace(s.stmtBuf.String())
 			s.stmtBuf.Reset()
+			s.lastBufByte = 0
 			if copyProgramRe.MatchString(stmt) {
 				return fmt.Errorf("rejected unsafe COPY PROGRAM statement on line %d", s.lineNum)
 			}
 			if copyFromStdinRe.MatchString(stmt) {
+				rest := strings.TrimSpace(line[i+1:])
+				if rest != "" && !strings.HasPrefix(rest, "--") {
+					return fmt.Errorf("rejected trailing tokens after COPY FROM STDIN on line %d", s.lineNum)
+				}
 				s.inCopyData = true
 				return nil
 			}
-		} else if s.stmtBuf.Len() < 4096 {
-			_ = s.stmtBuf.WriteByte(ch)
+		} else {
+			if err := s.appendStmtByte(ch); err != nil {
+				return err
+			}
 		}
 		i++
 	}
-	if !s.inSingleQuote && !s.inDoubleQuote && s.blockComment == 0 && s.dollarTag == "" && s.stmtBuf.Len() < 4096 {
-		_ = s.stmtBuf.WriteByte(' ')
+	if s.dollarTag != "" {
+		s.appendDollarByte(' ')
+		if copyProgramRe.MatchString(s.dollarBuf.String()) {
+			return fmt.Errorf("rejected unsafe COPY PROGRAM inside dollar-quoted block on line %d", s.lineNum)
+		}
+	}
+	if !s.inSingleQuote && !s.inDoubleQuote && s.blockComment == 0 && s.dollarTag == "" {
+		if err := s.appendStmtByte(' '); err != nil {
+			return err
+		}
 	}
 	return nil
 }

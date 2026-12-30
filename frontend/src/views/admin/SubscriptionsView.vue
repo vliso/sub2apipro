@@ -36,7 +36,7 @@
 
               <!-- User Dropdown -->
               <div
-                v-if="showFilterUserDropdown && (filterUserResults.length > 0 || filterUserKeyword)"
+                v-if="showFilterUserDropdown && !selectedFilterUser && filterUserKeyword"
                 class="absolute z-50 mt-1 max-h-60 w-full overflow-auto rounded-lg border border-gray-200 bg-white shadow-lg dark:border-dark-700 dark:bg-dark-800"
               >
                 <div
@@ -104,6 +104,7 @@
             <!-- Column Settings Dropdown -->
             <div class="relative" ref="columnDropdownRef">
               <button
+                :aria-expanded="showColumnDropdown"
                 @click="showColumnDropdown = !showColumnDropdown"
                 class="btn btn-secondary px-2 md:px-3"
                 :title="t('admin.users.columnSettings')"
@@ -116,7 +117,8 @@
               <!-- Dropdown menu -->
               <div
                 v-if="showColumnDropdown"
-                class="absolute right-0 z-50 mt-2 w-48 origin-top-right rounded-lg border border-gray-200 bg-white shadow-lg dark:border-dark-700 dark:bg-dark-800"
+                ref="columnPanelRef"
+                class="absolute z-50 w-48 overflow-y-auto overscroll-contain rounded-lg border border-gray-200 bg-white shadow-lg dark:border-dark-700 dark:bg-dark-800"
               >
                 <div class="p-2">
                   <!-- User column mode selection -->
@@ -528,7 +530,7 @@
             </button>
             <!-- User Dropdown -->
             <div
-              v-if="showUserDropdown && (userSearchResults.length > 0 || userSearchKeyword)"
+              v-if="showUserDropdown && !selectedUser && userSearchKeyword"
               class="absolute z-50 mt-1 max-h-60 w-full overflow-auto rounded-lg border border-gray-200 bg-white shadow-lg dark:border-dark-700 dark:bg-dark-800"
             >
               <div
@@ -841,7 +843,8 @@
 
 <script setup lang="ts">
 import { formatSiteMoney } from '@/composables/useSiteCurrency'
-import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
+import { ref, shallowRef, reactive, computed, onMounted, onUnmounted } from 'vue'
+import { useAnchoredPanel } from '@/composables/useAnchoredPanel'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { adminAPI } from '@/api/admin'
@@ -998,6 +1001,7 @@ const columns = computed<Column[]>(() =>
 
 // Column dropdown state
 const showColumnDropdown = ref(false)
+const columnPanelRef = useAnchoredPanel(showColumnDropdown)
 const columnDropdownRef = ref<HTMLElement | null>(null)
 
 // Filter options
@@ -1045,22 +1049,29 @@ const handleBulkCompleted = async (result: SubscriptionBulkActionResult) => {
 
 // Toolbar user filter (fuzzy search -> select user_id)
 const filterUserKeyword = ref('')
-const filterUserResults = ref<SimpleUser[]>([])
-const filterUserLoading = ref(false)
+const {
+  results: filterUserResults, loading: filterUserLoading,
+  search: searchFilterUsers, reset: resetFilterSearch
+} = useUserSearch<SimpleUser>(keyword => adminAPI.usage.searchUsers(keyword))
 const showFilterUserDropdown = ref(false)
 const selectedFilterUser = ref<SimpleUser | null>(null)
-let filterUserSearchTimeout: ReturnType<typeof setTimeout> | null = null
 
 // User search state
 const userSearchKeyword = ref('')
-const userSearchResults = ref<AdminUser[]>([])
-const userSearchLoading = ref(false)
+const {
+  results: userSearchResults, loading: userSearchLoading,
+  search: searchUsers, reset: resetUserSearch
+} = useUserSearch<AdminUser>(async keyword => {
+  const response = await adminAPI.users.list(1, 30, {
+    search: keyword, sort_by: 'email', sort_order: 'asc'
+  })
+  return response.items
+})
 const showUserDropdown = ref(false)
 const selectedUser = ref<AdminUser | null>(null)
 const batchAssignEnabled = ref(false)
 const assignUsers = ref<AdminUser[]>([])
 const batchAssignResult = ref<BulkAssignSubscriptionResult | null>(null)
-let userSearchTimeout: ReturnType<typeof setTimeout> | null = null
 
 const filters = reactive({
   status: 'active',
@@ -1188,41 +1199,54 @@ const loadGroups = async () => {
   }
 }
 
-// Toolbar user filter search with debounce
-const debounceSearchFilterUsers = () => {
-  if (filterUserSearchTimeout) {
-    clearTimeout(filterUserSearchTimeout)
+// Each search field owns its own timer and generation. Invalidate on input,
+// before the debounce window, so previous results cannot be selected.
+function useUserSearch<T>(load: (keyword: string) => Promise<T[]>) {
+  const results = shallowRef<T[]>([])
+  const loading = ref(false)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let generation = 0
+
+  function reset() {
+    generation++
+    clearTimeout(timer)
+    results.value = []
+    loading.value = false
   }
-  filterUserSearchTimeout = setTimeout(searchFilterUsers, 300)
+
+  function search(keyword: string) {
+    reset()
+    if (!keyword) return
+    const current = generation
+    loading.value = true
+    timer = setTimeout(async () => {
+      try {
+        const users = await load(keyword)
+        if (generation === current) results.value = users
+      } catch (error) {
+        if (generation === current) console.error('Failed to search users:', error)
+      } finally {
+        if (generation === current) loading.value = false
+      }
+    }, 300)
+  }
+
+  onUnmounted(reset)
+  return { results, loading, search, reset }
 }
 
-const searchFilterUsers = async () => {
+const debounceSearchFilterUsers = () => {
   const keyword = filterUserKeyword.value.trim()
-
-  // Clear active user filter if user modified the search keyword
   if (selectedFilterUser.value && keyword !== selectedFilterUser.value.email) {
     selectedFilterUser.value = null
     filters.user_id = null
     applyFilters()
   }
-
-  if (!keyword) {
-    filterUserResults.value = []
-    return
-  }
-
-  filterUserLoading.value = true
-  try {
-    filterUserResults.value = await adminAPI.usage.searchUsers(keyword)
-  } catch (error) {
-    console.error('Failed to search users:', error)
-    filterUserResults.value = []
-  } finally {
-    filterUserLoading.value = false
-  }
+  searchFilterUsers(keyword)
 }
 
 const selectFilterUser = (user: SimpleUser) => {
+  resetFilterSearch()
   selectedFilterUser.value = user
   filterUserKeyword.value = user.email
   showFilterUserDropdown.value = false
@@ -1233,7 +1257,7 @@ const selectFilterUser = (user: SimpleUser) => {
 const clearFilterUser = () => {
   selectedFilterUser.value = null
   filterUserKeyword.value = ''
-  filterUserResults.value = []
+  resetFilterSearch()
   showFilterUserDropdown.value = false
   filters.user_id = null
   applyFilters()
@@ -1246,42 +1270,17 @@ const debounceSearchUsers = () => {
     selectedUser.value = null
     assignForm.user_id = null
   }
-  if (userSearchTimeout) {
-    clearTimeout(userSearchTimeout)
-  }
-  userSearchTimeout = setTimeout(searchUsers, 300)
-}
-
-const searchUsers = async () => {
-  const keyword = userSearchKeyword.value.trim()
-
-  if (!keyword) {
-    userSearchResults.value = []
-    return
-  }
-
-  userSearchLoading.value = true
-  try {
-    const result = await adminAPI.users.list(1, 30, {
-      search: keyword, sort_by: 'email', sort_order: 'asc'
-    })
-    userSearchResults.value = result.items
-  } catch (error) {
-    console.error('Failed to search users:', error)
-    userSearchResults.value = []
-  } finally {
-    userSearchLoading.value = false
-  }
+  searchUsers(userSearchKeyword.value.trim())
 }
 
 const selectUser = (user: AdminUser) => {
   if (submitting.value) return
+  resetUserSearch()
   if (batchAssignEnabled.value) {
     if (assignUsers.value.length < 100 && !assignUsers.value.some((selected) => selected.id === user.id)) {
       assignUsers.value = [...assignUsers.value, user]
     }
     userSearchKeyword.value = ''
-    userSearchResults.value = []
     showUserDropdown.value = false
     return
   }
@@ -1294,7 +1293,7 @@ const selectUser = (user: AdminUser) => {
 const clearUserSelection = () => {
   selectedUser.value = null
   userSearchKeyword.value = ''
-  userSearchResults.value = []
+  resetUserSearch()
   assignForm.user_id = null
 }
 
@@ -1329,15 +1328,9 @@ const closeAssignModal = () => {
   if (submitting.value) return
   showAssignModal.value = false
   batchAssignEnabled.value = false
-  assignUsers.value = []
-  batchAssignResult.value = null
-  assignForm.user_id = null
+  resetAssignUsers()
   assignForm.group_id = null
   assignForm.validity_days = 30
-  // Clear user search state
-  selectedUser.value = null
-  userSearchKeyword.value = ''
-  userSearchResults.value = []
   showUserDropdown.value = false
 }
 
@@ -1617,12 +1610,6 @@ onMounted(() => {
 
 onUnmounted(() => {
   document.removeEventListener('click', handleClickOutside)
-  if (filterUserSearchTimeout) {
-    clearTimeout(filterUserSearchTimeout)
-  }
-  if (userSearchTimeout) {
-    clearTimeout(userSearchTimeout)
-  }
 })
 </script>
 

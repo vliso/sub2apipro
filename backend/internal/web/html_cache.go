@@ -5,22 +5,24 @@ package web
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/optimization"
 	"sync"
 )
 
 // HTMLCache manages the cached index.html with injected settings
 type HTMLCache struct {
 	mu              sync.RWMutex
-	cachedHTML      []byte
-	etag            string
+	entry           *CachedHTML
 	baseHTMLHash    string // Hash of the original index.html (immutable after build)
 	settingsVersion uint64 // Incremented when settings change
 }
 
 // CachedHTML represents the cache state
 type CachedHTML struct {
-	Content []byte
-	ETag    string
+	pages        optimization.Pages
+	verification map[string]string
+	Content      []byte
+	ETag         string
 }
 
 // NewHTMLCache creates a new HTML cache instance
@@ -43,8 +45,7 @@ func (c *HTMLCache) Invalidate() {
 	defer c.mu.Unlock()
 
 	c.settingsVersion++
-	c.cachedHTML = nil
-	c.etag = ""
+	c.entry = nil
 }
 
 // Get returns the cached HTML or nil if cache is stale
@@ -52,22 +53,32 @@ func (c *HTMLCache) Get() *CachedHTML {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 
-	if c.cachedHTML == nil {
-		return nil
-	}
-	return &CachedHTML{
-		Content: c.cachedHTML,
-		ETag:    c.etag,
-	}
+	return c.entry
 }
 
-// Set updates the cache with new rendered HTML
-func (c *HTMLCache) Set(html []byte, settingsJSON []byte) {
+func (c *HTMLCache) version() uint64 {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.settingsVersion
+}
+
+func (c *HTMLCache) Set(content, settingsJSON []byte) {
+	c.store(c.version(), content, settingsJSON, nil)
+}
+
+func (c *HTMLCache) store(version uint64, html, settingsJSON []byte, payload any) *CachedHTML {
+	entry := &CachedHTML{Content: html}
+	if provider, ok := payload.(optimizationHeadProvider); ok {
+		entry.pages, entry.verification = provider.OptimizationHead()
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-
-	c.cachedHTML = html
-	c.etag = c.generateETag(settingsJSON)
+	entry.ETag = c.generateETag(settingsJSON)
+	// A save during GetPublicSettingsForInjection invalidates this fetch.
+	if version == c.settingsVersion {
+		c.entry = entry
+	}
+	return entry
 }
 
 // generateETag creates an ETag from base HTML hash + settings hash

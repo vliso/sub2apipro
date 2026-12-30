@@ -33,10 +33,9 @@
             <td class="py-2.5 pl-4 pr-3">
               <div class="flex min-w-0 items-center gap-2.5">
                 <span
-                  class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border"
-                  :class="getVendorWellClass(item.vendor)"
+                  class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)]"
                 >
-                  <ModelVendorIcon :vendor="item.vendor" size="sm" />
+                  <ModelVendorIcon :vendor="item.vendor" :model="item.name" size="list" />
                 </span>
                 <div class="min-w-0 flex-1">
                   <div class="flex items-center gap-1.5">
@@ -164,7 +163,6 @@ import {
   formatUsdPrice,
   getActiveOffer,
   getDisplayPrice,
-  getVendorWellClass,
   type AggregatedModelItem,
   type PriceMode,
   type TokenUnit,

@@ -15,6 +15,7 @@ const (
 	totpSetupKeyPrefix    = "totp:setup:"
 	totpLoginKeyPrefix    = "totp:login:"
 	totpAttemptsKeyPrefix = "totp:attempts:"
+	totpUsedCodeKeyPrefix = "totp:used:"
 	totpStepUpKeyPrefix   = "totp:stepup:"
 	totpAttemptsTTL       = 15 * time.Minute
 )
@@ -109,6 +110,34 @@ func (c *TotpCache) DeleteLoginSession(ctx context.Context, tempToken string) er
 	return c.rdb.Del(ctx, key).Err()
 }
 
+// ConsumeLoginSession atomically retrieves and deletes a TOTP login session (single-use).
+func (c *TotpCache) ConsumeLoginSession(ctx context.Context, tempToken string) (*service.TotpLoginSession, error) {
+	key := totpLoginKeyPrefix + tempToken
+	data, err := c.rdb.GetDel(ctx, key).Bytes()
+	if err != nil {
+		if err == redis.Nil {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("consume login session: %w", err)
+	}
+
+	var session service.TotpLoginSession
+	if err := json.Unmarshal(data, &session); err != nil {
+		return nil, fmt.Errorf("unmarshal login session: %w", err)
+	}
+	return &session, nil
+}
+
+// ClaimTotpCode atomically marks a verified TOTP code as used within its validity window to prevent replay.
+func (c *TotpCache) ClaimTotpCode(ctx context.Context, userID int64, code string, ttl time.Duration) (bool, error) {
+	key := fmt.Sprintf("%s%d:%s", totpUsedCodeKeyPrefix, userID, code)
+	ok, err := c.rdb.SetNX(ctx, key, "1", ttl).Result()
+	if err != nil {
+		return false, fmt.Errorf("claim totp code: %w", err)
+	}
+	return ok, nil
+}
+
 // IncrementVerifyAttempts increments the verify attempt counter
 func (c *TotpCache) IncrementVerifyAttempts(ctx context.Context, userID int64) (int, error) {
 	key := fmt.Sprintf("%s%d", totpAttemptsKeyPrefix, userID)
@@ -168,4 +197,25 @@ func (c *TotpCache) HasStepUpGrant(ctx context.Context, userID int64, sessionKey
 		return false, fmt.Errorf("get step-up grant: %w", err)
 	}
 	return true, nil
+}
+
+// RevokeStepUpGrants 吊销指定用户所有会话的 step-up 授权。
+func (c *TotpCache) RevokeStepUpGrants(ctx context.Context, userID int64) error {
+	pattern := fmt.Sprintf("%s%d:*", totpStepUpKeyPrefix, userID)
+	var cursor uint64
+	for {
+		keys, nextCursor, err := c.rdb.Scan(ctx, cursor, pattern, 100).Result()
+		if err != nil {
+			return fmt.Errorf("scan step-up grants: %w", err)
+		}
+		if len(keys) > 0 {
+			if err := c.rdb.Del(ctx, keys...).Err(); err != nil {
+				return fmt.Errorf("delete step-up grants: %w", err)
+			}
+		}
+		if nextCursor == 0 {
+			return nil
+		}
+		cursor = nextCursor
+	}
 }

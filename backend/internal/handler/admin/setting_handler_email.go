@@ -58,7 +58,16 @@ func (h *SettingHandler) TestSMTPConnection(c *gin.Context) {
 		req.SMTPUsername = savedConfig.Username
 	}
 	password := strings.TrimSpace(req.SMTPPassword)
-	if password == "" && savedConfig != nil {
+	effectiveUseTLS := resolveSMTPUseTLS(req.SMTPUseTLS, savedConfig)
+	sameTarget := savedConfig != nil &&
+		strings.EqualFold(req.SMTPHost, strings.TrimSpace(savedConfig.Host)) &&
+		req.SMTPPort == savedConfig.Port &&
+		(!savedConfig.UseTLS || effectiveUseTLS)
+	if password == "" && savedConfig != nil && savedConfig.Password != "" {
+		if !sameTarget {
+			response.BadRequest(c, "SMTP password is required when changing host, port, or disabling TLS")
+			return
+		}
 		password = savedConfig.Password
 	}
 	if req.SMTPHost == "" {
@@ -67,11 +76,12 @@ func (h *SettingHandler) TestSMTPConnection(c *gin.Context) {
 	}
 
 	config := &service.SMTPConfig{
-		Host:     req.SMTPHost,
-		Port:     req.SMTPPort,
-		Username: req.SMTPUsername,
-		Password: password,
-		UseTLS:   resolveSMTPUseTLS(req.SMTPUseTLS, savedConfig),
+		Host:               req.SMTPHost,
+		Port:               req.SMTPPort,
+		Username:           req.SMTPUsername,
+		Password:           password,
+		UseTLS:             effectiveUseTLS,
+		ValidateResolvedIP: h.settingService == nil || !h.settingService.AllowPrivateHosts(),
 	}
 
 	err := h.emailService.TestSMTPConnectionWithConfig(config)
@@ -128,7 +138,16 @@ func (h *SettingHandler) SendTestEmail(c *gin.Context) {
 		req.SMTPUsername = savedConfig.Username
 	}
 	password := strings.TrimSpace(req.SMTPPassword)
-	if password == "" && savedConfig != nil {
+	effectiveUseTLS := resolveSMTPUseTLS(req.SMTPUseTLS, savedConfig)
+	sameTarget := savedConfig != nil &&
+		strings.EqualFold(req.SMTPHost, strings.TrimSpace(savedConfig.Host)) &&
+		req.SMTPPort == savedConfig.Port &&
+		(!savedConfig.UseTLS || effectiveUseTLS)
+	if password == "" && savedConfig != nil && savedConfig.Password != "" {
+		if !sameTarget {
+			response.BadRequest(c, "SMTP password is required when changing host, port, or disabling TLS")
+			return
+		}
 		password = savedConfig.Password
 	}
 	if req.SMTPFrom == "" && savedConfig != nil {
@@ -143,13 +162,14 @@ func (h *SettingHandler) SendTestEmail(c *gin.Context) {
 	}
 
 	config := &service.SMTPConfig{
-		Host:     req.SMTPHost,
-		Port:     req.SMTPPort,
-		Username: req.SMTPUsername,
-		Password: password,
-		From:     req.SMTPFrom,
-		FromName: req.SMTPFromName,
-		UseTLS:   resolveSMTPUseTLS(req.SMTPUseTLS, savedConfig),
+		Host:               req.SMTPHost,
+		Port:               req.SMTPPort,
+		Username:           req.SMTPUsername,
+		Password:           password,
+		From:               req.SMTPFrom,
+		FromName:           req.SMTPFromName,
+		UseTLS:             effectiveUseTLS,
+		ValidateResolvedIP: h.settingService == nil || !h.settingService.AllowPrivateHosts(),
 	}
 
 	siteName := h.settingService.GetSiteName(c.Request.Context())

@@ -33,6 +33,18 @@ func TestSnapshotCache_Expiration(t *testing.T) {
 	require.False(t, ok, "expired entry should not be returned")
 }
 
+func TestSnapshotCache_ReclaimsOneOffKeys(t *testing.T) {
+	c := newSnapshotCache(time.Minute)
+	c.Set("old-window", "old")
+	c.Set("current-window", "current")
+	c.items["old-window"] = snapshotCacheEntry{ExpiresAt: time.Now().Add(-time.Second)}
+	c.nextSweep = time.Time{}
+	c.Set("new-window", "new")
+	require.NotContains(t, c.items, "old-window")
+	require.Contains(t, c.items, "current-window")
+	require.Contains(t, c.items, "new-window")
+}
+
 func TestSnapshotCache_GetEmptyKey(t *testing.T) {
 	c := newSnapshotCache(5 * time.Second)
 	_, ok := c.Get("")

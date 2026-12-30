@@ -29,11 +29,11 @@ type usageStatsCacheKeyData struct {
 func usageStatsCacheKey(filters usagestats.UsageLogFilters) string {
 	start := ""
 	if filters.StartTime != nil {
-		start = filters.StartTime.UTC().Format(time.RFC3339)
+		start = filters.StartTime.UTC().Format(time.RFC3339Nano)
 	}
 	end := ""
 	if filters.EndTime != nil {
-		end = filters.EndTime.UTC().Format(time.RFC3339)
+		end = filters.EndTime.UTC().Format(time.RFC3339Nano)
 	}
 	return mustMarshalDashboardCacheKey(usageStatsCacheKeyData{
 		StartTime:             start,
@@ -55,8 +55,8 @@ func usageStatsCacheKey(filters usagestats.UsageLogFilters) string {
 // getStatsCached 命中则返回缓存,未命中则回源 usageService 并写缓存。
 func (h *UsageHandler) getStatsCached(ctx context.Context, filters usagestats.UsageLogFilters) (*usagestats.UsageStats, bool, error) {
 	key := usageStatsCacheKey(filters)
-	entry, hit, err := usageStatsCache.GetOrLoad(key, func() (any, error) {
-		return h.usageService.GetStatsWithFilters(ctx, filters)
+	entry, hit, err := usageStatsCache.GetOrLoadCtx(ctx, key, func(loadCtx context.Context) (any, error) {
+		return h.usageService.GetStatsWithFilters(loadCtx, filters)
 	})
 	if err != nil {
 		return nil, hit, err

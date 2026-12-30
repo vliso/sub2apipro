@@ -82,14 +82,13 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import { marked } from 'marked'
-import DOMPurify from 'dompurify'
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
 import VsveBrandMark from '@/components/common/VsveBrandMark.vue'
 import VsveThemeSwitcher from '@/components/navigation/VsveThemeSwitcher.vue'
 import { getLocale } from '@/i18n'
 import { useAppStore } from '@/stores/app'
+import { renderSafeMarkdown } from '@/utils/safeMarkdown'
 import type { LoginAgreementDocument } from '@/types'
 import zhAdminCompliance from '../../../../docs/legal/admin-compliance.zh.md?raw'
 import enAdminCompliance from '../../../../docs/legal/admin-compliance.en.md?raw'
@@ -102,11 +101,6 @@ const appStore = useAppStore()
 const settings = computed(() => appStore.cachedPublicSettings)
 const loading = ref(!settings.value)
 const loadError = ref(false)
-
-marked.setOptions({
-  breaks: true,
-  gfm: true,
-})
 
 const documentId = computed(() => String(route.params.documentId || ''))
 const isAdminComplianceDocument = computed(() => documentId.value === 'admin-compliance')
@@ -140,8 +134,7 @@ const renderedHtml = computed(() => {
   if (!content) {
     return ''
   }
-  const html = marked.parse(content) as string
-  return DOMPurify.sanitize(html)
+  return renderSafeMarkdown(content, { breaks: true })
 })
 
 const documentIcon = computed<LegalDocumentIcon>(() => {

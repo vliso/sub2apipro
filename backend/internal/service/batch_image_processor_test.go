@@ -688,10 +688,14 @@ func (r *fakeBatchImageRepository) ReplaceBatchImageItemsForJob(_ context.Contex
 }
 
 func (r *fakeBatchImageRepository) ListBatchImageItems(_ context.Context, batchID string, filter BatchImageItemFilter) ([]*BatchImageItem, error) {
-	limit := filter.Limit
-	if limit <= 0 || limit > 500 {
-		limit = 100
+	if filter.Limit <= 0 || filter.Limit > 500 {
+		filter.Limit = 100
 	}
+	return r.listBatchImageItems(batchID, filter)
+}
+
+func (r *fakeBatchImageRepository) listBatchImageItems(batchID string, filter BatchImageItemFilter) ([]*BatchImageItem, error) {
+	limit := filter.Limit
 	offset := filter.Offset
 	if offset < 0 {
 		offset = 0
@@ -768,8 +772,11 @@ func (r *fakeBatchImageRepository) GetBatchImageItemForDownload(_ context.Contex
 	return nil, ErrBatchImageItemNotFound
 }
 
-func (r *fakeBatchImageRepository) ListBatchImageItemsForDownload(ctx context.Context, batchID string, status string, limit int) ([]*BatchImageItem, error) {
-	return r.ListBatchImageItems(ctx, batchID, BatchImageItemFilter{Status: status, Limit: limit})
+func (r *fakeBatchImageRepository) ListBatchImageItemsForDownload(_ context.Context, batchID string, status string, limit int) ([]*BatchImageItem, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	return r.listBatchImageItems(batchID, BatchImageItemFilter{Status: status, Limit: limit})
 }
 
 func (r *fakeBatchImageRepository) ListBatchImageJobsDueForInputCleanup(_ context.Context, cutoff time.Time, limit int) ([]*BatchImageJob, error) {

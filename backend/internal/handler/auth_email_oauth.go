@@ -154,6 +154,14 @@ func (h *AuthHandler) emailOAuthCallback(c *gin.Context, provider string) {
 	h.emailOAuthCallbackWithProfile(c, provider, cfg, frontendCallback, redirectTo, profile)
 }
 
+type emailOAuthCallbackAction int
+
+const (
+	emailOAuthActionRegister emailOAuthCallbackAction = iota
+	emailOAuthActionBindExisting
+	emailOAuthActionLoginBound
+)
+
 func (h *AuthHandler) emailOAuthCallbackWithProfile(
 	c *gin.Context,
 	provider string,
@@ -173,11 +181,14 @@ func (h *AuthHandler) emailOAuthCallbackWithProfile(
 		AvatarURL:        profile.AvatarURL,
 		UpstreamMetadata: profile.Metadata,
 	}
-	affiliateCode := h.emailOAuthAffiliateCode(c)
-	if shouldCreate, err := h.emailOAuthShouldCreatePendingRegistration(c.Request.Context(), input); err != nil {
+	action, targetUser, err := h.resolveEmailOAuthCallbackAction(c.Request.Context(), input)
+	if err != nil {
 		redirectOAuthError(c, frontendCallback, infraerrors.Reason(err), infraerrors.Message(err), "")
 		return
-	} else if shouldCreate {
+	}
+
+	switch action {
+	case emailOAuthActionRegister:
 		if policyErr := h.authService.ValidateEmailOAuthRegistrationAllowed(c.Request.Context(), profile.Email, provider); policyErr != nil {
 			redirectOAuthError(c, frontendCallback, infraerrors.Reason(policyErr), infraerrors.Message(policyErr), "")
 			return
@@ -188,45 +199,46 @@ func (h *AuthHandler) emailOAuthCallbackWithProfile(
 		}
 		redirectToFrontendCallback(c, frontendCallback)
 		return
-	}
 
-	tokenPair, user, err := h.authService.LoginOrRegisterVerifiedEmailOAuthWithSignupCodes(
-		c.Request.Context(),
-		input,
-		"",
-		affiliateCode,
-		readOAuthPromoCode(c),
-	)
-	if err != nil {
-		if errors.Is(err, service.ErrOAuthInvitationRequired) {
-			if pendingErr := h.createEmailOAuthRegistrationPendingSession(c, provider, frontendCallback, redirectTo, profile); pendingErr != nil {
-				redirectOAuthError(c, frontendCallback, infraerrors.Reason(pendingErr), infraerrors.Message(pendingErr), "")
-				return
-			}
-			redirectToFrontendCallback(c, frontendCallback)
+	case emailOAuthActionBindExisting:
+		// 禁止仅凭第三方邮箱静默绑定已有本地账号，强制经本地密码（及 TOTP 2FA）验证所有权。
+		if pendingErr := h.createEmailOAuthBindLoginPendingSession(c, provider, frontendCallback, redirectTo, profile, targetUser); pendingErr != nil {
+			redirectOAuthError(c, frontendCallback, infraerrors.Reason(pendingErr), infraerrors.Message(pendingErr), "")
 			return
 		}
-		redirectOAuthError(c, frontendCallback, infraerrors.Reason(err), infraerrors.Message(err), "")
+		redirectToFrontendCallback(c, frontendCallback)
 		return
-	}
-	if err := h.ensureBackendModeAllowsUser(c.Request.Context(), user); err != nil {
-		redirectOAuthError(c, frontendCallback, "login_blocked", infraerrors.Reason(err), infraerrors.Message(err))
-		return
-	}
 
-	fragment := url.Values{}
-	fragment.Set("access_token", tokenPair.AccessToken)
-	fragment.Set("refresh_token", tokenPair.RefreshToken)
-	fragment.Set("expires_in", fmt.Sprintf("%d", tokenPair.ExpiresIn))
-	fragment.Set("token_type", "Bearer")
-	fragment.Set("redirect", redirectTo)
-	redirectWithFragment(c, frontendCallback, fragment)
+	case emailOAuthActionLoginBound:
+		loginCheckUser := &service.User{
+			ID:     targetUser.ID,
+			Email:  targetUser.Email,
+			Role:   targetUser.Role,
+			Status: targetUser.Status,
+		}
+		if err := ensureLoginUserActive(loginCheckUser); err != nil {
+			redirectOAuthError(c, frontendCallback, infraerrors.Reason(err), infraerrors.Message(err), "")
+			return
+		}
+		if err := h.ensureBackendModeAllowsUser(c.Request.Context(), loginCheckUser); err != nil {
+			redirectOAuthError(c, frontendCallback, "login_blocked", infraerrors.Reason(err), infraerrors.Message(err))
+			return
+		}
+		// 统一走一次性 PendingAuthSession + /auth/oauth/pending/exchange，
+		// 既强制经过 TOTP 2FA 门禁，也杜绝通过 URL Fragment 直接暴露 JWT。
+		if pendingErr := h.createEmailOAuthLoginPendingSession(c, provider, frontendCallback, redirectTo, profile, targetUser); pendingErr != nil {
+			redirectOAuthError(c, frontendCallback, infraerrors.Reason(pendingErr), infraerrors.Message(pendingErr), "")
+			return
+		}
+		redirectToFrontendCallback(c, frontendCallback)
+		return
+	}
 }
 
-func (h *AuthHandler) emailOAuthShouldCreatePendingRegistration(ctx context.Context, input service.EmailOAuthIdentityInput) (bool, error) {
+func (h *AuthHandler) resolveEmailOAuthCallbackAction(ctx context.Context, input service.EmailOAuthIdentityInput) (emailOAuthCallbackAction, *dbent.User, error) {
 	client := h.entClient()
 	if client == nil {
-		return false, infraerrors.ServiceUnavailable("PENDING_AUTH_NOT_READY", "pending auth service is not ready")
+		return emailOAuthActionRegister, nil, infraerrors.ServiceUnavailable("PENDING_AUTH_NOT_READY", "pending auth service is not ready")
 	}
 	identityUser, err := h.findOAuthIdentityUser(ctx, service.PendingAuthIdentityKey{
 		ProviderType:    strings.TrimSpace(input.ProviderType),
@@ -234,22 +246,143 @@ func (h *AuthHandler) emailOAuthShouldCreatePendingRegistration(ctx context.Cont
 		ProviderSubject: strings.TrimSpace(input.ProviderSubject),
 	})
 	if err != nil {
-		return false, err
+		return emailOAuthActionRegister, nil, err
 	}
 	email := strings.TrimSpace(strings.ToLower(input.Email))
 	if identityUser != nil {
 		if !strings.EqualFold(strings.TrimSpace(identityUser.Email), email) {
-			return false, infraerrors.Conflict("AUTH_IDENTITY_EMAIL_MISMATCH", "oauth identity belongs to a different email")
+			return emailOAuthActionRegister, nil, infraerrors.Conflict("AUTH_IDENTITY_EMAIL_MISMATCH", "oauth identity belongs to a different email")
 		}
-		return false, nil
+		return emailOAuthActionLoginBound, identityUser, nil
 	}
-	if _, err := findUserByNormalizedEmail(ctx, client, email); err != nil {
+	existingUser, err := findUserByNormalizedEmail(ctx, client, email)
+	if err != nil {
 		if errors.Is(err, service.ErrUserNotFound) {
-			return true, nil
+			return emailOAuthActionRegister, nil, nil
 		}
-		return false, err
+		return emailOAuthActionRegister, nil, err
 	}
-	return false, nil
+	return emailOAuthActionBindExisting, existingUser, nil
+}
+
+func (h *AuthHandler) createEmailOAuthBindLoginPendingSession(
+	c *gin.Context,
+	provider string,
+	frontendCallback string,
+	redirectTo string,
+	profile *emailOAuthProfile,
+	targetUser *dbent.User,
+) error {
+	if h == nil || profile == nil || targetUser == nil {
+		return infraerrors.ServiceUnavailable("PENDING_AUTH_NOT_READY", "pending auth service is not ready")
+	}
+	browserSessionKey, err := generateOAuthPendingBrowserSession()
+	if err != nil {
+		return infraerrors.InternalServer("PENDING_AUTH_SESSION_CREATE_FAILED", "failed to create pending auth session").WithCause(err)
+	}
+	setOAuthPendingBrowserCookie(c, browserSessionKey, isRequestHTTPS(c))
+
+	email := strings.TrimSpace(strings.ToLower(profile.Email))
+	upstreamClaims := buildEmailOAuthUpstreamClaims(c, h, provider, profile)
+	completionResponse := map[string]any{
+		"step":                      "bind_login_required",
+		"error":                     "bind_login_required",
+		"choice_reason":             "bind_login_required",
+		"bind_login_required":       true,
+		"adoption_required":         false,
+		"create_account_allowed":    false,
+		"existing_account_bindable": true,
+		"email":                     email,
+		"resolved_email":            email,
+		"provider":                  provider,
+		"redirect":                  redirectTo,
+	}
+	if strings.TrimSpace(frontendCallback) != "" {
+		completionResponse["frontend_callback"] = strings.TrimSpace(frontendCallback)
+	}
+	targetID := targetUser.ID
+	return h.createOAuthPendingSession(c, oauthPendingSessionPayload{
+		Intent:                 oauthIntentLogin,
+		TargetUserID:           &targetID,
+		Identity:               service.PendingAuthIdentityKey{ProviderType: provider, ProviderKey: provider, ProviderSubject: strings.TrimSpace(profile.Subject)},
+		ResolvedEmail:          email,
+		RedirectTo:             redirectTo,
+		BrowserSessionKey:      browserSessionKey,
+		UpstreamIdentityClaims: upstreamClaims,
+		CompletionResponse:     completionResponse,
+	})
+}
+
+func (h *AuthHandler) createEmailOAuthLoginPendingSession(
+	c *gin.Context,
+	provider string,
+	frontendCallback string,
+	redirectTo string,
+	profile *emailOAuthProfile,
+	targetUser *dbent.User,
+) error {
+	if h == nil || profile == nil || targetUser == nil {
+		return infraerrors.ServiceUnavailable("PENDING_AUTH_NOT_READY", "pending auth service is not ready")
+	}
+	browserSessionKey, err := generateOAuthPendingBrowserSession()
+	if err != nil {
+		return infraerrors.InternalServer("PENDING_AUTH_SESSION_CREATE_FAILED", "failed to create pending auth session").WithCause(err)
+	}
+	setOAuthPendingBrowserCookie(c, browserSessionKey, isRequestHTTPS(c))
+
+	email := strings.TrimSpace(strings.ToLower(profile.Email))
+	upstreamClaims := buildEmailOAuthUpstreamClaims(c, h, provider, profile)
+	completionResponse := map[string]any{
+		"auth_result":       "login",
+		"adoption_required": false,
+		"email":             email,
+		"resolved_email":    email,
+		"provider":          provider,
+		"redirect":          redirectTo,
+	}
+	if strings.TrimSpace(frontendCallback) != "" {
+		completionResponse["frontend_callback"] = strings.TrimSpace(frontendCallback)
+	}
+	targetID := targetUser.ID
+	return h.createOAuthPendingSession(c, oauthPendingSessionPayload{
+		Intent:                 oauthIntentLogin,
+		TargetUserID:           &targetID,
+		Identity:               service.PendingAuthIdentityKey{ProviderType: provider, ProviderKey: provider, ProviderSubject: strings.TrimSpace(profile.Subject)},
+		ResolvedEmail:          email,
+		RedirectTo:             redirectTo,
+		BrowserSessionKey:      browserSessionKey,
+		UpstreamIdentityClaims: upstreamClaims,
+		CompletionResponse:     completionResponse,
+	})
+}
+
+func buildEmailOAuthUpstreamClaims(c *gin.Context, h *AuthHandler, provider string, profile *emailOAuthProfile) map[string]any {
+	email := strings.TrimSpace(strings.ToLower(profile.Email))
+	username := strings.TrimSpace(profile.Username)
+	affiliateCode := h.emailOAuthAffiliateCode(c)
+	upstreamClaims := map[string]any{
+		"email":            email,
+		"email_verified":   profile.EmailVerified,
+		"username":         username,
+		"provider":         provider,
+		"provider_key":     provider,
+		"provider_subject": strings.TrimSpace(profile.Subject),
+	}
+	if strings.TrimSpace(profile.DisplayName) != "" {
+		upstreamClaims["suggested_display_name"] = strings.TrimSpace(profile.DisplayName)
+	}
+	if strings.TrimSpace(profile.AvatarURL) != "" {
+		upstreamClaims["suggested_avatar_url"] = strings.TrimSpace(profile.AvatarURL)
+	}
+	if affiliateCode != "" {
+		upstreamClaims["aff_code"] = affiliateCode
+	}
+	for key, value := range profile.Metadata {
+		if _, exists := upstreamClaims[key]; !exists {
+			upstreamClaims[key] = value
+		}
+	}
+	return upstreamClaims
 }
 
 func (h *AuthHandler) emailOAuthAffiliateCode(c *gin.Context) string {

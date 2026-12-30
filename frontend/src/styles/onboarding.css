@@ -35,7 +35,13 @@
   box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04) !important;
   border-radius: 12px !important;
   padding: 0 !important;
-  max-width: min(440px, 90vw) !important; /* Responsive on small screens */
+  min-width: 0 !important;
+  width: min(440px, calc(var(--tour-width, 100vw) - 24px)) !important;
+  max-width: 100% !important;
+  max-height: calc(var(--tour-height, 100vh) - 24px) !important;
+  flex-direction: column;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
   color: #1f2937 !important;
   font-family: ui-sans-serif, system-ui, sans-serif !important;
   overflow: hidden !important;
@@ -47,11 +53,20 @@
   color: #f3f4f6 !important;
 }
 
+/* Only the welcome step is unanchored. Keep the driver's positioning for
+   every subsequent step, including arrows and highlighted controls. */
+.driver-popover.theme-tour-popover.tour-welcome {
+  top: calc(var(--tour-y, 0px) + var(--tour-height, 100vh) / 2) !important;
+  left: calc(var(--tour-x, 0px) + var(--tour-width, 100vw) / 2) !important;
+  translate: -50% -50%;
+}
+
 /* 3. Header Area */
 .theme-tour-popover .driver-popover-title {
   display: flex !important;
   align-items: center !important;
-  padding: 20px 24px 12px 24px !important; 
+  padding: 20px 56px 12px 24px !important;
+  flex: none;
   margin: 0 !important;
   background-color: transparent !important;
   position: relative !important;
@@ -62,7 +77,7 @@
   font-weight: 700 !important;
   color: #111827 !important;
   line-height: 1.3 !important;
-  padding-right: 100px !important; /* Ensure title doesn't overlap Skip/Close */
+  min-width: 0;
 }
 .dark .driver-popover-title-text { color: #ffffff !important; }
 
@@ -89,6 +104,9 @@
 /* 4. Body Content */
 .theme-tour-popover .driver-popover-description {
   display: block !important;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   font-size: 14px !important;
   font-weight: 400 !important;
   color: #4b5563 !important;
@@ -103,7 +121,10 @@
 .theme-tour-popover .driver-popover-footer {
   display: flex !important;
   align-items: center !important;
-  justify-content: space-between !important; /* Push Left and Right apart */
+  justify-content: space-between !important;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 8px;
   padding: 16px 24px !important;
   background-color: #f9fafb !important;
   border-top: 1px solid #f3f4f6 !important;
@@ -124,6 +145,10 @@
 /* Right Container: Buttons */
 .footer-right {
   display: flex !important;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: 100%;
+  margin-left: auto;
   align-items: center !important;
   gap: 8px !important;
 }
@@ -220,6 +245,32 @@
   background-color: #1e293b !important; 
   border-color: #475569 !important; 
   color: #9ca3af !important; 
+}
+
+@media (max-width: 600px), (pointer: coarse) {
+  .theme-tour-popover .footer-shortcuts {
+    display: none !important;
+  }
+
+  .theme-tour-popover .driver-popover-footer {
+    padding: 10px 12px !important;
+  }
+
+  .theme-tour-popover .footer-right button {
+    padding: 8px 10px !important;
+    max-width: 100%;
+    white-space: normal !important;
+  }
+}
+
+@media (max-height: 400px) {
+  .theme-tour-popover .driver-popover-title {
+    padding-block: 10px !important;
+  }
+
+  .theme-tour-popover .driver-popover-close-btn {
+    top: 6px !important;
+  }
 }
 
 /* Arrows */

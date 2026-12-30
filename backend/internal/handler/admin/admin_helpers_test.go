@@ -332,3 +332,13 @@ func TestOpenAIFastPolicySettingsFromDTO_NormalizesServiceTier(t *testing.T) {
 		require.Equal(t, service.OpenAIFastTierAny, out.Rules[3].ServiceTier)
 	})
 }
+
+func TestDashboardExactWindow(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodGet, "/?timezone=America/New_York&start_time=2026-03-07T17:00:00Z&end_time=2026-03-08T17:00:00Z", nil)
+	start, end, ok := dashboardTimeRange(c)
+	require.True(t, ok)
+	require.Equal(t, 12, start.Hour())
+	require.Equal(t, 13, end.Hour())
+	require.Equal(t, 24*time.Hour, end.Sub(start))
+}

@@ -53,9 +53,11 @@ type DashboardService struct {
 	aggLookback    time.Duration
 	aggUsageDays   int
 
-	businessOverviewMu      sync.Mutex
-	businessOverviewCache   *DashboardBusinessOverview
-	businessOverviewCacheAt time.Time
+	businessOverviewMu        sync.Mutex
+	businessOverviewCache     *DashboardBusinessOverview
+	businessOverviewCacheAt   time.Time
+	businessOverviewStarted   uint64
+	businessOverviewPublished uint64
 }
 
 func NewDashboardService(usageRepo UsageLogRepository, aggRepo DashboardAggregationRepository, cache DashboardStatsCache, cfg *config.Config) *DashboardService {

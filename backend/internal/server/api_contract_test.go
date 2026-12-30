@@ -26,6 +26,47 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// Shared expected wire format, independent of the production default constructor.
+const websiteOptimizationContract = `{
+	"seo": {
+		"title": "", "description": "", "canonical": "", "keywords": [], "author": "",
+		"template": "{page} - {site}", "schema": ["WebSite", "Organization", "BreadcrumbList"],
+		"pages": {
+			"/": {"title": "", "description": "", "canonical": ""},
+			"/pricing": {"title": "", "description": "", "canonical": ""},
+			"/quickstart": {"title": "", "description": "", "canonical": ""},
+			"/docs": {"title": "", "description": "", "canonical": ""},
+			"/status": {"title": "", "description": "", "canonical": ""}
+		}
+	},
+	"geo": {
+		"name": "", "aliases": [], "positioning": "", "intro": "", "services": [],
+		"strengths": [], "audience": [], "docs": "", "llms": true, "full": false,
+		"sources": ["brand", "docs", "quickstart", "models", "capabilities", "protocols", "faq"], "faq": []
+	},
+	"social": {
+		"title": "", "description": "", "image": "", "og": true, "twitter": true,
+		"card": "summary_large_image", "pages": {
+			"/": {"title": "", "description": "", "image": ""},
+			"/pricing": {"title": "", "description": "", "image": ""},
+			"/quickstart": {"title": "", "description": "", "image": ""},
+			"/docs": {"title": "", "description": "", "image": ""},
+			"/status": {"title": "", "description": "", "image": ""}
+		}
+	},
+	"indexing": {
+		"index": true, "search": true, "training": false, "robots": true, "sitemap": true,
+		"bots": {}, "pages": {
+			"/": {"index": true, "follow": true, "sitemap": true, "ai": true},
+			"/pricing": {"index": true, "follow": true, "sitemap": true, "ai": true},
+			"/quickstart": {"index": true, "follow": true, "sitemap": true, "ai": true},
+			"/docs": {"index": true, "follow": true, "sitemap": true, "ai": true},
+			"/status": {"index": true, "follow": true, "sitemap": true, "ai": true}
+		}
+	},
+	"verification": {}
+}`
+
 func TestAPIContracts(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
@@ -821,6 +862,7 @@ func TestAPIContracts(t *testing.T) {
 						"ops_realtime_monitoring_enabled": true,
 						"ops_query_mode_default": "auto",
 						"ops_metrics_interval_seconds": 60,
+						"website_optimization": ` + websiteOptimizationContract + `,
 						"site_name": "Sub2API",
 						"site_logo": "",
 						"site_logo_light": "/brand/vsve-logo-light.png",
@@ -1201,6 +1243,7 @@ func TestAPIContracts(t *testing.T) {
 					"google_oauth_client_secret_configured": false,
 					"google_oauth_redirect_url": "",
 					"google_oauth_frontend_redirect_url": "/auth/oauth/callback",
+					"website_optimization": ` + websiteOptimizationContract + `,
 					"site_name": "VSVE",
 					"site_logo": "",
 					"site_logo_light": "/brand/vsve-logo-light.png",

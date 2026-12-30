@@ -3,12 +3,13 @@ package service
 import (
 	"context"
 	"os"
+	"slices"
 	"time"
 
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 )
 
-func (s *BackupService) beginBackupRestore(ctx context.Context, id string) (*BackupRecord, error) {
+func (s *BackupService) beginBackupRestore(ctx context.Context, expected *BackupRecord) (*BackupRecord, error) {
 	ctx, release, err := s.lockBackupRecordUpdates(ctx)
 	if err != nil {
 		return nil, err
@@ -19,7 +20,7 @@ func (s *BackupService) beginBackupRestore(ctx context.Context, id string) (*Bac
 		return nil, err
 	}
 	for i := range records {
-		if records[i].ID != id {
+		if records[i].ID != expected.ID {
 			continue
 		}
 		if records[i].Status != "completed" {
@@ -27,6 +28,14 @@ func (s *BackupService) beginBackupRestore(ctx context.Context, id string) (*Bac
 		}
 		if records[i].RestoreStatus == "running" {
 			return nil, ErrRestoreInProgress
+		}
+		// The object client was selected before taking the writer lock. Do not
+		// use it with a replacement record, even if the short backup ID matches.
+		current := &records[i]
+		if current.Storage != expected.Storage || current.StoreID != expected.StoreID ||
+			current.S3Key != expected.S3Key || current.LocalKey != expected.LocalKey ||
+			current.SHA256 != expected.SHA256 || !slices.Equal(current.Parts, expected.Parts) {
+			return nil, infraerrors.Conflict("BACKUP_RECORD_CHANGED", "backup changed; refresh before restoring")
 		}
 		records[i].RestoreStatus = "running"
 		records[i].RestoreStartedAt = time.Now().Format(time.RFC3339)

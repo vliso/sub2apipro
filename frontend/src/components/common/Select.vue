@@ -216,13 +216,12 @@ const dropdownStyle = computed(() => {
   if (!triggerRect.value) return {}
 
   const rect = triggerRect.value
+  const viewportWidth = Math.max(0, window.innerWidth - dropdownViewportPadding * 2)
   const viewportRight = Math.max(dropdownViewportPadding, window.innerWidth - dropdownViewportPadding)
-  const left = Math.min(
-    Math.max(dropdownViewportPadding, rect.left),
-    viewportRight
-  )
+  const preferredMinWidth = Math.min(Math.max(dropdownMinimumWidth, rect.width), viewportWidth)
+  const maxLeft = Math.max(dropdownViewportPadding, viewportRight - preferredMinWidth)
+  const left = Math.min(Math.max(dropdownViewportPadding, rect.left), maxLeft)
   const availableWidth = Math.max(0, viewportRight - left)
-  const preferredMinWidth = Math.max(dropdownMinimumWidth, rect.width)
   const minWidth = Math.min(preferredMinWidth, availableWidth)
   const style: Record<string, string> = {
     position: 'fixed',
@@ -352,6 +351,23 @@ const updateTriggerRect = () => {
   }
 }
 
+let rectRaf: number | null = null
+const cancelTriggerRectUpdate = () => {
+  if (rectRaf !== null) {
+    window.cancelAnimationFrame(rectRaf)
+    rectRaf = null
+  }
+}
+
+const scheduleTriggerRectUpdate = (event?: Event) => {
+  if (event?.target instanceof Node && dropdownRef.value?.contains(event.target)) return
+  if (rectRaf !== null) return
+  rectRaf = window.requestAnimationFrame(() => {
+    rectRaf = null
+    updateTriggerRect()
+  })
+}
+
 const calculateDropdownPosition = () => {
   if (!containerRef.value) return
   updateTriggerRect()
@@ -398,8 +414,8 @@ watch(isOpen, (open) => {
     } else {
       nextTick(() => dropdownRef.value?.focus())
     }
-    // Add scroll listener to update position
-    window.addEventListener('scroll', updateTriggerRect, { capture: true, passive: true })
+    // Add scroll listener to update position (rAF-throttled, ignoring dropdown's own scroll)
+    window.addEventListener('scroll', scheduleTriggerRectUpdate, { capture: true, passive: true })
     window.addEventListener('resize', calculateDropdownPosition)
   } else {
     searchQuery.value = ''
@@ -409,7 +425,8 @@ watch(isOpen, (open) => {
       clearTimeout(remoteSearchTimer)
       remoteSearchTimer = null
     }
-    window.removeEventListener('scroll', updateTriggerRect, { capture: true })
+    cancelTriggerRectUpdate()
+    window.removeEventListener('scroll', scheduleTriggerRectUpdate, { capture: true })
     window.removeEventListener('resize', calculateDropdownPosition)
   }
 })
@@ -508,7 +525,8 @@ onMounted(() => {
 
 onUnmounted(() => {
   document.removeEventListener('click', handleClickOutside)
-  window.removeEventListener('scroll', updateTriggerRect, { capture: true })
+  cancelTriggerRectUpdate()
+  window.removeEventListener('scroll', scheduleTriggerRectUpdate, { capture: true })
   window.removeEventListener('resize', calculateDropdownPosition)
   if (remoteSearchTimer) {
     clearTimeout(remoteSearchTimer)

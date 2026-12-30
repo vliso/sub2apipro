@@ -15,6 +15,7 @@
             @update:model-value="applyQuickRange"
           />
           <DateRangePicker
+            :rolling="!!exactTimes.start_time"
             v-model:start-date="startDate"
             v-model:end-date="endDate"
             @change="onDateRangeChange"
@@ -239,6 +240,7 @@
 </template>
 
 <script setup lang="ts">
+import { quickRangeOptions, useUsageDateRange, type UsageRangeSelection } from '@/composables/useUsageDateRange'
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
@@ -356,15 +358,6 @@ let statsReqSeq = 0
 let errorReqSeq = 0
 let modelStatsReqSeq = 0
 
-const formatLocalDate = (date: Date): string =>
-  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
-
-const getLast24HoursRangeDates = () => {
-  const end = new Date()
-  const start = new Date(end.getTime() - 24 * 60 * 60 * 1000)
-  return { start: formatLocalDate(start), end: formatLocalDate(end) }
-}
-
 const getGranularityForRange = (start: string, end: string): 'day' | 'hour' => {
   // Compare calendar dates independently of local DST changes.
   const startTime = Date.parse(`${start}T00:00:00Z`)
@@ -372,9 +365,7 @@ const getGranularityForRange = (start: string, end: string): 'day' | 'hour' => {
   return Math.ceil((endTime - startTime) / (1000 * 60 * 60 * 24)) <= 1 ? 'hour' : 'day'
 }
 
-const defaultRange = getLast24HoursRangeDates()
-const startDate = ref(defaultRange.start)
-const endDate = ref(defaultRange.end)
+const { startDate, endDate, exactTimes, quickRange, selectRange, selectQuickRange, selectRollingDay } = useUsageDateRange()
 const granularity = ref<'day' | 'hour'>(getGranularityForRange(startDate.value, endDate.value))
 
 const modelDistributionMetric = ref<DistributionMetric>('tokens')
@@ -455,6 +446,7 @@ const normalizedFilters = computed<UsageQueryParams>(() => {
   const legacyStream = requestType ? requestTypeToLegacyStream(requestType) : filters.value.stream
   return {
     ...filters.value,
+    ...exactTimes.value,
     start_date: startDate.value,
     end_date: endDate.value,
     stream: legacyStream === null ? undefined : legacyStream,
@@ -578,6 +570,7 @@ const applyFilters = () => {
 }
 
 const refreshData = () => {
+  if (quickRange.value === '24h') selectRollingDay()
   void loadLogs()
   void loadStats()
   void loadModelStats()
@@ -586,53 +579,37 @@ const refreshData = () => {
 }
 
 const resetFilters = () => {
-  const range = getLast24HoursRangeDates()
-  quickRange.value = '24h'
-  startDate.value = range.start
-  endDate.value = range.end
+  selectRollingDay()
   filters.value = {
-    start_date: range.start,
-    end_date: range.end,
+    start_date: startDate.value,
+    end_date: endDate.value,
     request_type: undefined,
     native_compaction_v2: null,
     billing_type: null,
     billing_mode: null,
   }
-  granularity.value = getGranularityForRange(range.start, range.end)
+  granularity.value = 'hour'
   if (activeTab.value === 'errors') {
     errorFilter.value = { model: '', category: '', api_key_id: null, status_code: null }
   }
   applyFilters()
 }
 
-const onDateRangeChange = (range: { startDate: string; endDate: string; preset: string | null }) => {
-  startDate.value = range.startDate
-  endDate.value = range.endDate
-  filters.value.start_date = range.startDate
-  filters.value.end_date = range.endDate
-  granularity.value = getGranularityForRange(range.startDate, range.endDate)
+function applySelectedDates() {
+  filters.value.start_date = startDate.value
+  filters.value.end_date = endDate.value
+  granularity.value = quickRange.value === '24h' ? 'hour' : getGranularityForRange(startDate.value, endDate.value)
   applyFilters()
 }
 
-type UsageQuickRange = '24h' | '7d' | '30d'
-const quickRange = ref<UsageQuickRange>('24h')
-const quickRangeOptions = [
-  { value: '24h' as UsageQuickRange, label: '24H' },
-  { value: '7d' as UsageQuickRange, label: '7D' },
-  { value: '30d' as UsageQuickRange, label: '30D' },
-]
+function onDateRangeChange(range: UsageRangeSelection) {
+  selectRange(range)
+  applySelectedDates()
+}
 
-function applyQuickRange(range: UsageQuickRange): void {
-  if (range === '24h') {
-    const r = getLast24HoursRangeDates()
-    onDateRangeChange({ startDate: r.start, endDate: r.end, preset: range })
-    return
-  }
-  const date = new Date()
-  const end = formatLocalDate(date)
-  date.setDate(date.getDate() - (range === '30d' ? 29 : 6))
-  const start = formatLocalDate(date)
-  onDateRangeChange({ startDate: start, endDate: end, preset: range })
+function applyQuickRange(range: string) {
+  selectQuickRange(range)
+  applySelectedDates()
 }
 
 const usageMetricItems = computed<VsveMetricItem[]>(() => {
@@ -1002,6 +979,7 @@ const loadErrors = async () => {
     const resp = await usageAPI.listMyErrorRequests({
       page: errorPage.value,
       page_size: errorPageSize.value,
+      ...exactTimes.value,
       start_date: startDate.value,
       end_date: endDate.value,
       model: (errorFilter.value.model ?? '').trim() || undefined,

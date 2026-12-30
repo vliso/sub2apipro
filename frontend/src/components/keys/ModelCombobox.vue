@@ -5,7 +5,8 @@
         class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-gray-400 dark:text-dark-400"
         aria-hidden="true"
       >
-        <Icon name="search" size="xs" />
+        <ModelVendorIcon v-if="selectedOption" :model="selectedOption.name" size="sm" />
+        <Icon v-else name="search" size="xs" />
       </span>
       <input
         :id="inputId"
@@ -48,7 +49,7 @@
           role="option"
           :aria-selected="modelValue === option.name"
           :class="[
-            'flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left transition-colors',
+            'flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left transition-colors [@media(pointer:coarse)]:min-h-11',
             index === highlightedIndex
               ? 'bg-[var(--vsve-kumo-recessed)] text-gray-950 dark:text-white'
               : 'text-gray-700 hover:bg-[var(--vsve-kumo-elevated)] dark:text-dark-200'
@@ -58,8 +59,8 @@
           @click="selectOption(option.name)"
         >
           <span class="flex min-w-0 items-center gap-2">
-            <ModelVendorIcon :vendor="detectVendor(option.name, option.platform || '')" size="xs" class="shrink-0" />
-            <span class="truncate font-mono text-xs">{{ option.name }}</span>
+            <ModelVendorIcon :model="option.name" size="sm" />
+            <span class="min-w-0 font-mono text-xs [overflow-wrap:anywhere]">{{ option.name }}</span>
           </span>
           <Icon
             v-if="modelValue === option.name"
@@ -85,7 +86,6 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
 import ModelVendorIcon from '@/components/icons/ModelVendorIcon.vue'
-import { detectVendor } from '@/components/modelPlaza/catalogUtils'
 
 export interface ModelComboboxOption {
   name: string
@@ -114,6 +114,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const selectedOption = computed(() => props.options.find(option => option.name === props.modelValue))
 
 const rootRef = ref<HTMLElement | null>(null)
 const inputRef = ref<HTMLInputElement | null>(null)

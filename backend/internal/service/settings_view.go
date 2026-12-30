@@ -1,6 +1,9 @@
 package service
 
-import "strings"
+import (
+	"github.com/Wei-Shaw/sub2api/internal/pkg/optimization"
+	"strings"
+)
 
 func firstNonEmpty(values ...string) string {
 	for _, value := range values {
@@ -12,6 +15,7 @@ func firstNonEmpty(values ...string) string {
 }
 
 type SystemSettings struct {
+	WebsiteOptimization                 optimization.Config
 	RegistrationEnabled                 bool
 	EmailVerifyEnabled                  bool
 	RegistrationEmailSuffixWhitelist    []string
@@ -354,6 +358,8 @@ type DefaultSubscriptionSetting struct {
 }
 
 type PublicSettings struct {
+	OptimizationPages                   optimization.Pages
+	SiteVerification                    map[string]string `json:"-"`
 	RegistrationEnabled                 bool
 	EmailVerifyEnabled                  bool
 	ForceEmailOnThirdPartySignup        bool

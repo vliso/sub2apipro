@@ -795,6 +795,7 @@ import { enqueueUsageRequest } from '@/utils/usageLoadQueue'
 import { formatCompactNumber, formatDateTime } from '@/utils/format'
 import { isOfficialGeminiBaseUrl } from '@/utils/geminiExplicitCache'
 import { supportsAccountQuota } from '@/utils/accountQuota'
+import { sanitizeUrl } from '@/utils/url'
 import UsageProgressBar from './UsageProgressBar.vue'
 import AccountQuotaInfo from './AccountQuotaInfo.vue'
 import ClaudeResetCreditsCell from './ClaudeResetCreditsCell.vue'
@@ -1533,7 +1534,7 @@ const hasIneligibleTiers = computed(() => {
 // Antigravity 403 forbidden 状态
 const isForbidden = computed(() => !!usageInfo.value?.is_forbidden)
 const forbiddenType = computed(() => usageInfo.value?.forbidden_type || 'forbidden')
-const validationURL = computed(() => usageInfo.value?.validation_url || '')
+const validationURL = computed(() => sanitizeUrl(usageInfo.value?.validation_url || ''))
 
 // 已确认需要重新授权
 const needsReauth = computed(() => !!usageInfo.value?.needs_reauth)

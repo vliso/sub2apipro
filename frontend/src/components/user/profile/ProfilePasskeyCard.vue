@@ -14,7 +14,7 @@
         type="button"
         class="btn btn-primary"
         :disabled="busy"
-        @click="showAddForm = true"
+        @click="openAddForm"
       >
         {{ t('profile.passkey.add') }}
       </button>
@@ -58,12 +58,31 @@
                 :placeholder="t('profile.passkey.passwordPlaceholder')"
               />
             </div>
+            <div v-if="totpRequired" class="sm:col-span-2">
+              <label for="passkey-add-totp" class="input-label">{{
+                t('profile.passkey.totpCode')
+              }}</label>
+              <input
+                id="passkey-add-totp"
+                v-model="newTotpCode"
+                type="text"
+                inputmode="numeric"
+                autocomplete="one-time-code"
+                maxlength="6"
+                class="input font-mono tracking-widest"
+                :placeholder="t('profile.passkey.totpPlaceholder')"
+              />
+            </div>
           </div>
           <div class="flex justify-end gap-2">
             <button type="button" class="btn btn-secondary" :disabled="busy" @click="cancelAdd">
               {{ t('common.cancel') }}
             </button>
-            <button type="submit" class="btn btn-primary" :disabled="busy || newPassword.length === 0">
+            <button
+              type="submit"
+              class="btn btn-primary"
+              :disabled="busy || newPassword.length === 0 || (totpRequired && newTotpCode.trim().length !== 6)"
+            >
               {{ busy ? t('common.processing') : t('profile.passkey.continue') }}
             </button>
           </div>
@@ -177,9 +196,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { passkeyAPI, type PasskeyCredentialSummary } from '@/api'
+import { passkeyAPI, totpAPI, type PasskeyCredentialSummary } from '@/api'
 import { Icon } from '@/components/icons'
 import { useAppStore } from '@/stores/app'
 
@@ -188,13 +207,15 @@ const props = defineProps<{ enabled: boolean }>()
 const { t } = useI18n()
 const appStore = useAppStore()
 const supported = passkeyAPI.isSupported()
-const loading = ref(false)
-const busy = ref(false)
-const showAddForm = ref(false)
-const newName = ref('')
-const newPassword = ref('')
+const loading = shallowRef(false)
+const busy = shallowRef(false)
+const showAddForm = shallowRef(false)
+const totpRequired = shallowRef(false)
+const newName = shallowRef('')
+const newPassword = shallowRef('')
+const newTotpCode = shallowRef('')
 const deleteTarget = ref<PasskeyCredentialSummary | null>(null)
-const deletePassword = ref('')
+const deletePassword = shallowRef('')
 const credentials = ref<PasskeyCredentialSummary[]>([])
 
 // apiClient 拦截器把错误规范化为 { code, reason, message }；
@@ -224,15 +245,35 @@ async function loadCredentials(): Promise<void> {
   }
 }
 
+async function openAddForm(): Promise<void> {
+  showAddForm.value = true
+  newTotpCode.value = ''
+  try {
+    const status = await totpAPI.getStatus()
+    totpRequired.value = Boolean(status.feature_enabled && status.enabled)
+  } catch {
+    totpRequired.value = false
+  }
+}
+
 async function addPasskey(): Promise<void> {
   if (newPassword.value.length === 0) return
+  if (totpRequired.value && newTotpCode.value.trim().length !== 6) return
   busy.value = true
   try {
-    await passkeyAPI.register(newName.value.trim(), newPassword.value)
+    await passkeyAPI.register(
+      newName.value.trim(),
+      newPassword.value,
+      totpRequired.value ? newTotpCode.value.trim() : undefined,
+    )
     appStore.showSuccess(t('profile.passkey.added'))
     cancelAdd()
     await loadCredentials()
   } catch (error) {
+    const reason = (error as { reason?: string })?.reason
+    if (reason === 'TOTP_CODE_REQUIRED') {
+      totpRequired.value = true
+    }
     if (!(error instanceof DOMException && error.name === 'NotAllowedError')) {
       appStore.showError(extractErrorMessage(error, t('profile.passkey.addFailed')))
     }
@@ -245,6 +286,7 @@ function cancelAdd(): void {
   showAddForm.value = false
   newName.value = ''
   newPassword.value = ''
+  newTotpCode.value = ''
 }
 
 async function renamePasskey(credential: PasskeyCredentialSummary): Promise<void> {

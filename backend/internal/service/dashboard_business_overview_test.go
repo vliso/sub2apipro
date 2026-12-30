@@ -1,6 +1,8 @@
 package service
 
 import (
+	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -46,4 +48,46 @@ func TestFinalizeBusinessOverview_ZeroConsumptionHasNilMargin(t *testing.T) {
 
 	require.Nil(t, res.EstimatedGrossMarginPct)
 	require.InDelta(t, -5.0, res.EstimatedGrossProfitUSD, 1e-9)
+}
+
+type delayedOverviewRepo struct {
+	UsageLogRepository
+	calls            atomic.Int32
+	started, release chan struct{}
+}
+
+func (r *delayedOverviewRepo) GetBusinessOverview(ctx context.Context, start, end time.Time) (*DashboardBusinessOverview, error) {
+	n := r.calls.Add(1)
+	if n == 1 {
+		close(r.started)
+		select {
+		case <-r.release:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return &DashboardBusinessOverview{TodayRechargeOrders: int64(n)}, nil
+}
+
+func TestBusinessOverviewOlderResponseCannotReplaceNewerSnapshot(t *testing.T) {
+	repo := &delayedOverviewRepo{started: make(chan struct{}), release: make(chan struct{})}
+	svc := NewDashboardService(repo, nil, nil, nil)
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	firstDone := make(chan error, 1)
+	go func() { _, err := svc.GetBusinessOverview(ctx); firstDone <- err }()
+	select {
+	case <-repo.started:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	latest, err := svc.GetBusinessOverview(ctx)
+	require.NoError(t, err)
+	close(repo.release)
+	require.NoError(t, <-firstDone)
+	cached, err := svc.GetBusinessOverview(ctx)
+	require.NoError(t, err)
+	require.EqualValues(t, 2, latest.TodayRechargeOrders)
+	require.Equal(t, latest, cached)
+	require.EqualValues(t, 2, repo.calls.Load())
 }

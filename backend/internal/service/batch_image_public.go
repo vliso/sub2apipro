@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
@@ -19,18 +20,20 @@ import (
 )
 
 const (
-	defaultBatchImageMaxItems           = 200
-	defaultBatchImageMaxOutputImages    = 200
-	defaultBatchImageMaxOutputCount     = 4
-	defaultBatchImageMaxPromptChars     = 8000
-	defaultBatchImageResponseMime       = "image/png"
-	defaultBatchImageImageSize          = "1K"
-	defaultBatchImageDiscountMultiplier = 0.5
-	defaultBatchImageHoldMultiplier     = 0.6
-	maxBatchImagePublicErrorChars       = 500
-	maxBatchImageReferenceImageBytes    = 10 * 1024 * 1024
-	defaultBatchImageMaxReferenceImages = 1000
-	defaultBatchImageMaxReferenceBytes  = 128 * 1024 * 1024
+	defaultBatchImageMaxItems             = 200
+	defaultBatchImageMaxOutputImages      = 200
+	defaultBatchImageMaxOutputCount       = 4
+	defaultBatchImageMaxPromptChars       = 8000
+	defaultBatchImageResponseMime         = "image/png"
+	defaultBatchImageImageSize            = "1K"
+	defaultBatchImageDiscountMultiplier   = 0.5
+	defaultBatchImageHoldMultiplier       = 0.6
+	maxBatchImagePublicErrorChars         = 500
+	maxBatchImageReferenceImageBytes      = 10 * 1024 * 1024
+	defaultBatchImageMaxReferenceImages   = 1000
+	defaultBatchImageMaxReferenceBytes    = 128 * 1024 * 1024
+	defaultBatchImageMaxConcurrentGlobal  = 8
+	defaultBatchImageMaxConcurrentPerUser = 2
 )
 
 type BatchImageAccountSelectionRepository interface {
@@ -93,6 +96,47 @@ type BatchImagePublicService struct {
 	BillingRepo       UsageBillingRepository
 	AuthCache         APIKeyAuthCacheInvalidator
 	Config            *config.Config
+
+	submitMu       sync.Mutex
+	submitInFlight int
+	submitByUser   map[int64]int
+}
+
+func (s *BatchImagePublicService) acquireSubmitSlot(userID int64) (func(), error) {
+	s.submitMu.Lock()
+	defer s.submitMu.Unlock()
+	if s.submitInFlight >= defaultBatchImageMaxConcurrentGlobal {
+		return nil, infraerrors.TooManyRequests("BATCH_IMAGE_SUBMIT_BUSY", "too many concurrent batch image submissions; please retry shortly")
+	}
+	if userID > 0 && s.submitByUser[userID] >= defaultBatchImageMaxConcurrentPerUser {
+		return nil, infraerrors.TooManyRequests("BATCH_IMAGE_SUBMIT_BUSY", "too many concurrent batch image submissions for this user; please retry shortly")
+	}
+	if s.submitByUser == nil {
+		s.submitByUser = make(map[int64]int)
+	}
+	s.submitInFlight++
+	if userID > 0 {
+		s.submitByUser[userID]++
+	}
+	released := false
+	return func() {
+		s.submitMu.Lock()
+		defer s.submitMu.Unlock()
+		if released {
+			return
+		}
+		released = true
+		if s.submitInFlight > 0 {
+			s.submitInFlight--
+		}
+		if userID > 0 {
+			if n := s.submitByUser[userID]; n <= 1 {
+				delete(s.submitByUser, userID)
+			} else {
+				s.submitByUser[userID] = n - 1
+			}
+		}
+	}, nil
 }
 
 type BatchImagePricingSnapshot struct {
@@ -202,6 +246,11 @@ func (s *BatchImagePublicService) Submit(ctx context.Context, owner BatchImageOw
 	if !s.enabled() {
 		return nil, ErrBatchImageDisabled
 	}
+	releaseSlot, err := s.acquireSubmitSlot(owner.UserID)
+	if err != nil {
+		return nil, err
+	}
+	defer releaseSlot()
 	normalized, err := s.validateSubmitRequest(req)
 	if err != nil {
 		return nil, err
@@ -896,7 +945,8 @@ func normalizeBatchImageReferenceInputs(model string, item *BatchImageSubmitItem
 		if len(ref.Data) > maxBatchImageReferenceImageBytes {
 			return 0, 0, ErrBatchImageInvalidReferenceImage
 		}
-		if ref.FileURI != "" && !strings.HasPrefix(ref.FileURI, "gs://") {
+		if ref.FileURI != "" {
+			// 公网 API 禁止直接透传外部 gs:// URI，防止借平台 Vertex Service Account 跨租户读取受管/内部存储桶。
 			return 0, 0, ErrBatchImageInvalidReferenceImage
 		}
 		inlineBytes += len(ref.Data)

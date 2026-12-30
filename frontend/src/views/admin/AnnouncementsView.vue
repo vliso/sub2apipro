@@ -426,6 +426,8 @@ function handleSearch() {
 // ===== Create/Edit dialog =====
 const showEditDialog = ref(false)
 const saving = ref(false)
+let editVersion = 0
+let disposed = false
 const editingAnnouncement = ref<Announcement | null>(null)
 
 const isEditing = computed(() => !!editingAnnouncement.value)
@@ -493,6 +495,8 @@ function openEditDialog(row: Announcement) {
 }
 
 function closeEdit() {
+  editVersion++
+  saving.value = false
   showEditDialog.value = false
   editingAnnouncement.value = null
 }
@@ -564,27 +568,26 @@ async function handleSave() {
   saveError.value = validateForm()
   if (saveError.value) return
 
+  const version = editVersion
+  const original = editingAnnouncement.value
   saving.value = true
   try {
-    if (!editingAnnouncement.value) {
-      const payload = buildCreatePayload()
-      await adminAPI.announcements.create(payload)
-      appStore.showSuccess(t('common.success'))
-      showEditDialog.value = false
-      await loadAnnouncements()
-      return
+    if (original) {
+      await adminAPI.announcements.update(original.id, buildUpdatePayload(original))
+    } else {
+      await adminAPI.announcements.create(buildCreatePayload())
     }
-
-    const original = editingAnnouncement.value
-    const payload = buildUpdatePayload(original)
-    await adminAPI.announcements.update(original.id, payload)
-    appStore.showSuccess(t('common.success'))
-    showEditDialog.value = false
-    editingAnnouncement.value = null
+    if (disposed) return
+    // A dismissed save may refresh the list, but must not close another draft.
+    if (version === editVersion) {
+      appStore.showSuccess(t('common.success'))
+      closeEdit()
+    }
     await loadAnnouncements()
   } catch (error) {
+    if (version !== editVersion) return
     saveError.value = extractApiErrorMessage(error,
-      t(editingAnnouncement.value ? 'admin.announcements.failedToUpdate' : 'admin.announcements.failedToCreate'),
+      t(original ? 'admin.announcements.failedToUpdate' : 'admin.announcements.failedToCreate'),
       {
         ANNOUNCEMENT_TITLE_INVALID: t('admin.announcements.form.invalidTitle'),
         ANNOUNCEMENT_CONTENT_REQUIRED: t('admin.announcements.form.contentRequired'),
@@ -592,7 +595,7 @@ async function handleSave() {
         ANNOUNCEMENT_INVALID_TARGET: t('admin.announcements.form.invalidTarget')
       })
   } finally {
-    saving.value = false
+    if (version === editVersion) saving.value = false
   }
 }
 
@@ -640,6 +643,8 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  disposed = true
+  editVersion++
   if (searchDebounceTimer) window.clearTimeout(searchDebounceTimer)
   currentController?.abort()
 })

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -57,7 +58,7 @@ type cleanupRepoStub struct {
 
 type dashboardRepoStub struct {
 	recomputeErr   error
-	recomputeCalls int
+	recomputeCalls atomic.Int32
 }
 
 func (s *dashboardRepoStub) AggregateRange(ctx context.Context, start, end time.Time) error {
@@ -65,7 +66,7 @@ func (s *dashboardRepoStub) AggregateRange(ctx context.Context, start, end time.
 }
 
 func (s *dashboardRepoStub) RecomputeRange(ctx context.Context, start, end time.Time) error {
-	s.recomputeCalls++
+	s.recomputeCalls.Add(1)
 	return s.recomputeErr
 }
 
@@ -580,7 +581,7 @@ func TestUsageCleanupServiceExecuteTaskDashboardRecomputeError(t *testing.T) {
 	repo.mu.Lock()
 	defer repo.mu.Unlock()
 	require.Len(t, repo.markSucceeded, 1)
-	require.Eventually(t, func() bool { return dashboardRepo.recomputeCalls == 1 }, time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool { return dashboardRepo.recomputeCalls.Load() == 1 }, time.Second, 10*time.Millisecond)
 }
 
 func TestUsageCleanupServiceExecuteTaskDashboardRecomputeSuccess(t *testing.T) {
@@ -608,7 +609,7 @@ func TestUsageCleanupServiceExecuteTaskDashboardRecomputeSuccess(t *testing.T) {
 	repo.mu.Lock()
 	defer repo.mu.Unlock()
 	require.Len(t, repo.markSucceeded, 1)
-	require.Eventually(t, func() bool { return dashboardRepo.recomputeCalls == 1 }, time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool { return dashboardRepo.recomputeCalls.Load() == 1 }, time.Second, 10*time.Millisecond)
 }
 
 func TestUsageCleanupServiceExecuteTaskCanceled(t *testing.T) {
@@ -889,4 +890,67 @@ func TestUsageCleanupServiceIsTaskCanceledError(t *testing.T) {
 	_, err := svc.isTaskCanceled(context.Background(), 9)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "status err")
+}
+
+type partialCleanupRepo struct {
+	*cleanupRepoStub
+	cancelAfterBatch bool
+}
+
+func (r *partialCleanupRepo) UpdateTaskProgress(ctx context.Context, id, rows int64) error {
+	if r.cancelAfterBatch {
+		if _, err := r.CancelTask(ctx, id, 1); err != nil {
+			return err
+		}
+	}
+	return r.cleanupRepoStub.UpdateTaskProgress(ctx, id, rows)
+}
+
+type cleanupRecomputeRecorder struct {
+	*dashboardRepoStub
+	ranges chan [2]time.Time
+}
+
+func (r *cleanupRecomputeRecorder) RecomputeRange(_ context.Context, start, end time.Time) error {
+	r.ranges <- [2]time.Time{start, end}
+	return nil
+}
+
+func TestUsageCleanupRecomputesAfterPartialDeletion(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		cancel     bool
+		lastErr    error
+		wantStatus string
+	}{
+		{"cancel between batches", true, nil, UsageCleanupStatusCanceled},
+		{"second batch failed", false, errors.New("failed"), UsageCleanupStatusFailed},
+		{"interrupted", false, context.Canceled, UsageCleanupStatusRunning},
+		{"succeeded", false, nil, UsageCleanupStatusSucceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &partialCleanupRepo{
+				cleanupRepoStub: &cleanupRepoStub{
+					deleteQueue: []cleanupDeleteResponse{{deleted: 2}, {err: tc.lastErr}},
+					statusByID:  map[int64]string{1: UsageCleanupStatusRunning},
+				},
+				cancelAfterBatch: tc.cancel,
+			}
+			agg := &cleanupRecomputeRecorder{dashboardRepoStub: &dashboardRepoStub{}, ranges: make(chan [2]time.Time, 2)}
+			cfg := &config.Config{UsageCleanup: config.UsageCleanupConfig{BatchSize: 2}, DashboardAgg: config.DashboardAggregationConfig{Enabled: true}}
+			svc := NewUsageCleanupService(repo, nil, NewDashboardAggregationService(agg, nil, cfg), cfg)
+			start := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)
+			end := start.AddDate(0, 0, 1).Add(-time.Microsecond)
+			svc.executeTask(t.Context(), &UsageCleanupTask{ID: 1, Filters: UsageCleanupFilters{StartTime: start, EndTime: end}})
+			require.Equal(t, tc.wantStatus, repo.statusByID[1])
+			require.Len(t, repo.progressCalls, 1)
+			require.EqualValues(t, 2, repo.progressCalls[0].deletedRows)
+			select {
+			case got := <-agg.ranges:
+				require.Equal(t, [2]time.Time{start, end}, got)
+			case <-time.After(3 * time.Second):
+				t.Fatal("partial cleanup did not trigger dashboard recompute")
+			}
+		})
+	}
 }

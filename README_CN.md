@@ -46,6 +46,7 @@
 | --- | --- |
 | [deploy/MANUAL_DEPLOY.md](./deploy/MANUAL_DEPLOY.md) | 中英双语完整手动部署手册（含宝塔 UI 面板更新、密钥配置、升级与备份） |
 | [DEV_GUIDE.md](./DEV_GUIDE.md) | 开发者架构指南、定制模块清单、构建测试命令与防踩坑规范 |
+| [UI 开发与多设备验收](./docs/UI_DEVELOPMENT.md) | 改界面前必读，覆盖既有组件复用、桌面、手机、平板与分屏回归 |
 | [docs/PUSH_AND_RELEASE_SOP.md](./docs/PUSH_AND_RELEASE_SOP.md) | 独立推送与发布标准操作流程（多设备同步、冗余清理、文档整理、门禁与发版闭环） |
 | [docs/README.md](./docs/README.md) | 全部专项文档、上线反馈与验收记录总索引 |
 | [deploy/baota/README.md](./deploy/baota/README.md) | 宝塔 Nginx 反代性能调优与上线验收清单 |

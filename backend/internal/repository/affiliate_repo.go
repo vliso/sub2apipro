@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -115,12 +116,71 @@ func (r *affiliateRepository) BindInviter(ctx context.Context, userID, inviterID
 }
 
 func (r *affiliateRepository) AccrueQuota(ctx context.Context, inviterID, inviteeUserID int64, amount float64, freezeHours int, sourceOrderID *int64) (bool, error) {
+	_, applied, err := r.AccrueQuotaWithCap(ctx, inviterID, inviteeUserID, amount, 0, freezeHours, sourceOrderID)
+	return applied, err
+}
+
+func (r *affiliateRepository) AccrueQuotaWithCap(ctx context.Context, inviterID, inviteeUserID int64, amount, perInviteeCap float64, freezeHours int, sourceOrderID *int64) (float64, bool, error) {
 	if amount <= 0 {
-		return false, nil
+		return 0, false, nil
 	}
 
+	var accrued float64
 	var applied bool
 	err := r.withTx(ctx, func(txCtx context.Context, txClient *dbent.Client) error {
+		// Lock both affiliate rows in deterministic user_id order to serialize
+		// concurrent per-invitee cap checks and quota updates without deadlocks.
+		lockRows, err := txClient.QueryContext(txCtx,
+			`SELECT user_id FROM user_affiliates WHERE user_id IN ($1, $2) ORDER BY user_id ASC FOR UPDATE`,
+			inviterID, inviteeUserID)
+		if err != nil {
+			return fmt.Errorf("lock affiliate rows: %w", err)
+		}
+		for lockRows.Next() {
+			var lockedUID int64
+			if scanErr := lockRows.Scan(&lockedUID); scanErr != nil {
+				_ = lockRows.Close()
+				return fmt.Errorf("scan locked affiliate row: %w", scanErr)
+			}
+		}
+		if err := lockRows.Close(); err != nil {
+			return fmt.Errorf("close locked affiliate rows: %w", err)
+		}
+
+		effectiveAmount := amount
+		if perInviteeCap > 0 {
+			capRows, err := txClient.QueryContext(txCtx,
+				`SELECT COALESCE(SUM(amount), 0)::double precision FROM user_affiliate_ledger WHERE user_id = $1 AND source_user_id = $2 AND action = 'accrue'`,
+				inviterID, inviteeUserID)
+			if err != nil {
+				return fmt.Errorf("query accrued rebate from invitee in tx: %w", err)
+			}
+			var existing float64
+			if capRows.Next() {
+				if scanErr := capRows.Scan(&existing); scanErr != nil {
+					_ = capRows.Close()
+					return fmt.Errorf("scan accrued rebate from invitee: %w", scanErr)
+				}
+			}
+			if err := capRows.Close(); err != nil {
+				return fmt.Errorf("close accrued rebate rows: %w", err)
+			}
+			remaining := perInviteeCap - existing
+			if remaining <= 0 {
+				applied = false
+				accrued = 0
+				return nil
+			}
+			if effectiveAmount > remaining {
+				effectiveAmount = math.Round(remaining*1e8) / 1e8
+			}
+			if effectiveAmount <= 0 {
+				applied = false
+				accrued = 0
+				return nil
+			}
+		}
+
 		// freezeHours > 0: add to frozen quota; == 0: add to available quota directly
 		var updateSQL string
 		if freezeHours > 0 {
@@ -128,13 +188,14 @@ func (r *affiliateRepository) AccrueQuota(ctx context.Context, inviterID, invite
 		} else {
 			updateSQL = "UPDATE user_affiliates SET aff_quota = aff_quota + $1, aff_history_quota = aff_history_quota + $1, updated_at = NOW() WHERE user_id = $2"
 		}
-		res, err := txClient.ExecContext(txCtx, updateSQL, amount, inviterID)
+		res, err := txClient.ExecContext(txCtx, updateSQL, effectiveAmount, inviterID)
 		if err != nil {
 			return err
 		}
 		affected, _ := res.RowsAffected()
 		if affected == 0 {
 			applied = false
+			accrued = 0
 			return nil
 		}
 
@@ -142,24 +203,25 @@ func (r *affiliateRepository) AccrueQuota(ctx context.Context, inviterID, invite
 			if _, err = txClient.ExecContext(txCtx, `
 INSERT INTO user_affiliate_ledger (user_id, action, amount, source_user_id, source_order_id, frozen_until, created_at, updated_at)
 VALUES ($1, 'accrue', $2, $3, $4, NOW() + make_interval(hours => $5), NOW(), NOW())`,
-				inviterID, amount, inviteeUserID, nullableInt64Arg(sourceOrderID), freezeHours); err != nil {
+				inviterID, effectiveAmount, inviteeUserID, nullableInt64Arg(sourceOrderID), freezeHours); err != nil {
 				return fmt.Errorf("insert affiliate accrue ledger: %w", err)
 			}
 		} else {
 			if _, err = txClient.ExecContext(txCtx, `
 INSERT INTO user_affiliate_ledger (user_id, action, amount, source_user_id, source_order_id, created_at, updated_at)
-VALUES ($1, 'accrue', $2, $3, $4, NOW(), NOW())`, inviterID, amount, inviteeUserID, nullableInt64Arg(sourceOrderID)); err != nil {
+VALUES ($1, 'accrue', $2, $3, $4, NOW(), NOW())`, inviterID, effectiveAmount, inviteeUserID, nullableInt64Arg(sourceOrderID)); err != nil {
 				return fmt.Errorf("insert affiliate accrue ledger: %w", err)
 			}
 		}
 
+		accrued = effectiveAmount
 		applied = true
 		return nil
 	})
 	if err != nil {
-		return false, err
+		return 0, false, err
 	}
-	return applied, nil
+	return accrued, applied, nil
 }
 
 func (r *affiliateRepository) GetAccruedRebateFromInvitee(ctx context.Context, inviterID, inviteeUserID int64) (float64, error) {

@@ -248,10 +248,9 @@
                   <td class="whitespace-nowrap px-5 py-3">
                     <div class="flex items-center gap-2.5">
                       <span
-                        class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border"
-                        :class="getVendorWellClass(detectVendor(row.model, ''))"
+                        class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)]"
                       >
-                        <ModelVendorIcon :vendor="detectVendor(row.model, '')" size="xs" />
+                        <ModelVendorIcon :model="row.model" size="list" />
                       </span>
                       <span class="font-mono text-xs font-semibold text-gray-950 dark:text-white">
                         {{ row.model }}
@@ -382,7 +381,7 @@
             >
               <div class="min-w-0 flex-1">
                 <div class="flex items-center gap-2">
-                  <ModelVendorIcon :vendor="detectVendor(log.model, '')" size="xs" />
+                  <ModelVendorIcon :model="log.model" size="sm" />
                   <span class="truncate font-mono text-[13px] font-medium text-gray-950 dark:text-white">
                     {{ log.model }}
                   </span>
@@ -438,7 +437,6 @@ import VsveSegmentedTabs from '@/components/console/VsveSegmentedTabs.vue'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import TokenUsageTrend from '@/components/charts/TokenUsageTrend.vue'
 import ModelVendorIcon from '@/components/icons/ModelVendorIcon.vue'
-import { detectVendor, getVendorWellClass } from '@/components/modelPlaza/catalogUtils'
 import type { UsageLog, TrendDataPoint, ModelStat, PlatformQuotaItem } from '@/types'
 import { getMyPlatformQuotas } from '@/api/user'
 import { formatDateLocalInput, formatDateTime } from '@/utils/format'

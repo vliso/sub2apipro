@@ -3,8 +3,11 @@
     <Transition name="vsve-modal">
       <div
         v-if="isOpen && mode"
+        ref="dialogRef"
         class="fixed inset-0 z-[70] overflow-y-auto"
         role="dialog"
+        tabindex="-1"
+        :aria-label="t('auth.modal.' + mode + 'Title', { siteName })"
         aria-modal="true"
       >
         <!-- Dimmed frosted backdrop -->
@@ -22,6 +25,7 @@
             <!-- Top-right Close Button -->
             <button
               type="button"
+              ref="closeRef"
               :aria-label="t('auth.modal.closeAria')"
               class="absolute right-3.5 top-3.5 z-10 inline-flex h-8 w-8 items-center justify-center rounded-lg text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-900 dark:text-dark-400 dark:hover:bg-dark-800 dark:hover:text-white"
               @click="handleClose"
@@ -94,6 +98,7 @@ import Icon from '@/components/icons/Icon.vue'
 import { useAuthModal, type AuthModalMode } from '@/composables/useAuthModal'
 import { useThemeMode } from '@/composables/useThemeMode'
 import { useAppStore, useAuthStore } from '@/stores'
+import { useAuthDialog } from './useAuthDialog'
 
 const { t } = useI18n()
 const appStore = useAppStore()
@@ -115,28 +120,17 @@ const brandLogoSrc = computed(() =>
   )
 )
 
-function onKeydown(event: KeyboardEvent): void {
-  if (event.key === 'Escape' && isOpen.value) {
-    void handleClose()
-  }
-}
-
-function setBodyScrollLocked(locked: boolean): void {
-  if (typeof document === 'undefined') return
-  document.body.style.overflow = locked ? 'hidden' : ''
-}
+const dialogRef = ref<HTMLElement | null>(null)
+const closeRef = ref<HTMLButtonElement | null>(null)
+const dialogVisible = computed(() => isOpen.value && Boolean(mode.value))
+const focusDialog = useAuthDialog(dialogRef, dialogVisible, 70, handleClose, el => {
+  if (window.matchMedia?.('(pointer: coarse)').matches) return closeRef.value
+  return el.querySelector<HTMLInputElement>('input:not(:disabled):not([type="hidden"])') ?? closeRef.value
+})
 
 watch(
   isOpen,
   (open) => {
-    setBodyScrollLocked(open)
-    if (typeof window !== 'undefined') {
-      if (open) {
-        window.addEventListener('keydown', onKeydown)
-      } else {
-        window.removeEventListener('keydown', onKeydown)
-      }
-    }
     if (open && !appStore.publicSettingsLoaded) {
       void appStore.fetchPublicSettings()
     }
@@ -209,15 +203,10 @@ function onEnter(el: Element): void {
 
 function onAfterEnter(): void {
   resetStageHeight()
+  if (!dialogRef.value?.contains(document.activeElement)) focusDialog()
 }
 
-onBeforeUnmount(() => {
-  resetStageHeight()
-  setBodyScrollLocked(false)
-  if (typeof window !== 'undefined') {
-    window.removeEventListener('keydown', onKeydown)
-  }
-})
+onBeforeUnmount(resetStageHeight)
 
 async function handleSwitchMode(targetMode: AuthModalMode): Promise<void> {
   await switchAuthMode(targetMode)

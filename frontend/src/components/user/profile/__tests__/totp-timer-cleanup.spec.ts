@@ -159,6 +159,7 @@ describe('TOTP 弹窗定时器清理', () => {
     await flushPromises()
 
     await wrapper.get('input[type="password"]').setValue('correct horse battery staple')
+    await wrapper.get('[data-testid="totp-disable-code"]').setValue('123456')
     await wrapper.get('form').trigger('submit.prevent')
     await flushPromises()
 

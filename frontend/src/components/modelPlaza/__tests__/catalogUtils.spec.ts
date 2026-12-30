@@ -1,13 +1,19 @@
 import { describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
-import { detectVendor, getVendorLabel, getVendorWellClass } from '@/components/modelPlaza/catalogUtils'
+import { detectVendor, getVendorLabel } from '@/components/modelPlaza/catalogUtils'
 import ModelVendorIcon from '@/components/icons/ModelVendorIcon.vue'
 import ModelIcon from '@/components/common/ModelIcon.vue'
 import PlatformIcon from '@/components/common/PlatformIcon.vue'
 import { BRAND_ICONS } from '@/components/icons/brandIcons'
 
-describe('detectVendor & unified 1:1 brand logos', () => {
+describe('detectVendor & brand marks', () => {
   const cases: Array<[string, string, string]> = [
+    ['小米 MiMo', 'openai', 'mimo'],
+    ['智谱 GLM-4.5', 'openai', 'zhipu'],
+    ['通义万相-2.1', 'openai', 'qwen'],
+    ['yi-spark', 'openai', 'yi'],
+    ['muse-spark-1.3-contributor', '', 'other'],
+    ['xiaomi-mimo-v2', 'openai', 'mimo'],
     ['deepseek-chat', 'openai', 'deepseek'],
     ['qwen3', 'openai', 'qwen'],
     ['claude-opus', 'gemini', 'anthropic'],
@@ -17,6 +23,8 @@ describe('detectVendor & unified 1:1 brand logos', () => {
     ['gpt-5.4-codex', 'openai', 'openai'],
     ['o3-mini', '', 'openai'],
     ['openai/gpt-4o', '', 'openai'],
+    ['openrouter/openai/gpt-4o', '', 'openai'],
+    ['openrouter/anthropic/custom', '', 'anthropic'],
     ['claude-opus-4-6', 'anthropic', 'anthropic'],
     ['anthropic/claude-3-7-sonnet', '', 'anthropic'],
     ['gemini-2.5-pro', 'gemini', 'google'],
@@ -29,6 +37,7 @@ describe('detectVendor & unified 1:1 brand logos', () => {
     ['Qwen/Qwen3-235B-A22B', '', 'qwen'],
     ['qwq-32b', '', 'qwen'],
     ['wan2.2-t2v', '', 'qwen'],
+    ['wan-2.1', 'openai', 'qwen'],
     ['kimi-k2.5', '', 'kimi'],
     ['k3.1-pro', '', 'kimi'],
     ['k3.1-pro-highspeed', '', 'kimi'],
@@ -71,16 +80,17 @@ describe('detectVendor & unified 1:1 brand logos', () => {
     const vendor = detectVendor(model, platform)
     expect(vendor).toBe(expected)
     expect(getVendorLabel(vendor)).toBeTruthy()
-    expect(getVendorWellClass(vendor)).toBeTruthy()
     if (vendor !== 'other') {
       expect(BRAND_ICONS).toHaveProperty(vendor)
     }
   })
 
-  it('renders official SVG with unique gradient IDs for ModelVendorIcon, ModelIcon, and PlatformIcon', () => {
-    const g1 = mount(ModelVendorIcon, { props: { vendor: 'google', branded: true } })
-    const g2 = mount(ModelVendorIcon, { props: { vendor: 'google', branded: true } })
-    expect(g1.find('svg').exists()).toBe(true)
+  it('renders local SVG with unique gradient IDs for ModelVendorIcon, ModelIcon, and PlatformIcon', () => {
+    const g1 = mount(ModelVendorIcon, { props: { vendor: 'google', model: 'gemini-2.5-pro', branded: true } })
+    const g2 = mount(ModelVendorIcon, { props: { vendor: 'google', model: 'gemini-2.5-pro', branded: true } })
+    const vendor = mount(ModelVendorIcon, { props: { vendor: 'google' } })
+    expect(vendor.get('svg').attributes('data-brand')).toBe('google')
+    expect(g1.get('svg').attributes('data-brand')).toBe('gemini')
     const id1 = g1.find('linearGradient').attributes('id')
     const id2 = g2.find('linearGradient').attributes('id')
     expect(id1).toBeTruthy()

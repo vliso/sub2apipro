@@ -223,6 +223,55 @@ describe('ModelWhitelistSelector', () => {
     expect(wrapper.emitted('update:modelValue')).toEqual([[['custom-model']]])
   })
 
+  it('focuses search, protects IME composition, and restores focus after Escape', async () => {
+    const wrapper = mount(ModelWhitelistSelector, {
+      attachTo: document.body,
+      props: { modelValue: ['gpt-5.6-sol'], platform: 'openai' },
+    })
+    try {
+      const trigger = wrapper.get('button[aria-expanded]')
+      expect(trigger.attributes('type')).toBe('button')
+      expect(trigger.attributes('aria-expanded')).toBe('false')
+      await trigger.trigger('click')
+      await flushPromises()
+      const search = wrapper.get('input[aria-label="admin.accounts.searchModels"]')
+      expect(document.activeElement).toBe(search.element)
+      expect(trigger.attributes('aria-controls')).toBe(search.element.parentElement?.parentElement?.id)
+      await search.setValue('gpt-5.6-sol')
+      const selected = findModelRow(wrapper, 'gpt-5.6-sol').get('[data-testid="select-model"]')
+      expect(selected.attributes('aria-pressed')).toBe('true')
+      await search.trigger('keydown', { key: 'Escape', isComposing: true })
+      expect(trigger.attributes('aria-expanded')).toBe('true')
+      const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      selected.element.dispatchEvent(escape)
+      await flushPromises()
+      expect(escape.defaultPrevented).toBe(true)
+      expect(document.activeElement).toBe(trigger.element)
+      expect(trigger.attributes('aria-expanded')).toBe('false')
+      await trigger.trigger('click')
+      expect(wrapper.get<HTMLInputElement>('input[aria-label="admin.accounts.searchModels"]').element.value).toBe('')
+      wrapper.get<HTMLInputElement>('input[aria-label="admin.accounts.customModelName"]').element.focus()
+      await flushPromises()
+      expect(trigger.attributes('aria-expanded')).toBe('false')
+      expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('removes exactly the selected long ID without opening the picker', async () => {
+    const prefix = 'openrouter/anthropic/claude-3-5-sonnet-'
+    const first = prefix + '20240620'
+    const second = prefix + '20241022'
+    const wrapper = mountSelector({ modelValue: [first, second] })
+    expect(wrapper.text()).toContain(first)
+    expect(wrapper.text()).toContain(second)
+    await wrapper.get(`button[aria-label="common.remove ${second}"]`).trigger('click')
+    expect(wrapper.emitted('update:modelValue')).toEqual([[[first]]])
+    expect(wrapper.get('button[aria-expanded]').attributes('aria-expanded')).toBe('false')
+    wrapper.unmount()
+  })
+
   it('copies a model ID without selecting the model', async () => {
     const wrapper = mountSelector()
     await wrapper.get('div.cursor-pointer').trigger('click')

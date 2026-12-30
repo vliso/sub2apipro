@@ -63,6 +63,7 @@
             </button>
             <div class="relative" ref="columnDropdownRef">
               <button
+                :aria-expanded="showColumnDropdown"
                 @click="showColumnDropdown = !showColumnDropdown"
                 class="btn btn-secondary"
                 :title="t('admin.groups.columnSettings')"
@@ -74,7 +75,8 @@
               </button>
               <div
                 v-if="showColumnDropdown"
-                class="absolute right-0 top-full z-50 mt-1 max-h-80 w-48 overflow-y-auto rounded-lg border border-gray-200 bg-white py-1 shadow-lg dark:border-dark-600 dark:bg-dark-800"
+                ref="columnPanelRef"
+                class="absolute z-50 w-48 overflow-y-auto overscroll-contain rounded-lg border border-gray-200 bg-white py-1 shadow-lg dark:border-dark-600 dark:bg-dark-800"
               >
                 <button
                   v-for="col in toggleableColumns"
@@ -4116,6 +4118,7 @@
 import { useDisplayOrder } from '@/composables/useDisplayOrder'
 import { formatSiteMoney } from '@/composables/useSiteCurrency'
 import { ref, reactive, computed, onMounted, onUnmounted, watch } from "vue";
+import { useAnchoredPanel } from "@/composables/useAnchoredPanel";
 import { useI18n } from "vue-i18n";
 import { useAppStore } from "@/stores/app";
 import { useAuthStore } from "@/stores/auth";
@@ -4348,6 +4351,7 @@ const toggleableColumns = computed(() =>
 );
 const hiddenColumns = reactive<Set<string>>(new Set());
 const showColumnDropdown = ref(false);
+const columnPanelRef = useAnchoredPanel(showColumnDropdown);
 const columnDropdownRef = ref<HTMLElement | null>(null);
 
 const getValidHiddenColumnKeys = () =>
@@ -6691,22 +6695,6 @@ watch(
     resetDisabledBatchImagePricing(editForm);
   },
 );
-
-watch(
-  () => editForm.platform,
-  (newVal) => {
-    if (!['anthropic', 'antigravity'].includes(newVal)) {
-      editForm.fallback_group_id_on_invalid_request = null
-    }
-    if (!supportsMessagesDispatchPlatform(newVal)) {
-      editForm.allow_messages_dispatch = false
-      editForm.default_mapped_model = ''
-    }
-    if (!supportsLivePlatform(newVal)) {
-      editForm.allow_live = false
-    }
-  }
-)
 
 // 点击外部关闭账号搜索下拉框
 const handleClickOutside = (event: MouseEvent) => {

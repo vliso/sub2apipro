@@ -83,6 +83,7 @@ import { extractI18nErrorMessage } from '@/utils/apiError'
 import { getPaymentPopupFeatures, isBuiltInAlipayMethod, isBuiltInWxpayMethod } from '@/components/payment/providerConfig'
 import type { PaymentOrder } from '@/types/payment'
 import { currencySymbol } from '@/components/payment/currency'
+import { sanitizeUrl } from '@/utils/url'
 import QRCode from 'qrcode'
 import alipayIcon from '@/assets/icons/alipay.svg'
 import wxpayIcon from '@/assets/icons/wxpay.svg'
@@ -160,9 +161,17 @@ function getLogoForType(): string | null {
 
 
 function reopenPopup() {
-  if (props.payUrl) {
-    window.open(props.payUrl, 'paymentPopup', getPaymentPopupFeatures())
+  if (!props.payUrl) return
+  const safe = sanitizeUrl(props.payUrl, { allowRelative: true })
+  if (!safe) {
+    appStore.showError(t('payment.qr.invalidLink'))
+    return
   }
+  const sameOriginStripe = safe.startsWith('/payment/stripe')
+  const features = sameOriginStripe
+    ? getPaymentPopupFeatures()
+    : `${getPaymentPopupFeatures()},noopener,noreferrer`
+  window.open(safe, 'paymentPopup', features)
 }
 
 async function renderQR() {

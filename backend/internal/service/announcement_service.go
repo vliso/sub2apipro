@@ -335,6 +335,17 @@ func (s *AnnouncementService) MarkRead(ctx context.Context, userID, announcement
 	return nil
 }
 
+func announcementNeedsSubscriptions(targeting AnnouncementTargeting) bool {
+	for _, group := range targeting.AnyOf {
+		for _, condition := range group.AllOf {
+			if condition.Type == AnnouncementConditionTypeSubscription {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (s *AnnouncementService) ListUserReadStatus(
 	ctx context.Context,
 	announcementID int64,
@@ -346,13 +357,18 @@ func (s *AnnouncementService) ListUserReadStatus(
 		return nil, nil, err
 	}
 
+	includeSubscriptions := announcementNeedsSubscriptions(ann.Targeting)
 	filters := UserListFilters{
-		Search: strings.TrimSpace(search),
+		Search:               strings.TrimSpace(search),
+		IncludeSubscriptions: &includeSubscriptions,
 	}
 
 	users, page, err := s.userRepo.ListWithFilters(ctx, params, filters)
 	if err != nil {
 		return nil, nil, fmt.Errorf("list users: %w", err)
+	}
+	if len(users) == 0 {
+		return []AnnouncementUserReadStatus{}, page, nil
 	}
 
 	userIDs := make([]int64, 0, len(users))
@@ -366,15 +382,17 @@ func (s *AnnouncementService) ListUserReadStatus(
 	}
 
 	out := make([]AnnouncementUserReadStatus, 0, len(users))
+	now := time.Now()
 	for i := range users {
-		u := users[i]
-		subs, err := s.userSubRepo.ListActiveByUserID(ctx, u.ID)
-		if err != nil {
-			return nil, nil, fmt.Errorf("list active subscriptions: %w", err)
-		}
-		activeGroupIDs := make(map[int64]struct{}, len(subs))
-		for j := range subs {
-			activeGroupIDs[subs[j].GroupID] = struct{}{}
+		u := &users[i]
+		// ListWithFilters preloads the page in bulk by status only. Apply the
+		// same expiry boundary as ListActiveByUserID for the entire page.
+		activeGroupIDs := make(map[int64]struct{}, len(u.Subscriptions))
+		for j := range u.Subscriptions {
+			sub := &u.Subscriptions[j]
+			if sub.Status == SubscriptionStatusActive && sub.ExpiresAt.After(now) {
+				activeGroupIDs[sub.GroupID] = struct{}{}
+			}
 		}
 
 		readAt, ok := readMap[u.ID]
@@ -389,7 +407,7 @@ func (s *AnnouncementService) ListUserReadStatus(
 			Email:    u.Email,
 			Username: u.Username,
 			Balance:  u.Balance,
-			Eligible: domain.AnnouncementTargeting(ann.Targeting).Matches(u.Balance, activeGroupIDs),
+			Eligible: ann.Targeting.Matches(u.Balance, activeGroupIDs),
 			ReadAt:   ptr,
 		})
 	}

@@ -1,5 +1,5 @@
-import { mount } from '@vue/test-utils'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import TotpLoginModal from '@/components/auth/TotpLoginModal.vue'
 
 const { showErrorMock } = vi.hoisted(() => ({
@@ -18,6 +18,7 @@ vi.mock('@/stores', () => ({
   }),
 }))
 
+enableAutoUnmount(afterEach)
 describe('TotpLoginModal', () => {
   beforeEach(() => {
     showErrorMock.mockReset()

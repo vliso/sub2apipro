@@ -1,56 +1,50 @@
 <template>
-  <div class="relative inline-block">
-    <span
+  <div class="inline-block min-w-0 max-w-full">
+    <button
       ref="triggerEl"
-      :class="[
-        'inline-flex cursor-help items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-medium transition-colors',
-        effectivePlatform
-          ? platformBadgeClass(effectivePlatform)
-          : 'border-gray-200 bg-gray-50 text-gray-700 dark:border-dark-600 dark:bg-dark-800 dark:text-gray-300',
-      ]"
-      @mouseenter="onEnter"
-      @mouseleave="onLeave"
-      @focusin="onEnter"
-      @focusout="onLeave"
-      tabindex="0"
+      type="button"
+      class="inline-flex max-w-full items-center gap-1 rounded-md border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)] px-2 py-0.5 text-left text-xs font-medium text-gray-700 hover:border-gray-400 aria-expanded:border-gray-950 dark:text-dark-200 dark:aria-expanded:border-white [@media(pointer:coarse)]:min-h-11"
+      :aria-expanded="show"
+      :aria-describedby="show ? tooltipId : undefined"
+      @pointerenter="onHover"
+      @pointerleave="scheduleDismiss"
+      @focus="onFocus"
+      @blur="dismiss"
+      @click="toggle"
+      @keydown="scrollPrices"
     >
-      <PlatformIcon
-        v-if="effectivePlatform"
-        :platform="effectivePlatform as GroupPlatform"
-        size="xs"
-      />
+      <ModelIcon :model="model.name" size="16px" />
       <span
         v-if="showPlatform && model.platform"
         class="rounded bg-gray-200/60 px-1 text-[10px] uppercase text-gray-600 dark:bg-dark-700 dark:text-gray-400"
       >
         {{ model.platform }}
       </span>
-      {{ model.name }}
-    </span>
+      <span class="min-w-0 [overflow-wrap:anywhere]">{{ model.name }}</span>
+    </button>
 
     <!-- Teleport to body so the popover is not clipped by card/overflow-hidden
          ancestors. Fixed-position coords are computed from the trigger's
          bounding rect; re-measured on enter / scroll / resize. -->
     <Teleport to="body">
       <div
-        v-show="show"
+        v-if="show"
+        :id="tooltipId"
         ref="popoverEl"
         role="tooltip"
-        class="pointer-events-none fixed z-[99999] w-80 max-w-[min(22rem,calc(100vw-1rem))] rounded-lg border bg-white text-xs shadow-xl dark:bg-dark-800"
-        :class="[popoverBorderClass]"
-        :style="popoverStyle"
+        class="fixed z-[99999] w-80 max-w-[calc(100vw-1rem)] overflow-y-auto overscroll-contain rounded-lg border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] text-xs shadow-lg [overflow-wrap:anywhere]"
+        @pointerenter="cancelDismiss"
+        @pointerleave="scheduleDismiss"
+        @mousedown.prevent
       >
-        <!-- Header：平台主题色背景，含模型名 + 平台徽章 -->
-        <div
-          class="flex items-center justify-between gap-2 rounded-t-lg border-b px-3 py-2"
-          :class="[popoverHeaderClass, popoverBorderClass]"
-        >
-          <span class="truncate font-semibold">{{ model.name }}</span>
+        <div class="flex items-center gap-2 border-b border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)] px-3 py-2 text-gray-900 dark:text-white">
+          <ModelIcon :model="model.name" size="18px" />
+          <span class="min-w-0 flex-1 font-semibold">{{ model.name }}</span>
           <span
-            v-if="model.platform"
-            class="flex-shrink-0 rounded bg-white/70 px-1.5 py-0.5 text-[10px] uppercase tracking-wide dark:bg-dark-900/60"
+            v-if="effectivePlatform"
+            class="max-w-[40%] rounded bg-[var(--vsve-kumo-base)] px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-gray-600 dark:text-dark-300"
           >
-            {{ model.platform }}
+            {{ effectivePlatform }}
           </span>
         </div>
 
@@ -152,8 +146,7 @@
 
             <div
               v-if="model.pricing.intervals && model.pricing.intervals.length > 0"
-              class="mt-2 border-t pt-2"
-              :class="[popoverBorderClass]"
+              class="mt-2 border-t border-[var(--vsve-kumo-hairline)] pt-2"
             >
               <div class="mb-1 font-medium text-gray-600 dark:text-gray-400">
                 {{ t(prefixKey('intervals')) }}
@@ -179,8 +172,13 @@
   </div>
 </template>
 
+<script lang="ts">
+// Only the currently displayed price panel owns listeners and dismissal state.
+let closeActivePrices: (() => void) | undefined
+</script>
+
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import PricingRow from './PricingRow.vue'
 import { formatScaled, resolveIntervalPrices } from '@/utils/pricing'
@@ -193,9 +191,9 @@ import {
 // 复用 api/channels.ts 的用户侧最小形态 DTO。
 // admin 侧 ChannelModelPricing 字段更多，但结构上是用户 DTO 的超集，admin 视图传入可直接通过结构化子类型检查。
 import type { UserPricingInterval, UserSupportedModel, UserSupportedModelPricing } from '@/api/channels'
-import PlatformIcon from '@/components/common/PlatformIcon.vue'
-import type { GroupPlatform } from '@/types'
-import { platformBadgeClass, platformBorderClass, platformBadgeLightClass } from '@/utils/platformColors'
+import ModelIcon from '@/components/common/ModelIcon.vue'
+import { positionPanel } from '@/composables/useAnchoredPanel'
+import { getTopDialogElement } from '@/utils/dialogStack'
 
 const props = withDefaults(
   defineProps<{
@@ -204,10 +202,7 @@ const props = withDefaults(
     pricingKeyPrefix?: string
     noPricingLabel?: string
     showPlatform?: boolean
-    /**
-     * 当 model.platform 缺失（如 admin 聚合场景）时，用父行的平台作为兜底着色。
-     * 仅用于视觉，不影响业务逻辑。
-     */
+    /** Missing platform metadata can use the parent row's label, never its logo. */
     platformHint?: string
   }>(),
   {
@@ -224,19 +219,6 @@ const { t } = useI18n()
 
 /** 按 token 定价展示时的换算单位：每百万 token。 */
 const perMillionScale = 1_000_000
-
-// Popover border + header classes echo the platform theme so each card reads
-// at a glance which model family it belongs to.
-const popoverBorderClass = computed(() =>
-  effectivePlatform.value
-    ? platformBorderClass(effectivePlatform.value)
-    : 'border-gray-200 dark:border-dark-600',
-)
-const popoverHeaderClass = computed(() =>
-  effectivePlatform.value
-    ? platformBadgeLightClass(effectivePlatform.value)
-    : 'bg-gray-50 text-gray-700 dark:bg-dark-700/60 dark:text-gray-300',
-)
 
 function prefixKey(k: string): string {
   return `${props.pricingKeyPrefix}.${k}`
@@ -276,61 +258,124 @@ function formatInterval(iv: UserPricingInterval, pricing: UserSupportedModelPric
   return `${input} / ${output}`
 }
 
-// ── Popover positioning ─────────────────────────────────────────────
-// Teleport-to-body + fixed positioning avoids being clipped by
-// overflow-hidden ancestors (the parent table card). We re-measure on
-// hover enter, scroll, and resize. Pinning to the trigger's top-center
-// with a flip when the viewport edge is near keeps it aligned without a
-// full-blown positioning lib.
+const tooltipId = useId()
 const show = ref(false)
-const triggerEl = ref<HTMLElement | null>(null)
+const triggerEl = ref<HTMLButtonElement | null>(null)
 const popoverEl = ref<HTMLElement | null>(null)
-const popoverStyle = ref<Record<string, string>>({ top: '0px', left: '0px' })
+let pinned = false
+let leaveTimer: ReturnType<typeof setTimeout> | undefined
 
-function updatePosition() {
-  const trigger = triggerEl.value
-  if (!trigger) return
-  const rect = trigger.getBoundingClientRect()
-  const margin = 8
-  const popover = popoverEl.value
-  const popWidth = popover?.offsetWidth ?? 320
-  const popHeight = popover?.offsetHeight ?? 240
-  const vw = window.innerWidth
-  const vh = window.innerHeight
-
-  let top = rect.bottom + margin
-  // Flip upward if it would overflow below.
-  if (top + popHeight > vh - margin) {
-    top = Math.max(margin, rect.top - popHeight - margin)
-  }
-
-  let left = rect.left + rect.width / 2 - popWidth / 2
-  if (left < margin) left = margin
-  if (left + popWidth > vw - margin) left = vw - margin - popWidth
-
-  popoverStyle.value = {
-    top: `${Math.round(top)}px`,
-    left: `${Math.round(left)}px`,
-  }
+function cancelDismiss() {
+  clearTimeout(leaveTimer)
 }
 
-function onEnter() {
-  show.value = true
-  nextTick(() => {
-    updatePosition()
-    window.addEventListener('scroll', updatePosition, true)
-    window.addEventListener('resize', updatePosition)
-  })
-}
-
-function onLeave() {
+function dismiss() {
+  cancelDismiss()
   show.value = false
-  window.removeEventListener('scroll', updatePosition, true)
-  window.removeEventListener('resize', updatePosition)
+  pinned = false
+  if (closeActivePrices === dismiss) closeActivePrices = undefined
 }
 
-onBeforeUnmount(() => {
-  window.removeEventListener('scroll', updatePosition, true)
-  window.removeEventListener('resize', updatePosition)
-})
+function open() {
+  cancelDismiss()
+  if (show.value) return
+  closeActivePrices?.()
+  closeActivePrices = dismiss
+  show.value = true
+}
+
+function onHover(event: PointerEvent) {
+  // Touch devices also dispatch pointerenter immediately before a tap.
+  if (event.pointerType === 'mouse') open()
+}
+
+function onFocus() {
+  if (triggerEl.value?.matches(':focus-visible')) open()
+}
+
+function toggle() {
+  if (pinned) return dismiss()
+  pinned = true
+  open()
+}
+
+function scheduleDismiss() {
+  if (!show.value || pinned || triggerEl.value?.matches(':focus-visible')) return
+  // Let the pointer cross the gap to scroll a long price list.
+  cancelDismiss()
+  leaveTimer = setTimeout(dismiss, 150)
+}
+
+function scrollPrices(event: KeyboardEvent) {
+  const panel = popoverEl.value
+  if (!panel || event.altKey || event.ctrlKey || event.metaKey || panel.scrollHeight <= panel.clientHeight) return
+  const amount: Record<string, number> = {
+    ArrowDown: 40, ArrowUp: -40, PageDown: panel.clientHeight, PageUp: -panel.clientHeight,
+    Home: -panel.scrollHeight, End: panel.scrollHeight,
+  }
+  if (typeof amount[event.key] !== 'number') return
+  event.preventDefault()
+  panel.scrollTop += amount[event.key]
+}
+
+watch(popoverEl, (panel, _, onCleanup) => {
+  const trigger = triggerEl.value
+  if (!panel || !trigger) return
+  const viewport = window.visualViewport
+  const position = () => {
+    const anchor = trigger.getBoundingClientRect()
+    const left = viewport?.offsetLeft ?? 0
+    const top = viewport?.offsetTop ?? 0
+    const right = left + (viewport?.width ?? window.innerWidth)
+    const bottom = top + (viewport?.height ?? window.innerHeight)
+    if (anchor.width && (anchor.right <= left || anchor.bottom <= top || anchor.left >= right || anchor.top >= bottom)) {
+      dismiss()
+      return
+    }
+    const height = panel.scrollHeight + panel.offsetHeight - panel.clientHeight
+    const box = positionPanel(anchor, { left, top, right, bottom }, 320, height, 'start')
+    Object.assign(panel.style, {
+      width: box.width + 'px', maxHeight: box.maxHeight + 'px',
+      left: box.left + 'px', top: box.top + 'px',
+    })
+  }
+  const onScroll = (event: Event) => {
+    if (event.target !== panel) position()
+  }
+  const outside = (event: Event) => {
+    if (event.target instanceof Node && !trigger.contains(event.target) && !panel.contains(event.target)) dismiss()
+  }
+  const escape = (event: KeyboardEvent) => {
+    if (event.key !== 'Escape' || event.isComposing || !show.value) return
+    const dialog = getTopDialogElement()
+    if (dialog && !dialog.contains(trigger)) return
+    event.preventDefault()
+    event.stopPropagation()
+    dismiss()
+  }
+
+  position()
+  const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(position)
+  observer?.observe(trigger)
+  observer?.observe(panel)
+  document.addEventListener('pointerdown', outside, true)
+  document.addEventListener('focusin', outside, true)
+  document.addEventListener('keydown', escape, true)
+  window.addEventListener('scroll', onScroll, true)
+  window.addEventListener('resize', position)
+  viewport?.addEventListener('scroll', position)
+  viewport?.addEventListener('resize', position)
+  onCleanup(() => {
+    observer?.disconnect()
+    document.removeEventListener('pointerdown', outside, true)
+    document.removeEventListener('focusin', outside, true)
+    document.removeEventListener('keydown', escape, true)
+    window.removeEventListener('scroll', onScroll, true)
+    window.removeEventListener('resize', position)
+    viewport?.removeEventListener('scroll', position)
+    viewport?.removeEventListener('resize', position)
+  })
+}, { flush: 'post' })
+
+onBeforeUnmount(dismiss)
 </script>

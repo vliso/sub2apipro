@@ -55,7 +55,8 @@ export function useOnboardingTour(options: OnboardingOptions) {
     eventTypes?: string[] // Track which event types were added
   } | null = null
   let autoStartTimer: ReturnType<typeof setTimeout> | null = null
-  let globalKeyboardHandler: ((e: KeyboardEvent) => void) | null = null
+  let isDisposed = false
+  let startSeq = 0
 
   const getStorageKey = () => {
     const baseKey = options.storageKey ?? 'onboarding_tour'
@@ -79,9 +80,16 @@ export function useOnboardingTour(options: OnboardingOptions) {
   /**
    * 检查元素是否存在，如果不存在则重试
    */
-  const ensureElement = async (selector: string, timeout = 5000): Promise<boolean> => {
+  const ensureElement = async (
+    selector: string,
+    timeout = 5000,
+    shouldAbort?: () => boolean,
+  ): Promise<boolean> => {
     const startTime = Date.now()
     while (Date.now() - startTime < timeout) {
+      if (isDisposed || shouldAbort?.()) {
+        return false
+      }
       const element = document.querySelector(selector)
       if (element && element.getBoundingClientRect().height > 0) {
         return true
@@ -92,6 +100,9 @@ export function useOnboardingTour(options: OnboardingOptions) {
   }
 
   const startTour = async (startIndex = 0) => {
+    const seq = ++startSeq
+    const isStale = () => isDisposed || seq !== startSeq
+
     // 动态获取当前用户角色和步骤
     const isAdmin = userStore.user?.role === 'admin'
     const isSimpleMode = userStore.isSimpleMode
@@ -99,19 +110,55 @@ export function useOnboardingTour(options: OnboardingOptions) {
 
     // 确保 DOM 就绪
     await nextTick()
+    if (isStale()) return
 
     // 如果指定了起始步骤，确保元素可见
     const currentStep = steps[startIndex]
     if (currentStep?.element && typeof currentStep.element === 'string') {
-      await ensureElement(currentStep.element, TIMING.ELEMENT_TIMEOUT_MS)
+      const found = await ensureElement(currentStep.element, TIMING.ELEMENT_TIMEOUT_MS, isStale)
+      if (isStale() || !found) return
     }
 
-    if (driverInstance) {
-      driverInstance.destroy()
+    // Destroy any previously active tour (local or store-owned) before creating a new one.
+    const existingStoreDriver = onboardingStore.getDriverInstance()
+    if (driverInstance && driverInstance !== existingStoreDriver) {
+      try {
+        driverInstance.destroy()
+      } catch {
+        // Ignore teardown errors on stale instance
+      }
+    }
+    driverInstance = null
+    onboardingStore.destroyActiveTour()
+    if (isStale()) return
+
+    // Driver owns step placement. Refresh its current step when the visible
+    // area changes without restarting the tour or resetting the active index.
+    const viewport = window.visualViewport
+    let currentPopover: HTMLElement | undefined
+    let instance: Driver | null = null
+    let keyboardHandler: ((e: KeyboardEvent) => void) | null = null
+    const sizePopover = () => {
+      if (!currentPopover) return
+      currentPopover.style.setProperty('--tour-height', (viewport?.height || window.innerHeight) + 'px')
+      currentPopover.style.setProperty('--tour-width', (viewport?.width || window.innerWidth) + 'px')
+      currentPopover.style.setProperty('--tour-x', (viewport?.offsetLeft ?? 0) + 'px')
+      currentPopover.style.setProperty('--tour-y', (viewport?.offsetTop ?? 0) + 'px')
+    }
+    const refreshPopover = () => {
+      sizePopover()
+      instance?.refresh()
+    }
+    const finishTour = () => {
+      markAsSeen()
+      instance?.destroy()
+      if (onboardingStore.getDriverInstance() === instance) {
+        onboardingStore.setDriverInstance(null)
+      }
     }
 
     // 创建新的 driver 实例并存储到 store
-    driverInstance = driver({
+    instance = driver({
       showProgress: true,
       steps,
       animate: true,
@@ -126,9 +173,7 @@ export function useOnboardingTour(options: OnboardingOptions) {
       onNextClick: async (_el, _step, { config, state }) => {
         // 如果是最后一步，点击则是"完成"
         if (state.activeIndex === (config.steps?.length ?? 0) - 1) {
-          markAsSeen()
-          driverInstance?.destroy()
-          onboardingStore.setDriverInstance(null)
+          finishTour()
         } else {
           // 注意：交互式步骤通常隐藏 Next 按钮，此处逻辑为防御性编程
           const currentIndex = state.activeIndex ?? 0
@@ -147,17 +192,14 @@ export function useOnboardingTour(options: OnboardingOptions) {
               }
             }
           }
-          driverInstance?.moveNext()
+          instance?.moveNext()
         }
       },
-      onPrevClick: () => {
-        driverInstance?.movePrevious()
+      onPrevClick: (_element, _step, { state }) => {
+        if (state.activeIndex === 0) finishTour()
+        else instance?.movePrevious()
       },
-      onCloseClick: () => {
-        markAsSeen()
-        driverInstance?.destroy()
-        onboardingStore.setDriverInstance(null)
-      },
+      onCloseClick: finishTour,
 
       // 渲染时重组 Footer 布局
       onPopoverRender: (popover, { config, state }) => {
@@ -177,6 +219,16 @@ export function useOnboardingTour(options: OnboardingOptions) {
           if (!titleEl || !footerEl) {
             console.warn('Onboarding: Missing popover elements')
             return
+          }
+
+          currentPopover = popover.wrapper
+          currentPopover.style.display = 'flex'
+          sizePopover()
+          if (state.activeIndex === 0) {
+            currentPopover.classList.add('tour-welcome')
+            // The first previous button is labelled Skip, not Back.
+            previousButton.disabled = false
+            previousButton.classList.remove('driver-popover-btn-disabled')
           }
 
           // 1.5 交互式步骤提示
@@ -276,9 +328,9 @@ export function useOnboardingTour(options: OnboardingOptions) {
 
         // 尝试等待元素
         if (!element && step.element && typeof step.element === 'string') {
-           const exists = await ensureElement(step.element, 8000)
-           if (!exists) {
-             console.warn(`Tour element not found after 8s: ${step.element}`)
+           const exists = await ensureElement(step.element, 8000, () => driverInstance !== instance || !instance?.isActive())
+           if (!exists || driverInstance !== instance || !instance?.isActive()) {
+             if (!exists) console.warn(`Tour element not found after 8s: ${step.element}`)
              return
            }
            element = document.querySelector(step.element) as HTMLElement
@@ -316,7 +368,7 @@ export function useOnboardingTour(options: OnboardingOptions) {
           let hasExecuted = false
 
           // Capture the step index when binding the handler
-          const boundStepIndex = driverInstance?.getActiveIndex() ?? 0
+          const boundStepIndex = instance?.getActiveIndex() ?? 0
 
           const clickHandler = async () => {
             // Prevent duplicate execution
@@ -328,13 +380,13 @@ export function useOnboardingTour(options: OnboardingOptions) {
             // Wait before advancing to allow user to see the result of their action
             await new Promise(resolve => setTimeout(resolve, TIMING.INTERACTIVE_WAIT_MS))
 
-            // Verify driver is still active and not destroyed
-            if (!driverInstance || !driverInstance.isActive()) {
+            // Verify driver is still the active instance and not destroyed
+            if (driverInstance !== instance || !instance || !instance.isActive()) {
               return
             }
 
             // Check if we're still on the same step - abort if step changed during wait
-            const currentIndex = driverInstance.getActiveIndex() ?? 0
+            const currentIndex = instance.getActiveIndex() ?? 0
             if (currentIndex !== boundStepIndex) {
               return
             }
@@ -342,7 +394,7 @@ export function useOnboardingTour(options: OnboardingOptions) {
             const nextStep = steps[currentIndex + 1]
 
             if (nextStep?.element && typeof nextStep.element === 'string') {
-              const exists = await ensureElement(nextStep.element, TIMING.ELEMENT_TIMEOUT_MS)
+              const exists = await ensureElement(nextStep.element, TIMING.ELEMENT_TIMEOUT_MS, () => driverInstance !== instance || !instance?.isActive())
               if (!exists) {
                 console.warn(`Onboarding: Next step element not found: ${nextStep.element}`)
                 return
@@ -350,8 +402,8 @@ export function useOnboardingTour(options: OnboardingOptions) {
             }
 
             // Final check before moving
-            if (driverInstance && driverInstance.isActive()) {
-              driverInstance.moveNext()
+            if (driverInstance === instance && instance && instance.isActive()) {
+              instance.moveNext()
             }
           }
 
@@ -398,28 +450,36 @@ export function useOnboardingTour(options: OnboardingOptions) {
       },
 
       onDestroyed: () => {
+        currentPopover = undefined
+        window.removeEventListener('resize', refreshPopover)
+        viewport?.removeEventListener('resize', refreshPopover)
+        viewport?.removeEventListener('scroll', refreshPopover)
         cleanupClickListener()
-        // 清理全局监听器 (由此处唯一管理)
-        if (globalKeyboardHandler) {
-          document.removeEventListener('keydown', globalKeyboardHandler, { capture: true })
-          globalKeyboardHandler = null
+        // 清理此实例绑定的全局键盘监听器，避免多实例竞态泄漏
+        if (keyboardHandler) {
+          document.removeEventListener('keydown', keyboardHandler, { capture: true })
+          keyboardHandler = null
         }
-        onboardingStore.setDriverInstance(null)
+        if (driverInstance === instance) {
+          driverInstance = null
+        }
+        if (onboardingStore.getDriverInstance() === instance) {
+          onboardingStore.setDriverInstance(null)
+        }
       }
     })
 
-    onboardingStore.setDriverInstance(driverInstance)
+    driverInstance = instance
+    onboardingStore.setDriverInstance(instance)
 
-    // 添加全局键盘监听器
-    globalKeyboardHandler = (e: KeyboardEvent) => {
-      if (!driverInstance?.isActive()) return
+    // 添加全局键盘监听器（绑定到本次实例生命周期）
+    keyboardHandler = (e: KeyboardEvent) => {
+      if (!instance?.isActive()) return
 
       if (e.key === 'Escape') {
         e.preventDefault()
         e.stopPropagation()
-        markAsSeen()
-        driverInstance.destroy()
-        onboardingStore.setDriverInstance(null)
+        finishTour()
         return
       }
 
@@ -434,7 +494,7 @@ export function useOnboardingTour(options: OnboardingOptions) {
         e.stopPropagation()
 
         // 对于交互式步骤，箭头键应该触发交互而非跳过
-        const currentIndex = driverInstance!.getActiveIndex() ?? 0
+        const currentIndex = instance!.getActiveIndex() ?? 0
         const currentStep = steps[currentIndex]
 
         if (currentStep && isInteractiveStep(currentStep) && currentStep.element) {
@@ -453,7 +513,7 @@ export function useOnboardingTour(options: OnboardingOptions) {
         }
 
         // 非交互式步骤才允许箭头键翻页
-        driverInstance!.moveNext()
+        instance!.moveNext()
       }
       else if (e.key === 'Enter') {
         const target = e.target as HTMLElement
@@ -466,7 +526,7 @@ export function useOnboardingTour(options: OnboardingOptions) {
         e.stopPropagation()
 
         // 回车键处理交互式步骤
-        const currentIndex = driverInstance!.getActiveIndex() ?? 0
+        const currentIndex = instance!.getActiveIndex() ?? 0
         const currentStep = steps[currentIndex]
 
         if (currentStep && isInteractiveStep(currentStep) && currentStep.element) {
@@ -482,7 +542,7 @@ export function useOnboardingTour(options: OnboardingOptions) {
             }
           }
         }
-        driverInstance!.moveNext()
+        instance!.moveNext()
       }
       else if (e.key === 'ArrowLeft') {
         const target = e.target as HTMLElement
@@ -493,12 +553,15 @@ export function useOnboardingTour(options: OnboardingOptions) {
 
         e.preventDefault()
         e.stopPropagation()
-        driverInstance.movePrevious()
+        instance.movePrevious()
       }
     }
 
-    document.addEventListener('keydown', globalKeyboardHandler, { capture: true })
-    driverInstance.drive(startIndex)
+    document.addEventListener('keydown', keyboardHandler, { capture: true })
+    window.addEventListener('resize', refreshPopover)
+    viewport?.addEventListener('resize', refreshPopover)
+    viewport?.addEventListener('scroll', refreshPopover)
+    instance.drive(startIndex)
   }
 
   const nextStep = async (delay = 300) => {
@@ -544,16 +607,19 @@ export function useOnboardingTour(options: OnboardingOptions) {
 
     if (!options.autoStart || hasSeen()) return
     autoStartTimer = setTimeout(() => {
+      if (onboardingStore.isDriverActive() || hasSeen()) return
       void startTour()
     }, TIMING.AUTO_START_DELAY_MS)
   })
 
   onUnmounted(() => {
+    isDisposed = true
+    startSeq++
     if (autoStartTimer) {
       clearTimeout(autoStartTimer)
       autoStartTimer = null
     }
-    // 关键修复：不再此处清理 globalKeyboardHandler，交由 driver.onDestroyed 管理
+    // 关键修复：不再此处清理已启动 driver 的键盘监听器，交由 driver.onDestroyed 与登出时的 destroyActiveTour 管理
     onboardingStore.clearControlMethods()
   })
 

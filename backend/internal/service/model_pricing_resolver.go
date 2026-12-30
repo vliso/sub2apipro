@@ -484,7 +484,7 @@ func intervalToModelPricing(iv *PricingInterval, base *ModelPricing, chPricing *
 // requestTierPrice returns nil for a miss. An explicit zero is a free tier.
 func requestTierPrice(resolved *ResolvedPricing, tierLabel string) *float64 {
 	for _, tier := range resolved.RequestTiers {
-		if tier.TierLabel == tierLabel && tier.PerRequestPrice != nil {
+		if strings.EqualFold(tier.TierLabel, tierLabel) && tier.PerRequestPrice != nil {
 			return tier.PerRequestPrice
 		}
 	}

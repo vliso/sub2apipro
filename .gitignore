@@ -131,11 +131,13 @@ scripts/*
 .code-review-state
 code-reviews/
 AGENTS.md
+!/AGENTS.md
 backend/cmd/server/server
 deploy/docker-compose.override.yml
 .gocache/
 docs/*
 !docs/README.md
+!docs/UI_DEVELOPMENT.md
 !docs/PUSH_AND_RELEASE_SOP.md
 !docs/ONLINE_FEEDBACK_REVIEW_CN.md
 !docs/FEEDBACK_2026_12_26.md

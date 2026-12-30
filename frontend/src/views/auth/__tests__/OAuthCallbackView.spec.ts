@@ -11,6 +11,7 @@ const {
   setTokenMock,
   copyToClipboardMock,
   exchangePendingOAuthCompletionMock,
+  login2FAMock,
   apiPostMock,
 } = vi.hoisted(() => ({
   routeState: {
@@ -29,6 +30,7 @@ const {
   setTokenMock: vi.fn(),
   copyToClipboardMock: vi.fn(),
   exchangePendingOAuthCompletionMock: vi.fn(),
+  login2FAMock: vi.fn(),
   apiPostMock: vi.fn(),
 }))
 
@@ -66,6 +68,7 @@ vi.mock('@/api/auth', async () => {
   return {
     ...actual,
     exchangePendingOAuthCompletion: (...args: any[]) => exchangePendingOAuthCompletionMock(...args),
+    login2FA: (...args: any[]) => login2FAMock(...args),
     persistOAuthTokenContext: vi.fn(),
   }
 })
@@ -94,6 +97,7 @@ describe('OAuthCallbackView', () => {
     setTokenMock.mockReset()
     copyToClipboardMock.mockReset()
     exchangePendingOAuthCompletionMock.mockReset()
+    login2FAMock.mockReset()
     apiPostMock.mockReset()
     window.sessionStorage.clear()
   })
@@ -222,5 +226,55 @@ describe('OAuthCallbackView', () => {
     })
     expect(apiPostMock.mock.calls[0][1]).not.toHaveProperty('email')
     expect(setTokenMock).toHaveBeenCalledWith('token-2')
+  })
+
+  it('handles bind_login_required followed by requires_2fa challenge via login2FA', async () => {
+    routeState.path = '/auth/oauth/callback'
+    exchangePendingOAuthCompletionMock.mockResolvedValue({
+      step: 'bind_login_required',
+      error: 'bind_login_required',
+      bind_login_required: true,
+      provider: 'google',
+      redirect: '/dashboard',
+      resolved_email: 'owner@example.com',
+    })
+    apiPostMock.mockResolvedValue({
+      data: {
+        requires_2fa: true,
+        temp_token: 'temp-2fa-token',
+        user_email_masked: 'o***r@example.com',
+      },
+    })
+    login2FAMock.mockResolvedValue({
+      access_token: 'token-after-2fa',
+      refresh_token: 'refresh-after-2fa',
+      expires_in: 3600,
+    })
+
+    const wrapper = mount(OAuthCallbackView)
+    await vi.dynamicImportSettled()
+
+    const pwdInput = wrapper.find('input[type="password"]')
+    expect(pwdInput.exists()).toBe(true)
+    await pwdInput.setValue('local-password')
+    await wrapper.findAll('button').at(0)?.trigger('click')
+    await vi.dynamicImportSettled()
+
+    expect(apiPostMock).toHaveBeenCalledWith('/auth/oauth/pending/bind-login', {
+      email: 'owner@example.com',
+      password: 'local-password',
+    })
+
+    const totpInput = wrapper.find('input[inputmode="numeric"]')
+    expect(totpInput.exists()).toBe(true)
+    await totpInput.setValue('123456')
+    await wrapper.findAll('button').at(0)?.trigger('click')
+    await vi.dynamicImportSettled()
+
+    expect(login2FAMock).toHaveBeenCalledWith({
+      temp_token: 'temp-2fa-token',
+      totp_code: '123456',
+    })
+    expect(setTokenMock).toHaveBeenCalledWith('token-after-2fa')
   })
 })

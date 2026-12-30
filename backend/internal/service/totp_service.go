@@ -92,9 +92,22 @@ const (
 	totpSetupTTL    = 5 * time.Minute
 	totpLoginTTL    = 5 * time.Minute
 	totpAttemptsTTL = 15 * time.Minute
+	totpUsedCodeTTL = 90 * time.Second
 	maxTotpAttempts = 5
 	totpIssuer      = DefaultSiteName
 )
+
+type totpLoginSessionConsumer interface {
+	ConsumeLoginSession(ctx context.Context, tempToken string) (*TotpLoginSession, error)
+}
+
+type totpCodeReplayGuard interface {
+	ClaimTotpCode(ctx context.Context, userID int64, code string, ttl time.Duration) (bool, error)
+}
+
+type totpStepUpRevoker interface {
+	RevokeStepUpGrants(ctx context.Context, userID int64) error
+}
 
 // TotpService handles TOTP operations
 type TotpService struct {
@@ -249,14 +262,9 @@ func (s *TotpService) CompleteSetup(ctx context.Context, userID int64, totpCode,
 		return ErrTotpInvalidCode
 	}
 
-	setupSecretPrefix := "N/A"
-	if len(session.Secret) >= 4 {
-		setupSecretPrefix = session.Secret[:4]
-	}
 	slog.Debug("totp_complete_setup_before_encrypt",
 		"user_id", userID,
-		"secret_len", len(session.Secret),
-		"secret_prefix", setupSecretPrefix)
+		"secret_len", len(session.Secret))
 
 	// Encrypt the secret
 	encryptedSecret, err := s.encryptor.Encrypt(session.Secret)
@@ -275,16 +283,11 @@ func (s *TotpService) CompleteSetup(ctx context.Context, userID int64, totpCode,
 			"user_id", userID,
 			"error", decErr)
 	} else {
-		decryptedPrefix := "N/A"
-		if len(decrypted) >= 4 {
-			decryptedPrefix = decrypted[:4]
-		}
 		slog.Debug("totp_complete_setup_verified",
 			"user_id", userID,
 			"original_len", len(session.Secret),
 			"decrypted_len", len(decrypted),
-			"match", session.Secret == decrypted,
-			"decrypted_prefix", decryptedPrefix)
+			"match", session.Secret == decrypted)
 	}
 
 	// Update user with encrypted TOTP secret
@@ -303,9 +306,10 @@ func (s *TotpService) CompleteSetup(ctx context.Context, userID int64, totpCode,
 	return nil
 }
 
-// Disable disables TOTP for a user
-// If email verification is enabled, emailCode is required; otherwise password is required
-func (s *TotpService) Disable(ctx context.Context, userID int64, emailCode, password string) error {
+// Disable disables TOTP for a user.
+// Requires both identity verification (email code / password) AND a valid current TOTP code
+// so a compromised password/JWT without the authenticator cannot hijack Step-Up 2FA.
+func (s *TotpService) Disable(ctx context.Context, userID int64, emailCode, password, totpCode string) error {
 	// Get user
 	user, err := s.userRepo.GetByID(ctx, userID)
 	if err != nil {
@@ -320,9 +324,17 @@ func (s *TotpService) Disable(ctx context.Context, userID int64, emailCode, pass
 		return err
 	}
 
+	if err := s.VerifyCode(ctx, userID, totpCode); err != nil {
+		return err
+	}
+
 	// Disable TOTP
 	if err := s.userRepo.DisableTotp(ctx, userID); err != nil {
 		return fmt.Errorf("disable totp: %w", err)
+	}
+
+	if revoker, ok := s.cache.(totpStepUpRevoker); ok {
+		_ = revoker.RevokeStepUpGrants(ctx, userID)
 	}
 
 	return nil
@@ -334,9 +346,16 @@ func (s *TotpService) VerifyCode(ctx context.Context, userID int64, code string)
 		"user_id", userID,
 		"code_len", len(code))
 
-	// Check rate limiting
+	if s.cache == nil {
+		return infraerrors.ServiceUnavailable("TOTP_RATE_LIMIT_UNAVAILABLE", "totp verification temporarily unavailable")
+	}
+
+	// Check rate limiting (fail-closed on Redis/cache errors to prevent brute-force bypass)
 	attempts, err := s.cache.GetVerifyAttempts(ctx, userID)
-	if err == nil && attempts >= maxTotpAttempts {
+	if err != nil {
+		return infraerrors.ServiceUnavailable("TOTP_RATE_LIMIT_UNAVAILABLE", "totp verification temporarily unavailable")
+	}
+	if attempts >= maxTotpAttempts {
 		return ErrTotpTooManyAttempts
 	}
 
@@ -362,6 +381,9 @@ func (s *TotpService) VerifyCode(ctx context.Context, userID int64, code string)
 		"encrypted_len", len(*user.TotpSecretEncrypted))
 
 	// Decrypt the secret
+	if s.encryptor == nil {
+		return infraerrors.InternalServer("TOTP_VERIFY_ERROR", "failed to verify totp code")
+	}
 	secret, err := s.encryptor.Decrypt(*user.TotpSecretEncrypted)
 	if err != nil {
 		slog.Debug("totp_verify_decrypt_failed",
@@ -370,28 +392,28 @@ func (s *TotpService) VerifyCode(ctx context.Context, userID int64, code string)
 		return infraerrors.InternalServer("TOTP_VERIFY_ERROR", "failed to verify totp code")
 	}
 
-	secretPrefix := "N/A"
-	if len(secret) >= 4 {
-		secretPrefix = secret[:4]
-	}
-	slog.Debug("totp_verify_decrypted",
-		"user_id", userID,
-		"secret_len", len(secret),
-		"secret_prefix", secretPrefix)
-
 	// Verify the code
 	valid := totp.Validate(code, secret)
 	slog.Debug("totp_verify_result",
 		"user_id", userID,
 		"valid", valid,
-		"secret_len", len(secret),
-		"secret_prefix", secretPrefix,
 		"server_time", time.Now().UTC().Format(time.RFC3339))
 
 	if !valid {
 		// Increment failed attempts
 		_, _ = s.cache.IncrementVerifyAttempts(ctx, userID)
 		return ErrTotpInvalidCode
+	}
+
+	// Prevent TOTP code replay within the 90s clock-skew window
+	if replayGuard, ok := s.cache.(totpCodeReplayGuard); ok {
+		claimed, claimErr := replayGuard.ClaimTotpCode(ctx, userID, code, totpUsedCodeTTL)
+		if claimErr != nil {
+			return infraerrors.ServiceUnavailable("TOTP_RATE_LIMIT_UNAVAILABLE", "totp verification temporarily unavailable")
+		}
+		if !claimed {
+			return ErrTotpInvalidCode
+		}
 	}
 
 	// Clear attempt counter on success
@@ -418,6 +440,16 @@ func (s *TotpService) VerifyStepUp(ctx context.Context, userID int64, sessionKey
 // HasStepUpGrant 检查当前会话是否在 step-up 有效期内。
 func (s *TotpService) HasStepUpGrant(ctx context.Context, userID int64, sessionKey string) (bool, error) {
 	return s.cache.HasStepUpGrant(ctx, userID, sessionKey)
+}
+
+// RevokeStepUpGrants 撤销用户在所有会话中的 step-up 授权（例如改密、降权或停用后）。
+func (s *TotpService) RevokeStepUpGrants(ctx context.Context, userID int64) {
+	if s == nil || s.cache == nil || userID <= 0 {
+		return
+	}
+	if revoker, ok := s.cache.(totpStepUpRevoker); ok {
+		_ = revoker.RevokeStepUpGrants(ctx, userID)
+	}
 }
 
 // CreateLoginSession creates a temporary login session for 2FA
@@ -474,6 +506,22 @@ func (s *TotpService) GetLoginSession(ctx context.Context, tempToken string) (*T
 // DeleteLoginSession deletes a login session
 func (s *TotpService) DeleteLoginSession(ctx context.Context, tempToken string) error {
 	return s.cache.DeleteLoginSession(ctx, tempToken)
+}
+
+// ConsumeLoginSession atomically consumes a 2FA login session so a temp_token can only be exchanged once.
+func (s *TotpService) ConsumeLoginSession(ctx context.Context, tempToken string) (*TotpLoginSession, error) {
+	if s.cache == nil {
+		return nil, infraerrors.ServiceUnavailable("TOTP_RATE_LIMIT_UNAVAILABLE", "totp verification temporarily unavailable")
+	}
+	if consumer, ok := s.cache.(totpLoginSessionConsumer); ok {
+		return consumer.ConsumeLoginSession(ctx, tempToken)
+	}
+	session, err := s.cache.GetLoginSession(ctx, tempToken)
+	if err != nil || session == nil {
+		return nil, err
+	}
+	_ = s.cache.DeleteLoginSession(ctx, tempToken)
+	return session, nil
 }
 
 // IsTotpEnabledForUser checks if TOTP is enabled for a specific user

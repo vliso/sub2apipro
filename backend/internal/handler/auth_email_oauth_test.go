@@ -82,7 +82,7 @@ func TestEmailOAuthCallbackRequiresPendingRegistrationWhenInvitationEnabled(t *t
 	require.NotEmpty(t, findSetCookieValue(recorder.Result().Cookies(), oauthPendingBrowserCookieName))
 }
 
-func TestEmailOAuthCallbackExistingEmailLogsInWhenInvitationEnabled(t *testing.T) {
+func TestEmailOAuthCallbackExistingUnboundEmailRequiresBindLogin(t *testing.T) {
 	handler, client := newOAuthPendingFlowTestHandler(t, true)
 	ctx := context.Background()
 
@@ -114,20 +114,26 @@ func TestEmailOAuthCallbackExistingEmailLogsInWhenInvitationEnabled(t *testing.T
 
 	require.Equal(t, http.StatusFound, recorder.Code)
 	location := recorder.Header().Get("Location")
-	require.Contains(t, location, "access_token=")
-	require.Contains(t, location, "redirect=%252Fdashboard")
+	require.Contains(t, location, "/auth/oauth/callback")
+	require.NotContains(t, location, "access_token=")
 
-	sessionCount, err := client.PendingAuthSession.Query().Count(ctx)
+	session, err := client.PendingAuthSession.Query().Only(ctx)
 	require.NoError(t, err)
-	require.Zero(t, sessionCount)
+	require.NotNil(t, session.TargetUserID)
+	require.Equal(t, user.ID, *session.TargetUserID)
+	completion, ok := readCompletionResponse(session.LocalFlowState)
+	require.True(t, ok)
+	require.Equal(t, "bind_login_required", completion["step"])
+	require.Equal(t, "bind_login_required", completion["error"])
+	require.Equal(t, true, completion["bind_login_required"])
 
+	// 绝对不能在未校验本地密码前静默写入 AuthIdentity
 	identityCount, err := client.AuthIdentity.Query().Where(
 		authidentity.ProviderTypeEQ("google"),
 		authidentity.ProviderSubjectEQ("google-123"),
 	).Count(ctx)
 	require.NoError(t, err)
-	require.Equal(t, 1, identityCount)
-	_ = user
+	require.Zero(t, identityCount)
 }
 
 func TestEmailOAuthCallbackCreatesPasswordRegistrationSessionForNewEmail(t *testing.T) {
@@ -395,6 +401,10 @@ func (r *oauthEmailAffiliateRepoStub) AccrueQuota(context.Context, int64, int64,
 	panic("unexpected AccrueQuota call")
 }
 
+func (r *oauthEmailAffiliateRepoStub) AccrueQuotaWithCap(context.Context, int64, int64, float64, float64, int, *int64) (float64, bool, error) {
+	panic("unexpected AccrueQuotaWithCap call")
+}
+
 func (r *oauthEmailAffiliateRepoStub) GetAccruedRebateFromInvitee(context.Context, int64, int64) (float64, error) {
 	panic("unexpected GetAccruedRebateFromInvitee call")
 }
@@ -495,7 +505,7 @@ func TestEmailOAuthCallbackRejectsNewNonWhitelistEmailBeforeCreatingPendingSessi
 	require.Zero(t, sessionCount, "rejected non-whitelist email must not create an orphan pending auth session")
 }
 
-func TestEmailOAuthCallbackAllowsExistingNonWhitelistUserLogin(t *testing.T) {
+func TestEmailOAuthCallbackAllowsExistingBoundNonWhitelistUserLoginViaPendingSession(t *testing.T) {
 	handler, client := newOAuthPendingFlowTestHandlerWithDependencies(t, oauthPendingFlowTestHandlerOptions{
 		settingValues: map[string]string{
 			service.SettingKeyRegistrationEmailSuffixWhitelist: `["@qq.com"]`,
@@ -503,12 +513,20 @@ func TestEmailOAuthCallbackAllowsExistingNonWhitelistUserLogin(t *testing.T) {
 	})
 	ctx := context.Background()
 
-	_, err := client.User.Create().
+	existing, err := client.User.Create().
 		SetEmail("existing@163.com").
 		SetUsername("existing163").
 		SetPasswordHash("hash").
 		SetRole(service.RoleUser).
 		SetStatus(service.StatusActive).
+		Save(ctx)
+	require.NoError(t, err)
+	_, err = client.AuthIdentity.Create().
+		SetUserID(existing.ID).
+		SetProviderType("google").
+		SetProviderKey("google").
+		SetProviderSubject("google-existing-163").
+		SetMetadata(map[string]any{"email": "existing@163.com"}).
 		Save(ctx)
 	require.NoError(t, err)
 
@@ -531,6 +549,24 @@ func TestEmailOAuthCallbackAllowsExistingNonWhitelistUserLogin(t *testing.T) {
 
 	require.Equal(t, http.StatusFound, recorder.Code)
 	location := recorder.Header().Get("Location")
-	require.Contains(t, location, "access_token=")
+	require.Contains(t, location, "/auth/oauth/callback")
+	require.NotContains(t, location, "access_token=", "must exchange via pending session instead of leaking JWT in URL fragment")
 	require.NotContains(t, location, "EMAIL_SUFFIX_NOT_ALLOWED")
+
+	sessionCookie := findSetCookieValue(recorder.Result().Cookies(), oauthPendingSessionCookieName)
+	browserCookie := findSetCookieValue(recorder.Result().Cookies(), oauthPendingBrowserCookieName)
+	require.NotEmpty(t, sessionCookie)
+	require.NotEmpty(t, browserCookie)
+
+	exchangeRecorder := httptest.NewRecorder()
+	exchangeCtx, _ := gin.CreateTestContext(exchangeRecorder)
+	exchangeReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/oauth/pending/exchange", nil)
+	exchangeReq.AddCookie(&http.Cookie{Name: oauthPendingSessionCookieName, Value: sessionCookie})
+	exchangeReq.AddCookie(&http.Cookie{Name: oauthPendingBrowserCookieName, Value: browserCookie})
+	exchangeCtx.Request = exchangeReq
+
+	handler.ExchangePendingOAuthCompletion(exchangeCtx)
+	require.Equal(t, http.StatusOK, exchangeRecorder.Code)
+	data := decodeJSONResponseData(t, exchangeRecorder)
+	require.NotEmpty(t, data["access_token"])
 }

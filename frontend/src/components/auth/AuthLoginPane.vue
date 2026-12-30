@@ -31,7 +31,6 @@
           v-model="formData.identifier"
           :type="loginAllowUsername ? 'text' : 'email'"
           required
-          autofocus
           :autocomplete="loginAllowUsername ? 'username' : 'email'"
           :disabled="authActionDisabled"
           class="input h-10 text-sm"
@@ -66,17 +65,20 @@
             required
             autocomplete="current-password"
             :disabled="authActionDisabled"
-            class="input h-10 pr-10 text-sm"
+            class="input h-11 pr-12 text-sm"
             :class="{ 'input-error': Boolean(errors.password) }"
             :placeholder="t('auth.passwordPlaceholder')"
           />
           <button
             type="button"
             :disabled="authActionDisabled"
-            class="absolute inset-y-0 right-0 flex items-center pr-3 text-gray-400 transition-colors hover:text-gray-700 dark:hover:text-dark-200"
+            class="absolute inset-y-0 right-0 flex w-11 items-center justify-center text-gray-400 transition-colors hover:text-gray-700 dark:hover:text-dark-200"
+            :aria-label="t('auth.modal.showPassword')"
+            aria-controls="vsve-login-password"
+            :aria-pressed="showPassword"
             @click="showPassword = !showPassword"
           >
-            <Icon :name="showPassword ? 'eyeOff' : 'eye'" size="sm" />
+            <Icon :name="showPassword ? 'eyeOff' : 'eye'" size="sm" aria-hidden="true" />
           </button>
         </div>
         <p v-if="errors.password" class="mt-1 text-xs text-red-600 dark:text-red-400">

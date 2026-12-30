@@ -2624,6 +2624,7 @@ const handleRefresh = async (a: Account) => {
     if (result.warning) appStore.showWarning(result.message)
   } catch (error) {
     console.error('Failed to refresh credentials:', error)
+    appStore.showError(extractApiErrorMessage(error, t('common.error')))
   }
 }
 const handleRecoverState = async (a: Account) => {
@@ -2645,6 +2646,7 @@ const handleResetQuota = async (a: Account) => {
     appStore.showSuccess(t('common.success'))
   } catch (error) {
     console.error('Failed to reset quota:', error)
+    appStore.showError(extractApiErrorMessage(error, t('common.error')))
   }
 }
 
@@ -2680,9 +2682,9 @@ const handleSetPrivacy = async (a: Account) => {
     } else {
       appStore.showError(t(result.key))
     }
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Failed to set privacy:', error)
-    appStore.showError(error?.response?.data?.message || t('admin.accounts.privacyFailed'))
+    appStore.showError(extractApiErrorMessage(error, t('admin.accounts.privacyFailed')))
   }
 }
 const onRevertFallback = async (a: Account) => {
@@ -2690,9 +2692,9 @@ const onRevertFallback = async (a: Account) => {
     await adminAPI.accounts.revertProxyFallback(a.id)
     appStore.showSuccess(t('admin.accounts.revertProxySuccess'))
     reload()
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Failed to revert proxy fallback:', error)
-    appStore.showError(error?.response?.data?.message || t('admin.accounts.revertProxyFailed'))
+    appStore.showError(extractApiErrorMessage(error, t('admin.accounts.revertProxyFailed')))
   }
 }
 const handleCreateSparkShadow = (a: Account) => {
@@ -2708,13 +2710,25 @@ const confirmCreateSparkShadow = async () => {
     creatingShadowAcc.value = null
     appStore.showSuccess(t('admin.accounts.createSparkShadowSuccess'))
     reload()
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error('Failed to create spark shadow:', error)
-    appStore.showError(error?.response?.data?.message || t('admin.accounts.createSparkShadowFailed'))
+    appStore.showError(extractApiErrorMessage(error, t('admin.accounts.createSparkShadowFailed')))
   }
 }
 const handleDelete = (a: Account) => { deletingAcc.value = a; showDeleteDialog.value = true }
-const confirmDelete = async () => { if(!deletingAcc.value) return; try { await adminAPI.accounts.delete(deletingAcc.value.id); showDeleteDialog.value = false; deletingAcc.value = null; reload() } catch (error) { console.error('Failed to delete account:', error) } }
+const confirmDelete = async () => {
+  const target = deletingAcc.value
+  if (!target) return
+  try {
+    await adminAPI.accounts.delete(target.id)
+    showDeleteDialog.value = false
+    deletingAcc.value = null
+    reload()
+  } catch (error) {
+    console.error('Failed to delete account:', error)
+    appStore.showError(extractApiErrorMessage(error, t('common.error')))
+  }
+}
 const handleToggleSchedulable = async (a: Account) => {
   const nextSchedulable = !a.schedulable
   togglingSchedulable.value = a.id

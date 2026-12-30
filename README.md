@@ -45,6 +45,7 @@ The source version comes from backend/cmd/server/VERSION. Run bash scripts/packa
 - **[README_CN.md](./README_CN.md)** — 完整中文项目说明与部署总览
 - **[deploy/MANUAL_DEPLOY.md](./deploy/MANUAL_DEPLOY.md)** — 详细手动部署教程（宝塔 Docker / 标准 Docker / Linux 二进制 / 源码编译）
 - **[DEV_GUIDE.md](./DEV_GUIDE.md)** — VSVE 架构索引、定制模块清单、测试与开发防踩坑规范
+- **[UI development and device checks](./docs/UI_DEVELOPMENT.md)** — Required workflow for UI changes, component reuse and cross-device verification (Chinese).
 - **[docs/PUSH_AND_RELEASE_SOP.md](./docs/PUSH_AND_RELEASE_SOP.md)** — 标准推送与发布操作流程（SOP）
 - **[docs/README.md](./docs/README.md)** — 完整项目文档与验收记录索引
 - **[deploy/baota/README.md](./deploy/baota/README.md)** — 宝塔 Nginx 反代调优与生产验收清单

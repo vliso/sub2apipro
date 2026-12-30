@@ -1,5 +1,7 @@
 <template>
-  <div class="fixed inset-0 z-50 overflow-y-auto">
+  <Teleport to="body">
+  <div ref="dialogRef" class="fixed inset-0 z-[150] overflow-y-auto" role="dialog" tabindex="-1"
+       aria-modal="true" :aria-label="t('profile.totp.loginTitle')">
     <div class="flex min-h-full items-center justify-center p-4">
       <div class="fixed inset-0 bg-black/50 transition-opacity"></div>
 
@@ -36,7 +38,7 @@
             tabindex="-1"
             @input="handleHiddenOtpInput"
           />
-          <div class="flex justify-center gap-2">
+          <div class="flex justify-center gap-1 sm:gap-2">
             <input
               v-for="(_, index) in 6"
               :key="index"
@@ -46,7 +48,7 @@
               inputmode="numeric"
               pattern="[0-9]"
               autocomplete="off"
-              class="h-12 w-10 rounded-lg border border-gray-300 text-center text-lg font-semibold focus:border-primary-500 focus:ring-primary-500 dark:border-dark-600 dark:bg-dark-700"
+              class="h-12 w-10 min-w-0 rounded-lg border border-gray-300 text-center text-lg font-semibold focus:border-primary-500 focus:ring-primary-500 dark:border-dark-600 dark:bg-dark-700"
               :disabled="verifying"
               @input="handleCodeInput($event, index)"
               @keydown="handleKeydown($event, index)"
@@ -72,10 +74,12 @@
       </div>
     </div>
   </div>
+  </Teleport>
 </template>
 
 <script setup lang="ts">
-import { ref, watch, nextTick, onMounted } from 'vue'
+import { ref, watch, nextTick } from 'vue'
+import { useAuthDialog } from './useAuthDialog'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores'
 
@@ -204,9 +208,9 @@ const handlePaste = (event: ClipboardEvent) => {
   })
 }
 
-onMounted(() => {
-  nextTick(() => {
-    inputRefs.value[0]?.focus()
-  })
-})
+const dialogRef = ref<HTMLElement | null>(null)
+const dialogOpen = ref(true)
+useAuthDialog(dialogRef, dialogOpen, 150, () => {
+  if (!verifying.value) emit('cancel')
+}, () => window.matchMedia?.('(pointer: coarse)').matches ? null : inputRefs.value[0])
 </script>

@@ -21,6 +21,7 @@ import (
 	"time"
 
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
+	"github.com/Wei-Shaw/sub2api/internal/util/urlvalidator"
 )
 
 var (
@@ -95,13 +96,14 @@ const (
 
 // SMTPConfig SMTP配置
 type SMTPConfig struct {
-	Host     string
-	Port     int
-	Username string
-	Password string
-	From     string
-	FromName string
-	UseTLS   bool
+	Host               string
+	Port               int
+	Username           string
+	Password           string
+	From               string
+	FromName           string
+	UseTLS             bool
+	ValidateResolvedIP bool
 }
 
 // EmailService 邮件服务
@@ -254,31 +256,52 @@ func smtpTLSConfig(host string) *tls.Config {
 //   - UseTLS=false：明文连接后若服务器支持 STARTTLS 则机会式升级，
 //     与 smtp.SendMail 的默认行为一致。
 func (s *EmailService) connectSMTP(config *SMTPConfig) (*smtp.Client, error) {
-	addr := fmt.Sprintf("%s:%d", config.Host, config.Port)
+	if config.ValidateResolvedIP {
+		if err := urlvalidator.ValidateResolvedIP(config.Host); err != nil {
+			return nil, fmt.Errorf("smtp host blocked: %w", err)
+		}
+	}
+	addr := net.JoinHostPort(config.Host, strconv.Itoa(config.Port))
 	dialer := &net.Dialer{Timeout: smtpDialTimeout}
+	dialFn := dialer.DialContext
+	if config.ValidateResolvedIP {
+		dialFn = urlvalidator.SafeDialContext(dialer)
+	}
 	tlsConfig := smtpTLSConfig(config.Host)
 
 	if config.UseTLS {
-		conn, err := tls.DialWithDialer(dialer, "tcp", addr, tlsConfig)
-		if err == nil {
-			return newSMTPClient(conn, config.Host)
+		dialCtx, cancel := context.WithTimeout(context.Background(), smtpDialTimeout)
+		rawConn, err := dialFn(dialCtx, "tcp", addr)
+		cancel()
+		if err != nil {
+			return nil, fmt.Errorf("tls dial: %w", err)
 		}
+		tlsConn := tls.Client(rawConn, tlsConfig)
+		hsCtx, hsCancel := context.WithTimeout(context.Background(), smtpDialTimeout)
+		err = tlsConn.HandshakeContext(hsCtx)
+		hsCancel()
+		if err == nil {
+			return newSMTPClient(tlsConn, config.Host)
+		}
+		_ = rawConn.Close()
 		var recordErr tls.RecordHeaderError
 		if !errors.As(err, &recordErr) {
 			return nil, fmt.Errorf("tls dial: %w", err)
 		}
 		// SMTP 服务器先发问候语：明文问候会让 TLS 握手立刻返回
 		// RecordHeaderError，据此可靠判定对端期望 STARTTLS。
-		return s.connectSMTPStartTLS(dialer, addr, config.Host, tlsConfig, true)
+		return s.connectSMTPStartTLS(dialFn, addr, config.Host, tlsConfig, true)
 	}
 
-	return s.connectSMTPStartTLS(dialer, addr, config.Host, tlsConfig, false)
+	return s.connectSMTPStartTLS(dialFn, addr, config.Host, tlsConfig, false)
 }
 
 // connectSMTPStartTLS 建立明文连接并按需升级 STARTTLS。
 // mandatory 为 true 时服务器必须支持 STARTTLS，否则报错。
-func (s *EmailService) connectSMTPStartTLS(dialer *net.Dialer, addr, host string, tlsConfig *tls.Config, mandatory bool) (*smtp.Client, error) {
-	conn, err := dialer.Dial("tcp", addr)
+func (s *EmailService) connectSMTPStartTLS(dialFn func(ctx context.Context, network, addr string) (net.Conn, error), addr, host string, tlsConfig *tls.Config, mandatory bool) (*smtp.Client, error) {
+	dialCtx, cancel := context.WithTimeout(context.Background(), smtpDialTimeout)
+	conn, err := dialFn(dialCtx, "tcp", addr)
+	cancel()
 	if err != nil {
 		return nil, fmt.Errorf("smtp dial: %w", err)
 	}
@@ -410,6 +433,30 @@ func (s *EmailService) SendVerifyCode(ctx context.Context, email, siteName strin
 	}
 
 	return nil
+}
+
+// CheckVerifyCode validates a verification code without consuming it on match.
+// Failed attempts still increment the attempt counter so callers cannot use a
+// fake verify code to bypass captcha and probe downstream resources.
+func (s *EmailService) CheckVerifyCode(ctx context.Context, email, code string) error {
+	data, err := s.cache.GetVerificationCode(ctx, email)
+	if err != nil || data == nil {
+		return ErrInvalidVerifyCode
+	}
+	if data.Attempts >= maxVerifyCodeAttempts {
+		return ErrVerifyCodeMaxAttempts
+	}
+	if subtle.ConstantTimeCompare([]byte(data.Code), []byte(code)) == 1 {
+		return nil
+	}
+	attempts, err := s.cache.IncrVerificationCodeAttempts(ctx, email)
+	if err != nil {
+		return ErrInvalidVerifyCode
+	}
+	if attempts >= maxVerifyCodeAttempts {
+		return ErrVerifyCodeMaxAttempts
+	}
+	return ErrInvalidVerifyCode
 }
 
 // VerifyCode 验证验证码

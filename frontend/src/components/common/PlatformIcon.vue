@@ -1,9 +1,9 @@
 <template>
-  <!-- Unified official 1:1 platform brand mark (inherits currentColor) -->
+  <!-- Platform context only. Monochrome by default for legacy status badges. -->
   <BrandSvg
     v-if="brandIconId"
     :icon-id="brandIconId"
-    :branded="false"
+    :branded="branded"
     :class="sizeClass"
   />
   <!-- Composite group icon -->
@@ -33,43 +33,27 @@
 import { computed } from 'vue'
 import type { GroupPlatform } from '@/types'
 import BrandSvg from '@/components/icons/BrandSvg'
-import type { BrandIconId } from '@/components/icons/brandIcons'
+import { resolvePlatformBrand } from '@/components/icons/brandIcons'
 
 interface Props {
   platform?: GroupPlatform
-  size?: 'xs' | 'sm' | 'md' | 'lg'
+  branded?: boolean
+  size?: 'xs' | 'sm' | 'md' | 'list' | 'lg'
 }
 
 const props = withDefaults(defineProps<Props>(), {
   size: 'sm',
+  branded: false,
 })
 
-const PLATFORM_BRAND_MAP: Record<string, BrandIconId> = {
-  anthropic: 'anthropic',
-  openai: 'openai',
-  gemini: 'google',
-  antigravity: 'antigravity',
-  grok: 'xai',
-  kimi: 'kimi',
-  zhipu: 'zhipu',
-  minimax: 'minimax',
-  opencode_go: 'opencode_go',
-  ollama_cloud: 'ollama',
-  deepseek: 'deepseek',
-  command_code: 'command_code',
-  cline: 'cline',
-}
-
-const brandIconId = computed<BrandIconId | null>(() => {
-  if (!props.platform) return null
-  return PLATFORM_BRAND_MAP[props.platform] ?? null
-})
+const brandIconId = computed(() => resolvePlatformBrand(props.platform))
 
 const sizeClass = computed(() => {
   const sizes = {
     xs: 'w-3 h-3',
     sm: 'w-3.5 h-3.5',
     md: 'w-4 h-4',
+    list: 'h-[18px] w-[18px]',
     lg: 'w-5 h-5',
   }
   return sizes[props.size] + ' flex-shrink-0'

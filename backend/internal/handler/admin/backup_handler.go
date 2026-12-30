@@ -217,7 +217,8 @@ func (h *BackupHandler) DownloadLocalBackup(c *gin.Context) {
 // ─── 恢复操作（需要重新输入管理员密码） ───
 
 type RestoreBackupRequest struct {
-	Password string `json:"password" binding:"required"`
+	Password              string `json:"password" binding:"required"`
+	AllowUnverifiedLegacy bool   `json:"allow_unverified_legacy"`
 }
 
 func (h *BackupHandler) RestoreBackup(c *gin.Context) {
@@ -251,7 +252,9 @@ func (h *BackupHandler) RestoreBackup(c *gin.Context) {
 		return
 	}
 
-	record, err := h.backupService.StartRestore(c.Request.Context(), backupID)
+	record, err := h.backupService.StartRestoreWithOptions(c.Request.Context(), backupID, service.BackupRestoreOptions{
+		AllowUnverifiedLegacy: req.AllowUnverifiedLegacy,
+	})
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return

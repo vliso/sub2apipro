@@ -506,14 +506,16 @@ func (r *batchImageRepository) batchImageItemPromptPreviews(ctx context.Context,
 }
 
 func (r *batchImageRepository) ListBatchImageItems(ctx context.Context, batchID string, filter service.BatchImageItemFilter) ([]*service.BatchImageItem, error) {
-	limit := filter.Limit
-	if limit <= 0 || limit > 500 {
-		limit = 100
+	if filter.Limit <= 0 || filter.Limit > 500 {
+		filter.Limit = 100
 	}
 	if filter.Offset < 0 {
 		filter.Offset = 0
 	}
+	return r.listBatchImageItems(ctx, batchID, filter)
+}
 
+func (r *batchImageRepository) listBatchImageItems(ctx context.Context, batchID string, filter service.BatchImageItemFilter) ([]*service.BatchImageItem, error) {
 	query := batchImageItemSelectSQL + " WHERE job_id = $1"
 	args := []any{batchID}
 	if filter.Status != "" {
@@ -521,7 +523,7 @@ func (r *batchImageRepository) ListBatchImageItems(ctx context.Context, batchID 
 		args = append(args, filter.Status)
 	}
 	query += " ORDER BY id ASC LIMIT $" + strconv.Itoa(len(args)+1) + " OFFSET $" + strconv.Itoa(len(args)+2)
-	args = append(args, limit, filter.Offset)
+	args = append(args, filter.Limit, filter.Offset)
 
 	rows, err := r.sql.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -564,7 +566,11 @@ func (r *batchImageRepository) GetBatchImageItemForDownload(ctx context.Context,
 }
 
 func (r *batchImageRepository) ListBatchImageItemsForDownload(ctx context.Context, batchID string, status string, limit int) ([]*service.BatchImageItem, error) {
-	return r.ListBatchImageItems(ctx, batchID, service.BatchImageItemFilter{Status: status, Limit: limit})
+	// 下载服务已按配置限制数量，并会多取一条来检测超限，不能套用列表页的 500 条限制。
+	if limit <= 0 {
+		limit = 100
+	}
+	return r.listBatchImageItems(ctx, batchID, service.BatchImageItemFilter{Status: status, Limit: limit})
 }
 
 func (r *batchImageRepository) ListBatchImageJobsDueForInputCleanup(ctx context.Context, cutoff time.Time, limit int) ([]*service.BatchImageJob, error) {

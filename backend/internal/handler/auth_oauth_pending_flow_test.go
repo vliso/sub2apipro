@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -2351,6 +2352,96 @@ func TestBindOIDCOAuthLoginReturns2FAChallengeWhenUserHasTotp(t *testing.T) {
 	require.Nil(t, storedSession.ConsumedAt)
 }
 
+func TestExchangePendingOAuthCompletionEnforcesTotp2FAAndSingleUseLogin2FA(t *testing.T) {
+	totpCache := &oauthPendingFlowTotpCacheStub{}
+	handler, client := newOAuthPendingFlowTestHandlerWithDependencies(t, oauthPendingFlowTestHandlerOptions{
+		settingValues: map[string]string{
+			service.SettingKeyTotpEnabled: "true",
+		},
+		totpCache:     totpCache,
+		totpEncryptor: oauthPendingFlowTotpEncryptorStub{},
+	})
+	ctx := context.Background()
+	secret := "JBSWY3DPEHPK3PXP"
+
+	userEntity, err := client.User.Create().
+		SetEmail("totp-oauth@example.com").
+		SetUsername("totp-oauth-user").
+		SetPasswordHash("hash").
+		SetRole(service.RoleUser).
+		SetStatus(service.StatusActive).
+		SetTotpEnabled(true).
+		SetTotpSecretEncrypted(secret).
+		Save(ctx)
+	require.NoError(t, err)
+
+	session, err := client.PendingAuthSession.Create().
+		SetSessionToken("totp-exchange-session-token").
+		SetIntent(oauthIntentLogin).
+		SetProviderType("github").
+		SetProviderKey("github").
+		SetProviderSubject("gh-totp-1").
+		SetTargetUserID(userEntity.ID).
+		SetResolvedEmail(userEntity.Email).
+		SetBrowserSessionKey("totp-exchange-browser-key").
+		SetLocalFlowState(map[string]any{
+			oauthCompletionResponseKey: map[string]any{
+				"auth_result":       "login",
+				"adoption_required": false,
+				"redirect":          "/dashboard",
+			},
+		}).
+		SetExpiresAt(time.Now().UTC().Add(10 * time.Minute)).
+		Save(ctx)
+	require.NoError(t, err)
+
+	exchangeRec := httptest.NewRecorder()
+	exchangeCtx, _ := gin.CreateTestContext(exchangeRec)
+	exchangeReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/oauth/pending/exchange", nil)
+	exchangeReq.AddCookie(&http.Cookie{Name: oauthPendingSessionCookieName, Value: encodeCookieValue(session.SessionToken)})
+	exchangeReq.AddCookie(&http.Cookie{Name: oauthPendingBrowserCookieName, Value: encodeCookieValue("totp-exchange-browser-key")})
+	exchangeCtx.Request = exchangeReq
+
+	handler.ExchangePendingOAuthCompletion(exchangeCtx)
+
+	require.Equal(t, http.StatusOK, exchangeRec.Code)
+	data := decodeJSONResponseData(t, exchangeRec)
+	require.Equal(t, true, data["requires_2fa"])
+	require.Empty(t, data["access_token"], "2FA-enabled OAuth user must NOT receive access_token before TOTP verification")
+	tempToken, ok := data["temp_token"].(string)
+	require.True(t, ok)
+	require.NotEmpty(t, tempToken)
+
+	consumed, err := client.PendingAuthSession.Get(ctx, session.ID)
+	require.NoError(t, err)
+	require.NotNil(t, consumed.ConsumedAt)
+
+	validCode, err := totp.GenerateCode(secret, time.Now())
+	require.NoError(t, err)
+
+	// First Login2FA succeeds and atomically consumes temp_token.
+	loginPayload := bytes.NewBufferString(`{"temp_token":"` + tempToken + `","totp_code":"` + validCode + `"}`)
+	loginRec1 := httptest.NewRecorder()
+	loginCtx1, _ := gin.CreateTestContext(loginRec1)
+	loginReq1 := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login/2fa", loginPayload)
+	loginReq1.Header.Set("Content-Type", "application/json")
+	loginCtx1.Request = loginReq1
+	handler.Login2FA(loginCtx1)
+	require.Equal(t, http.StatusOK, loginRec1.Code)
+	loginData1 := decodeJSONResponseData(t, loginRec1)
+	require.NotEmpty(t, loginData1["access_token"])
+
+	// Replaying the same temp_token MUST fail even with a valid code.
+	loginPayload2 := bytes.NewBufferString(`{"temp_token":"` + tempToken + `","totp_code":"` + validCode + `"}`)
+	loginRec2 := httptest.NewRecorder()
+	loginCtx2, _ := gin.CreateTestContext(loginRec2)
+	loginReq2 := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login/2fa", loginPayload2)
+	loginReq2.Header.Set("Content-Type", "application/json")
+	loginCtx2.Request = loginReq2
+	handler.Login2FA(loginCtx2)
+	require.NotEqual(t, http.StatusOK, loginRec2.Code, "replayed temp_token must be rejected")
+}
+
 func TestLogin2FACompletesPendingOAuthBindAndConsumesSession(t *testing.T) {
 	totpCache := &oauthPendingFlowTotpCacheStub{}
 	defaultSubAssigner := &oauthPendingFlowDefaultSubAssignerStub{}
@@ -3515,19 +3606,29 @@ func (s *oauthPendingFlowDefaultSubAssignerStub) AssignOrExtendSubscription(
 }
 
 type oauthPendingFlowTotpCacheStub struct {
+	mu             sync.Mutex
 	setupSessions  map[int64]*service.TotpSetupSession
 	loginSessions  map[string]*service.TotpLoginSession
 	verifyAttempts map[int64]int
+	claimedCodes   map[string]struct{}
+	stepUpGrants   map[int64]map[string]bool
 }
 
 func (s *oauthPendingFlowTotpCacheStub) GetSetupSession(_ context.Context, userID int64) (*service.TotpSetupSession, error) {
-	if s == nil || s.setupSessions == nil {
+	if s == nil {
+		return nil, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.setupSessions == nil {
 		return nil, nil
 	}
 	return s.setupSessions[userID], nil
 }
 
 func (s *oauthPendingFlowTotpCacheStub) SetSetupSession(_ context.Context, userID int64, session *service.TotpSetupSession, _ time.Duration) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.setupSessions == nil {
 		s.setupSessions = map[int64]*service.TotpSetupSession{}
 	}
@@ -3536,18 +3637,27 @@ func (s *oauthPendingFlowTotpCacheStub) SetSetupSession(_ context.Context, userI
 }
 
 func (s *oauthPendingFlowTotpCacheStub) DeleteSetupSession(_ context.Context, userID int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	delete(s.setupSessions, userID)
 	return nil
 }
 
 func (s *oauthPendingFlowTotpCacheStub) GetLoginSession(_ context.Context, tempToken string) (*service.TotpLoginSession, error) {
-	if s == nil || s.loginSessions == nil {
+	if s == nil {
+		return nil, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.loginSessions == nil {
 		return nil, nil
 	}
 	return s.loginSessions[tempToken], nil
 }
 
 func (s *oauthPendingFlowTotpCacheStub) SetLoginSession(_ context.Context, tempToken string, session *service.TotpLoginSession, _ time.Duration) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.loginSessions == nil {
 		s.loginSessions = map[string]*service.TotpLoginSession{}
 	}
@@ -3556,11 +3666,26 @@ func (s *oauthPendingFlowTotpCacheStub) SetLoginSession(_ context.Context, tempT
 }
 
 func (s *oauthPendingFlowTotpCacheStub) DeleteLoginSession(_ context.Context, tempToken string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	delete(s.loginSessions, tempToken)
 	return nil
 }
 
+func (s *oauthPendingFlowTotpCacheStub) ConsumeLoginSession(_ context.Context, tempToken string) (*service.TotpLoginSession, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.loginSessions == nil {
+		return nil, nil
+	}
+	sess := s.loginSessions[tempToken]
+	delete(s.loginSessions, tempToken)
+	return sess, nil
+}
+
 func (s *oauthPendingFlowTotpCacheStub) IncrementVerifyAttempts(_ context.Context, userID int64) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.verifyAttempts == nil {
 		s.verifyAttempts = map[int64]int{}
 	}
@@ -3569,23 +3694,62 @@ func (s *oauthPendingFlowTotpCacheStub) IncrementVerifyAttempts(_ context.Contex
 }
 
 func (s *oauthPendingFlowTotpCacheStub) GetVerifyAttempts(_ context.Context, userID int64) (int, error) {
-	if s == nil || s.verifyAttempts == nil {
+	if s == nil {
+		return 0, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.verifyAttempts == nil {
 		return 0, nil
 	}
 	return s.verifyAttempts[userID], nil
 }
 
 func (s *oauthPendingFlowTotpCacheStub) ClearVerifyAttempts(_ context.Context, userID int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	delete(s.verifyAttempts, userID)
 	return nil
 }
 
-func (s *oauthPendingFlowTotpCacheStub) SetStepUpGrant(_ context.Context, _ int64, _ string, _ time.Duration) error {
+func (s *oauthPendingFlowTotpCacheStub) ClaimTotpCode(_ context.Context, userID int64, code string, _ time.Duration) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.claimedCodes == nil {
+		s.claimedCodes = map[string]struct{}{}
+	}
+	key := strings.Join([]string{time.Unix(userID, 0).UTC().Format("20060102150405"), code}, ":")
+	if _, exists := s.claimedCodes[key]; exists {
+		return false, nil
+	}
+	s.claimedCodes[key] = struct{}{}
+	return true, nil
+}
+
+func (s *oauthPendingFlowTotpCacheStub) SetStepUpGrant(_ context.Context, userID int64, sessionKey string, _ time.Duration) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stepUpGrants == nil {
+		s.stepUpGrants = map[int64]map[string]bool{}
+	}
+	if s.stepUpGrants[userID] == nil {
+		s.stepUpGrants[userID] = map[string]bool{}
+	}
+	s.stepUpGrants[userID][sessionKey] = true
 	return nil
 }
 
-func (s *oauthPendingFlowTotpCacheStub) HasStepUpGrant(_ context.Context, _ int64, _ string) (bool, error) {
-	return false, nil
+func (s *oauthPendingFlowTotpCacheStub) HasStepUpGrant(_ context.Context, userID int64, sessionKey string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.stepUpGrants[userID][sessionKey], nil
+}
+
+func (s *oauthPendingFlowTotpCacheStub) RevokeStepUpGrants(_ context.Context, userID int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.stepUpGrants, userID)
+	return nil
 }
 
 type oauthPendingFlowTotpEncryptorStub struct{}

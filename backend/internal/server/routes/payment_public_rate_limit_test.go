@@ -82,3 +82,29 @@ func TestPublicOrderVerifyRateLimitFailsOpenWhenRedisUnavailable(t *testing.T) {
 	w := postPublicOrderVerify(router, "203.0.113.30:1234")
 	require.Equal(t, http.StatusBadRequest, w.Code, "users mid-payment must not be blocked by a Redis outage")
 }
+
+func TestPublicOrderResolveRateLimitedPerIP(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = rdb.Close() })
+
+	router := newPaymentRoutesTestRouter(rdb)
+
+	postResolve := func(remoteAddr string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/payment/public/orders/resolve", strings.NewReader(`{}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.RemoteAddr = remoteAddr
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		return w
+	}
+
+	for i := 1; i <= publicOrderVerifyRateLimit; i++ {
+		w := postResolve("198.51.100.40:1234")
+		require.Equal(t, http.StatusBadRequest, w.Code, "resolve request %d should reach handler", i)
+	}
+
+	w := postResolve("198.51.100.40:1234")
+	require.Equal(t, http.StatusTooManyRequests, w.Code)
+	require.Contains(t, w.Body.String(), "rate limit exceeded")
+}

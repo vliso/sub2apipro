@@ -13,6 +13,7 @@
         <!-- Tab Navigation -->
         <div class="settings-tabs-shell">
           <nav
+            ref="settingsNav"
             class="settings-tabs-scroll"
             role="tablist"
             :aria-label="t('admin.settings.title')"
@@ -43,6 +44,16 @@
             </div>
           </nav>
         </div>
+
+        <WebsiteOptimization
+          v-if="activeTab === 'optimization'"
+          v-model="optimization"
+          v-model:section="optimizationSection"
+          :saved="publishedOptimization"
+          :site="siteDefaults(form)"
+          :saved-site="publishedSite"
+          :dirty="optimizationDirty"
+        />
 
         <!-- Tab: Security — Admin API Key -->
         <div v-show="activeTab === 'security'" class="space-y-6">
@@ -6648,10 +6659,17 @@
                   class="mt-2 border-t border-gray-200 pt-2 first:mt-0 first:border-0 first:pt-0 dark:border-dark-600"
                 >
                   <a
-                    :href="r.url"
+                    v-if="sanitizeUrl(r.url)"
+                    :href="sanitizeUrl(r.url)"
                     target="_blank"
+                    rel="noopener noreferrer"
                     class="text-sm font-medium text-blue-600 hover:underline dark:text-blue-400"
                     >{{ r.title }}</a
+                  >
+                  <span
+                    v-else
+                    class="text-sm font-medium text-gray-700 dark:text-gray-300"
+                    >{{ r.title }}</span
                   >
                   <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
                     {{ r.snippet }}
@@ -8703,7 +8721,7 @@
                     </p>
                   </div>
                 </div>
-                <!-- Row 3: Pending orders + load balance + cancel rate limit (all in one row) -->
+                <!-- Pending orders, load balancing and cancellation limits -->
                 <div class="flex flex-wrap items-end gap-4">
                   <div class="w-28">
                     <label class="input-label">{{
@@ -8726,94 +8744,102 @@
                       class="w-40"
                     />
                   </div>
-                  <div>
+                  <div class="min-w-0 max-w-full">
                     <label class="input-label">{{
                       t("admin.settings.payment.cancelRateLimit")
                     }}</label>
-                    <div class="flex items-center gap-2">
-                      <button
-                        type="button"
-                        :class="[
-                          'relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2',
-                          form.payment_cancel_rate_limit_enabled
-                            ? 'bg-primary-500'
-                            : 'bg-gray-300 dark:bg-dark-600',
-                        ]"
-                        @click="
-                          form.payment_cancel_rate_limit_enabled =
-                            !form.payment_cancel_rate_limit_enabled
-                        "
-                      >
+                    <div class="flex flex-wrap items-center gap-2">
+                      <div class="flex min-w-0 max-w-full flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          :aria-label="t('admin.settings.payment.cancelRateLimit')"
+                          :aria-pressed="form.payment_cancel_rate_limit_enabled"
+                          :class="[
+                            'relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2',
+                            form.payment_cancel_rate_limit_enabled
+                              ? 'bg-primary-500'
+                              : 'bg-gray-300 dark:bg-dark-600',
+                          ]"
+                          @click="
+                            form.payment_cancel_rate_limit_enabled =
+                              !form.payment_cancel_rate_limit_enabled
+                          "
+                        >
+                          <span
+                            :class="[
+                              'pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out',
+                              form.payment_cancel_rate_limit_enabled
+                                ? 'translate-x-5'
+                                : 'translate-x-0',
+                            ]"
+                          />
+                        </button>
+                        <Select
+                          v-model="form.payment_cancel_rate_limit_window_mode"
+                          :options="cancelRateLimitModeOptions"
+                          class="w-24 max-w-full"
+                          :disabled="!form.payment_cancel_rate_limit_enabled"
+                        />
+                      </div>
+                      <div class="flex min-w-0 max-w-full flex-wrap items-center gap-2">
                         <span
                           :class="[
-                            'pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out',
+                            'text-sm break-words',
                             form.payment_cancel_rate_limit_enabled
-                              ? 'translate-x-5'
-                              : 'translate-x-0',
+                              ? 'text-gray-700 dark:text-gray-300'
+                              : 'text-gray-400 dark:text-gray-600',
                           ]"
+                          >{{
+                            t("admin.settings.payment.cancelRateLimitEvery")
+                          }}</span
+                        >
+                        <input
+                          v-model.number="form.payment_cancel_rate_limit_window"
+                          type="number"
+                          min="1"
+                          required
+                          class="input w-14 text-center"
+                          :disabled="!form.payment_cancel_rate_limit_enabled"
                         />
-                      </button>
-                      <Select
-                        v-model="form.payment_cancel_rate_limit_window_mode"
-                        :options="cancelRateLimitModeOptions"
-                        class="w-24"
-                        :disabled="!form.payment_cancel_rate_limit_enabled"
-                      />
-                      <span
-                        :class="[
-                          'text-sm whitespace-nowrap',
-                          form.payment_cancel_rate_limit_enabled
-                            ? 'text-gray-700 dark:text-gray-300'
-                            : 'text-gray-400 dark:text-gray-600',
-                        ]"
-                        >{{
-                          t("admin.settings.payment.cancelRateLimitEvery")
-                        }}</span
-                      >
-                      <input
-                        v-model.number="form.payment_cancel_rate_limit_window"
-                        type="number"
-                        min="1"
-                        required
-                        class="input w-14 text-center"
-                        :disabled="!form.payment_cancel_rate_limit_enabled"
-                      />
-                      <Select
-                        v-model="form.payment_cancel_rate_limit_unit"
-                        :options="cancelRateLimitUnitOptions"
-                        class="w-28"
-                        :disabled="!form.payment_cancel_rate_limit_enabled"
-                      />
-                      <span
-                        :class="[
-                          'text-sm whitespace-nowrap',
-                          form.payment_cancel_rate_limit_enabled
-                            ? 'text-gray-700 dark:text-gray-300'
-                            : 'text-gray-400 dark:text-gray-600',
-                        ]"
-                        >{{
-                          t("admin.settings.payment.cancelRateLimitAllowMax")
-                        }}</span
-                      >
-                      <input
-                        v-model.number="form.payment_cancel_rate_limit_max"
-                        type="number"
-                        min="1"
-                        required
-                        class="input w-14 text-center"
-                        :disabled="!form.payment_cancel_rate_limit_enabled"
-                      />
-                      <span
-                        :class="[
-                          'text-sm whitespace-nowrap',
-                          form.payment_cancel_rate_limit_enabled
-                            ? 'text-gray-700 dark:text-gray-300'
-                            : 'text-gray-400 dark:text-gray-600',
-                        ]"
-                        >{{
-                          t("admin.settings.payment.cancelRateLimitTimes")
-                        }}</span
-                      >
+                        <Select
+                          v-model="form.payment_cancel_rate_limit_unit"
+                          :options="cancelRateLimitUnitOptions"
+                          class="w-28 max-w-full"
+                          :disabled="!form.payment_cancel_rate_limit_enabled"
+                        />
+                      </div>
+                      <div class="flex min-w-0 max-w-full flex-wrap items-center gap-2">
+                        <span
+                          :class="[
+                            'text-sm break-words',
+                            form.payment_cancel_rate_limit_enabled
+                              ? 'text-gray-700 dark:text-gray-300'
+                              : 'text-gray-400 dark:text-gray-600',
+                          ]"
+                          >{{
+                            t("admin.settings.payment.cancelRateLimitAllowMax")
+                          }}</span
+                        >
+                        <input
+                          v-model.number="form.payment_cancel_rate_limit_max"
+                          type="number"
+                          min="1"
+                          required
+                          class="input w-14 text-center"
+                          :disabled="!form.payment_cancel_rate_limit_enabled"
+                        />
+                        <span
+                          :class="[
+                            'text-sm break-words',
+                            form.payment_cancel_rate_limit_enabled
+                              ? 'text-gray-700 dark:text-gray-300'
+                              : 'text-gray-400 dark:text-gray-600',
+                          ]"
+                          >{{
+                            t("admin.settings.payment.cancelRateLimitTimes")
+                          }}</span
+                        >
+                      </div>
                     </div>
                   </div>
                   <div>
@@ -9393,7 +9419,11 @@
         </div>
 
         <!-- Save dock — sticky so long tabs never require scrolling to the end -->
-        <div v-show="activeTab !== 'backup'" class="settings-save-dock">
+        <div
+          v-show="activeTab !== 'backup'"
+          class="settings-save-dock"
+          :class="{ 'settings-save-inline': activeTab === 'optimization' && !optimizationDirty }"
+        >
           <button
             type="submit"
             :disabled="saving || loadFailed"
@@ -9469,13 +9499,26 @@
         @cancel="cancelAffiliateConfirm"
       />
       <!-- 关闭 step-up 开关等敏感保存操作触发的 TOTP 二次验证 -->
+      <ConfirmDialog
+        :show="!!optimizationWarning"
+        :title="localText('确认网站优化变更', 'Confirm website changes')"
+        :message="optimizationWarning"
+        :confirm-text="t('admin.settings.saveSettings')"
+        @cancel="optimizationWarning = ''"
+        @confirm="confirmOptimization"
+      />
       <TotpStepUpDialog :controller="settingsStepUp" />
     </div>
   </AppLayout>
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onBeforeUnmount, onMounted, watch } from "vue";
+import { ref, shallowRef, reactive, computed, onBeforeUnmount, onMounted, watch, inject, nextTick, defineAsyncComponent } from "vue";
+import { routerKey } from "vue-router";
+import { impacts, normalize, sectionOf, siteDefaults, validateConfig, type Section } from "@/components/admin/settings/optimization/config";
+import type { Optimization, SiteDefaults } from "@/types/optimization";
+
+const WebsiteOptimization = defineAsyncComponent(() => import("@/components/admin/settings/optimization/WebsiteOptimization.vue"));
 import { listPlatformIds } from "@/constants/platformCatalog";
 import { useI18n } from "vue-i18n";
 import { adminAPI } from "@/api";
@@ -9522,6 +9565,7 @@ import {
   resolveSiteBillingMode,
   type SiteBillingMode,
 } from "@/utils/siteBillingMode";
+import { sanitizeUrl } from "@/utils/url";
 import {
   rateDate,
   SITE_CURRENCY_OPTIONS,
@@ -9595,6 +9639,7 @@ function localText(zh: string, en: string): string {
 
 type SettingsTab =
   | "general"
+  | "optimization"
   | "agreement"
   | "features"
   | "security"
@@ -9603,9 +9648,55 @@ type SettingsTab =
   | "payment"
   | "email"
   | "backup";
-const activeTab = ref<SettingsTab>("general");
+const settingsRouter = inject(routerKey, null);
+const query = settingsRouter?.currentRoute.value.query;
+const activeTab = ref<SettingsTab>(query?.tab === "optimization" ? "optimization" : "general");
+const optimizationSection = ref<Section>(sectionOf(query?.section));
+const optimization = ref(normalize());
+const publishedOptimization = ref(normalize());
+const publishedSite = ref<SiteDefaults>({site_name:"",site_subtitle:"",api_base_url:"",frontend_url:""});
+const optimizationWarning = ref("");
+const publishedJSON = computed(() => JSON.stringify(publishedOptimization.value));
+const optimizationDirty = computed(() => JSON.stringify(optimization.value) !== publishedJSON.value);
+function rememberOptimization(value?: Optimization) {
+  publishedOptimization.value = normalize(value);
+  optimization.value = normalize(value);
+  publishedSite.value = siteDefaults(form);
+}
+function confirmOptimization() {
+  optimizationWarning.value = "";
+  void saveSettings(true);
+}
+watch([activeTab, optimizationSection], ([tab, section]) => {
+  if (!settingsRouter) return;
+  const nextQuery = { ...settingsRouter.currentRoute.value.query };
+  if (tab === "optimization") {
+    nextQuery.tab = tab;
+    nextQuery.section = section;
+  } else if (nextQuery.tab === "optimization") {
+    delete nextQuery.tab;
+    delete nextQuery.section;
+  } else return;
+  void settingsRouter.replace({ query: nextQuery, hash: settingsRouter.currentRoute.value.hash });
+});
+function onOptimizationUnload(event: BeforeUnloadEvent) {
+  if (!optimizationDirty.value) return;
+  event.preventDefault();
+  event.returnValue = true;
+}
+const removeOptimizationGuard = settingsRouter?.beforeEach((to, from) => {
+  if (to.path !== from.path && optimizationDirty.value) {
+    return window.confirm(localText("网站优化有未保存的修改，确定离开吗？", "Leave without saving website changes?"));
+  }
+});
+onMounted(() => window.addEventListener("beforeunload", onOptimizationUnload));
+onBeforeUnmount(() => {
+  removeOptimizationGuard?.();
+  window.removeEventListener("beforeunload", onOptimizationUnload);
+});
 const settingsTabs = [
   { key: "general" as SettingsTab, icon: "home" as const },
+  { key: "optimization" as SettingsTab, icon: "globe" as const },
   { key: "agreement" as SettingsTab, icon: "document" as const },
   { key: "features" as SettingsTab, icon: "bolt" as const },
   { key: "security" as SettingsTab, icon: "shield" as const },
@@ -9625,13 +9716,38 @@ const settingsTabKeyboardActions = {
   End: "last",
 } as const;
 
+const settingsNav = ref<HTMLElement | null>(null);
+
+// Reveal only the selected tab. Scrolling the element into view would also
+// move the surrounding settings form when its sticky navigation is active.
+function revealSettingsTab(): void {
+  const nav = settingsNav.value;
+  const selected = nav?.querySelector<HTMLElement>('[aria-selected="true"]');
+  if (!nav || !selected) return;
+  const bounds = nav.getBoundingClientRect();
+  const tab = selected.getBoundingClientRect();
+  if (tab.left < bounds.left) nav.scrollLeft += tab.left - bounds.left;
+  else if (tab.right > bounds.right) nav.scrollLeft += tab.right - bounds.right;
+}
+
+watch(activeTab, revealSettingsTab, { flush: "post" });
+watch(settingsNav, (nav, _, onCleanup) => {
+  if (!nav) return;
+  revealSettingsTab();
+  if (typeof ResizeObserver === "undefined") return;
+  const observer = new ResizeObserver(revealSettingsTab);
+  observer.observe(nav);
+  if (nav.firstElementChild) observer.observe(nav.firstElementChild);
+  onCleanup(() => observer.disconnect());
+}, { flush: "post" });
+
 function selectSettingsTab(tab: SettingsTab): void {
   activeTab.value = tab;
 }
 
 function focusSettingsTab(tab: SettingsTab): void {
   window.requestAnimationFrame(() => {
-    document.getElementById(`settings-tab-${tab}`)?.focus();
+    document.getElementById(`settings-tab-${tab}`)?.focus({ preventScroll: true });
   });
 }
 
@@ -10984,6 +11100,8 @@ async function testWebSearchProvider() {
   }
 }
 
+const webSearchConfigLoaded = shallowRef(false);
+
 async function loadWebSearchConfig() {
   try {
     const [resp, proxiesResp] = await Promise.all([
@@ -10995,12 +11113,16 @@ async function loadWebSearchConfig() {
       webSearchConfig.providers = resp.providers || [];
     }
     webSearchProxies.value = proxiesResp.items || [];
+    webSearchConfigLoaded.value = true;
   } catch (err: unknown) {
     // 404 is expected when config hasn't been created yet; show error for other failures
+    // and keep webSearchConfigLoaded=false so saving other settings won't wipe saved keys.
     const status = (err as { status?: number })?.status;
-    if (status !== 404 && status !== undefined) {
-      appStore.showError(extractApiErrorMessage(err, t("common.error")));
+    if (status === 404) {
+      webSearchConfigLoaded.value = true;
+      return;
     }
+    appStore.showError(extractApiErrorMessage(err, t("common.error")));
   }
 }
 
@@ -11702,6 +11824,7 @@ async function loadSettings() {
         (form as Record<string, unknown>)[key] = value;
       }
     }
+    rememberOptimization(settings.website_optimization);
     // For this optional override, null explicitly selects per-account rates.
     if (settings.openai_oauth_scheduling_rate_multiplier === null) {
       form.openai_oauth_scheduling_rate_multiplier = null;
@@ -11868,9 +11991,6 @@ async function loadSettings() {
     }
 
     rememberSecuritySwitches();
-
-    // Load web search emulation config separately
-    await loadWebSearchConfig();
   } catch (error: unknown) {
     loadFailed.value = true;
     appStore.showError(
@@ -11967,7 +12087,25 @@ const siteBillingModeHint = computed(() =>
   t(`admin.settings.features.siteBillingMode.hints.${SITE_BILLING_MODE_I18N_KEYS[siteBillingMode.value]}`),
 );
 
-async function saveSettings() {
+async function saveSettings(confirmed: boolean | Event = false) {
+  if (saving.value || loading.value || loadFailed.value) {
+    return;
+  }
+  if (optimizationDirty.value) {
+    const problem = validateConfig(optimization.value, localText);
+    if (problem) {
+      activeTab.value = "optimization";
+      optimizationSection.value = problem[0];
+      appStore.showError(problem[2]);
+      await nextTick();
+      document.getElementById(problem[1])?.scrollIntoView?.({block:"center"});
+      return;
+    }
+    if (confirmed !== true) {
+      optimizationWarning.value = impacts(publishedOptimization.value, optimization.value, localText).join(" ");
+      if (optimizationWarning.value) return;
+    }
+  }
   saving.value = true;
   try {
     const normalizedTableDefaultPageSize = Math.floor(
@@ -12131,6 +12269,7 @@ async function saveSettings() {
     }
 
     const payload: UpdateSettingsRequest = {
+      ...(optimizationDirty.value ? { website_optimization: normalize(optimization.value) } : {}),
       registration_enabled: form.registration_enabled,
       email_verify_enabled: form.email_verify_enabled,
       registration_email_suffix_whitelist:
@@ -12541,6 +12680,14 @@ async function saveSettings() {
         (form as Record<string, unknown>)[key] = value;
       }
     }
+    // Retain edits made while the settings request was in flight.
+    const saved = updated.website_optimization ?? payload.website_optimization ?? publishedOptimization.value;
+    if (JSON.stringify(optimization.value) === JSON.stringify(payload.website_optimization ?? publishedOptimization.value)) {
+      rememberOptimization(saved);
+    } else {
+      publishedOptimization.value = normalize(saved);
+      publishedSite.value = siteDefaults(form);
+    }
     rememberSecuritySwitches();
     if (updated.openai_oauth_scheduling_rate_multiplier === null) {
       form.openai_oauth_scheduling_rate_multiplier = null;
@@ -12616,8 +12763,8 @@ async function saveSettings() {
         }));
       openaiFastPolicyLoaded.value = true;
     }
-    // Save web search emulation config separately (errors handled internally)
-    const wsOk = await saveWebSearchConfig();
+    // Save web search emulation config only when it has been loaded cleanly (errors handled internally)
+    const wsOk = webSearchConfigLoaded.value ? await saveWebSearchConfig() : true;
     // Refresh cached settings so sidebar/header/currency update immediately
     clearUserDisplayCurrencyOverride();
     syncServerSiteCurrency(form.site_currency, form.site_currency_rate);
@@ -13077,17 +13224,19 @@ const betaDisplayNames: Record<string, string> = {
   "context-1m-2025-08-07": "Context 1M",
 };
 
-// 快捷预设：按 beta_token 定义预设方案
-const betaPresets: Record<
-  string,
-  Array<{
-    label: string;
-    description: string;
-    action: "pass" | "filter" | "block";
-    model_whitelist: string[];
-    fallback_action: "pass" | "filter" | "block";
-  }>
-> = {
+// 快捷预设：按 beta_token 定义预设方案（使用 computed 确保切换语言时文案实时更新）
+const betaPresets = computed<
+  Record<
+    string,
+    Array<{
+      label: string;
+      description: string;
+      action: "pass" | "filter" | "block";
+      model_whitelist: string[];
+      fallback_action: "pass" | "filter" | "block";
+    }>
+  >
+>(() => ({
   "context-1m-2025-08-07": [
     {
       label: t("admin.settings.betaPolicy.presetOpusOnly"),
@@ -13097,7 +13246,7 @@ const betaPresets: Record<
       fallback_action: "filter",
     },
   ],
-};
+}));
 
 // 常用模型模式（具体 ID + 通配符示例）
 const commonModelPatterns = [
@@ -13517,20 +13666,48 @@ async function handleDeleteProvider() {
   }
 }
 
+const loadedSettingsTabs = new Set<SettingsTab>();
+
+function ensureSettingsTabLoaded(tab: SettingsTab) {
+  if (loadedSettingsTabs.has(tab)) return;
+  loadedSettingsTabs.add(tab);
+  switch (tab) {
+    case "security":
+      void loadAdminApiKey();
+      void loadPanelRateLimitSettings();
+      break;
+    case "users":
+      void loadSubscriptionGroups();
+      break;
+    case "gateway":
+      void loadWebSearchConfig();
+      void loadUpstreamBillingProbeSettings();
+      void loadOllamaCloudUsageSettings();
+      void loadOpenCodeGoUsageSettings();
+      void loadOverloadCooldownSettings();
+      void loadRateLimit429CooldownSettings();
+      void loadStreamTimeoutSettings();
+      void loadRectifierSettings();
+      void loadBetaPolicySettings();
+      break;
+    case "payment":
+      void loadProviders();
+      break;
+    default:
+      break;
+  }
+}
+
+watch(
+  activeTab,
+  (tab) => {
+    ensureSettingsTabLoaded(tab);
+  },
+  { immediate: true },
+);
+
 onMounted(() => {
   loadSettings();
-  loadSubscriptionGroups();
-  loadAdminApiKey();
-  loadUpstreamBillingProbeSettings();
-  loadOllamaCloudUsageSettings();
-  loadOpenCodeGoUsageSettings();
-  loadOverloadCooldownSettings();
-  loadRateLimit429CooldownSettings();
-  loadPanelRateLimitSettings();
-  loadStreamTimeoutSettings();
-  loadRectifierSettings();
-  loadBetaPolicySettings();
-  loadProviders();
 });
 
 onBeforeUnmount(() => {
@@ -13685,7 +13862,11 @@ function parseRebateRate(raw: unknown): number | null | undefined {
   return parsed;
 }
 
+let affiliateListSeq = 0;
+let affiliateUserSearchSeq = 0;
+
 async function loadAffiliateUsers() {
+  const seq = ++affiliateListSeq;
   affiliateState.loading = true;
   try {
     const res = await affiliatesAPI.listUsers({
@@ -13693,15 +13874,20 @@ async function loadAffiliateUsers() {
       page_size: affiliateState.pageSize,
       search: affiliateState.search,
     });
+    if (seq !== affiliateListSeq) return;
     affiliateState.entries = res.items ?? [];
     affiliateState.total = res.total ?? 0;
     // Drop selections that are no longer visible.
     const visibleIds = new Set(affiliateState.entries.map((e) => e.user_id));
     affiliateState.selected = affiliateState.selected.filter((id) => visibleIds.has(id));
   } catch (err) {
-    appStore.showError(extractApiErrorMessage(err, t("common.error")));
+    if (seq === affiliateListSeq) {
+      appStore.showError(extractApiErrorMessage(err, t("common.error")));
+    }
   } finally {
-    affiliateState.loading = false;
+    if (seq === affiliateListSeq) {
+      affiliateState.loading = false;
+    }
   }
 }
 
@@ -13744,6 +13930,7 @@ function openAffiliateModal(entry: AffiliateAdminEntry | null) {
 }
 
 function closeAffiliateModal() {
+  affiliateUserSearchSeq++;
   affiliateModal.open = false;
   if (affiliateModal.searchTimer != null) {
     window.clearTimeout(affiliateModal.searchTimer);
@@ -13753,15 +13940,25 @@ function closeAffiliateModal() {
 
 function onAffiliateUserSearchInput() {
   const q = affiliateModal.userQuery.trim();
+  affiliateUserSearchSeq++;
   if (!q) {
+    if (affiliateModal.searchTimer != null) {
+      window.clearTimeout(affiliateModal.searchTimer);
+      affiliateModal.searchTimer = null;
+    }
     affiliateModal.userResults = [];
     return;
   }
+  const seq = affiliateUserSearchSeq;
   debounceTimer(affiliateModal, 300, async () => {
     try {
-      affiliateModal.userResults = await affiliatesAPI.lookupUsers(q);
+      const results = await affiliatesAPI.lookupUsers(q);
+      if (seq !== affiliateUserSearchSeq || !affiliateModal.open) return;
+      affiliateModal.userResults = results;
     } catch (err) {
-      appStore.showError(extractApiErrorMessage(err, t("common.error")));
+      if (seq === affiliateUserSearchSeq && affiliateModal.open) {
+        appStore.showError(extractApiErrorMessage(err, t("common.error")));
+      }
     }
   });
 }
@@ -13941,11 +14138,11 @@ watch(
 }
 
 .settings-tabs {
-  @apply flex min-w-max items-center gap-1;
+  @apply flex w-max min-w-full items-center gap-1;
 }
 
 .settings-tab {
-  @apply relative isolate flex h-9 min-w-[6.25rem] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-transparent px-3 text-[13px] font-medium text-gray-500 outline-none dark:text-dark-400;
+  @apply relative isolate flex h-9 min-w-[6.25rem] flex-[1_0_auto] items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-transparent px-3 text-[13px] font-medium text-gray-500 outline-none dark:text-dark-400;
   transition:
     background-color 180ms var(--vsve-ease-spring),
     color 160ms ease,
@@ -13961,20 +14158,6 @@ watch(
 @media (prefers-reduced-motion: reduce) {
   .settings-tabs-shell ~ div:not(.settings-save-dock) {
     animation: none;
-  }
-}
-
-@media (min-width: 768px) {
-  .settings-tabs {
-    @apply min-w-full;
-  }
-
-  .settings-tab {
-    @apply min-w-0 flex-1 basis-0 overflow-hidden px-2 text-[12.5px];
-  }
-
-  .settings-tab-icon {
-    @apply h-5 w-5;
   }
 }
 
@@ -14018,7 +14201,7 @@ watch(
 }
 
 .settings-tab-label {
-  @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap leading-none;
+  @apply whitespace-nowrap leading-none;
 }
 
 /* ============ 系统设置 保存浮标（Kumo 高对比极简胶囊） ============ */
@@ -14028,6 +14211,9 @@ watch(
   box-shadow:
     0 8px 24px rgb(0 0 0 / 0.12),
     0 0 0 1px var(--vsve-kumo-hairline);
+}
+.settings-save-dock.settings-save-inline {
+  position: static;
 }
 </style>
 

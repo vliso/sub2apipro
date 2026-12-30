@@ -310,3 +310,176 @@ func createCompletedRefundableOrderForTest(t *testing.T, ctx context.Context, cl
 	require.NoError(t, err)
 	return order
 }
+
+type refundSubRollbackRepoStub struct {
+	UserSubscriptionRepository
+	sub           *UserSubscription
+	restoreCalls  int
+	extendCalls   int
+	lastExtendDay int
+}
+
+func (r *refundSubRollbackRepoStub) GetByIDIncludeDeleted(_ context.Context, _ int64) (*UserSubscription, error) {
+	return r.sub, nil
+}
+
+func (r *refundSubRollbackRepoStub) ExistsActiveByUserIDAndGroupID(_ context.Context, _, _ int64) (bool, error) {
+	return false, nil
+}
+
+func (r *refundSubRollbackRepoStub) Restore(_ context.Context, _ int64, status string) (*UserSubscription, error) {
+	r.restoreCalls++
+	r.sub.DeletedAt = nil
+	r.sub.Status = status
+	return r.sub, nil
+}
+
+func (r *refundSubRollbackRepoStub) GetByID(_ context.Context, _ int64) (*UserSubscription, error) {
+	return r.sub, nil
+}
+
+func (r *refundSubRollbackRepoStub) GetByIDForUpdate(_ context.Context, _ int64) (*UserSubscription, error) {
+	return r.sub, nil
+}
+
+func (r *refundSubRollbackRepoStub) ExtendExpiry(_ context.Context, _ int64, newExpiresAt time.Time) error {
+	r.extendCalls++
+	r.lastExtendDay = int(math.Round(newExpiresAt.Sub(r.sub.ExpiresAt).Hours() / 24))
+	r.sub.ExpiresAt = newExpiresAt
+	return nil
+}
+
+func TestRefundSubscriptionRollbackRestoresWhenRevokedAndExtendsOtherwise(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now().UTC()
+	deletedAt := now.Add(-time.Minute)
+
+	t.Run("revoked subscription restores soft-deleted row instead of failing ExtendSubscription", func(t *testing.T) {
+		repo := &refundSubRollbackRepoStub{
+			sub: &UserSubscription{
+				ID:        77,
+				UserID:    1,
+				GroupID:   2,
+				Status:    SubscriptionStatusRevoked,
+				ExpiresAt: now.Add(5 * 24 * time.Hour),
+				DeletedAt: &deletedAt,
+			},
+		}
+		svc := &PaymentService{
+			subscriptionSvc: &SubscriptionService{userSubRepo: repo},
+		}
+		plan := &RefundPlan{
+			OrderID:             901,
+			DeductionType:       payment.DeductionTypeSubscription,
+			SubscriptionID:      77,
+			SubDaysToDeduct:     30,
+			SubscriptionRevoked: true,
+		}
+
+		// Verify pending audit detail round-trips SubscriptionRevoked
+		detail := refundPendingAuditDetail{
+			RefundID:            "rf_sub",
+			DeductionHeld:       true,
+			DeductionType:       plan.DeductionType,
+			SubDaysDeducted:     plan.SubDaysToDeduct,
+			SubscriptionID:      plan.SubscriptionID,
+			SubscriptionRevoked: plan.SubscriptionRevoked,
+		}
+		require.True(t, detail.SubscriptionRevoked)
+		restoredPlan := &RefundPlan{}
+		detail.applyTo(restoredPlan)
+		require.True(t, restoredPlan.SubscriptionRevoked)
+
+		require.NoError(t, svc.returnHeldRefundDeduction(ctx, plan))
+		require.Equal(t, 1, repo.restoreCalls)
+		require.Zero(t, repo.extendCalls)
+	})
+
+	t.Run("non-revoked subscription extends expiry days back", func(t *testing.T) {
+		repo := &refundSubRollbackRepoStub{
+			sub: &UserSubscription{
+				ID:        78,
+				UserID:    1,
+				GroupID:   2,
+				Status:    SubscriptionStatusActive,
+				ExpiresAt: now.Add(10 * 24 * time.Hour),
+			},
+		}
+		svc := &PaymentService{
+			subscriptionSvc: &SubscriptionService{userSubRepo: repo},
+		}
+		plan := &RefundPlan{
+			OrderID:             902,
+			DeductionType:       payment.DeductionTypeSubscription,
+			SubscriptionID:      78,
+			SubDaysToDeduct:     15,
+			SubscriptionRevoked: false,
+		}
+		require.NoError(t, svc.returnHeldRefundDeduction(ctx, plan))
+		require.Zero(t, repo.restoreCalls)
+		require.Equal(t, 1, repo.extendCalls)
+		require.Equal(t, 15, repo.lastExtendDay)
+	})
+}
+
+func TestQueryAndFinalizeRefundSendsGatewayRefundAmountNotFullPayAmount(t *testing.T) {
+	ctx := context.Background()
+	client := newPaymentConfigServiceTestClient(t)
+	user, err := client.User.Create().
+		SetEmail("usd-refund@example.com").
+		SetPasswordHash("hash").
+		SetUsername("usd-refund").
+		Save(ctx)
+	require.NoError(t, err)
+	inst, err := client.PaymentProviderInstance.Create().
+		SetProviderKey(payment.TypeStripe).
+		SetName("stripe-usd").
+		SetConfig("{}").
+		SetSupportedTypes("stripe").
+		SetEnabled(true).
+		SetRefundEnabled(true).
+		Save(ctx)
+	require.NoError(t, err)
+	// Partial refund: Amount=100, PayAmount=105 (5% fee), RefundAmount=50 -> GatewayAmount=52.50 (NOT 105.00!)
+	order, err := client.PaymentOrder.Create().
+		SetUserID(user.ID).
+		SetUserEmail(user.Email).
+		SetUserName(user.Username).
+		SetAmount(100).
+		SetPayAmount(105).
+		SetFeeRate(5).
+		SetRefundAmount(50).
+		SetRechargeCode("REFUND-PARTIAL-AMT").
+		SetOutTradeNo("sub2_partial_query_amt").
+		SetPaymentType(payment.TypeStripe).
+		SetPaymentTradeNo("pi_partial_query").
+		SetOrderType(payment.OrderTypeBalance).
+		SetStatus(OrderStatusRefundPending).
+		SetExpiresAt(time.Now().Add(time.Hour)).
+		SetPaidAt(time.Now()).
+		SetClientIP("127.0.0.1").
+		SetSrcHost("api.example.com").
+		SetProviderInstanceID(strconv.FormatInt(inst.ID, 10)).
+		SetProviderSnapshot(map[string]any{"currency": "USD"}).
+		Save(ctx)
+	require.NoError(t, err)
+	_, err = client.PaymentAuditLog.Create().
+		SetOrderID(strconv.FormatInt(order.ID, 10)).
+		SetAction("REFUND_PENDING").
+		SetOperator("admin").
+		SetDetail(`{"refundID":"rf_partial","deductionHeld":true,"deductionType":"none","balanceDeducted":0}`).
+		Save(ctx)
+	require.NoError(t, err)
+
+	prov := &refundQueryProviderTestDouble{
+		refundResponse: &payment.RefundResponse{RefundID: "rf_partial", Status: payment.ProviderStatusSuccess},
+	}
+	restore := replacePaymentProviderFactoryForTest(t, prov)
+	defer restore()
+
+	svc := &PaymentService{entClient: client, loadBalancer: &captureLoadBalancer{}}
+	res, err := svc.QueryAndFinalizeRefund(ctx, order.ID)
+	require.NoError(t, err)
+	require.True(t, res.Success)
+	require.Equal(t, "52.50", prov.lastQuery.Amount, "QueryRefund must receive calculated partial gateway refund amount instead of full o.PayAmount")
+}

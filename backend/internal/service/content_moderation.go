@@ -20,6 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/config"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	"golang.org/x/sync/singleflight"
@@ -642,6 +643,39 @@ func NewContentModerationService(
 	return svc
 }
 
+// ProvideContentModerationService wires ContentModerationService with SSRF-safe direct dialing
+// unless deployment config explicitly permits private hosts.
+func ProvideContentModerationService(
+	settingRepo SettingRepository,
+	repo ContentModerationRepository,
+	hashCache ContentModerationHashCache,
+	groupRepo GroupRepository,
+	userRepo UserRepository,
+	proxyRepo ProxyRepository,
+	authCacheInvalidator APIKeyAuthCacheInvalidator,
+	emailService *EmailService,
+	cfg *config.Config,
+) *ContentModerationService {
+	svc := NewContentModerationService(settingRepo, repo, hashCache, groupRepo, userRepo, proxyRepo, authCacheInvalidator, emailService)
+	if cfg == nil || !cfg.Security.URLAllowlist.AllowPrivateHosts {
+		svc.SetValidateDirectHostIP(true)
+	}
+	return svc
+}
+
+// SetValidateDirectHostIP switches the default direct HTTP client between full
+// public-only SafeDialContext validation and metadata-only validation.
+func (s *ContentModerationService) SetValidateDirectHostIP(enabled bool) {
+	if s == nil {
+		return
+	}
+	if enabled {
+		s.httpClient = sharedModerationSafeDirectHTTPClient()
+	} else {
+		s.httpClient = sharedModerationDirectHTTPClient()
+	}
+}
+
 // Stop stops the background goroutines started by NewContentModerationService
 // and waits for them to exit, then waits for an in-flight runtime snapshot
 // refresh. A worker finishes the task it is processing before it exits.
@@ -825,17 +859,23 @@ func (s *ContentModerationService) TestAPIKeys(ctx context.Context, input TestCo
 		return nil, infraerrors.BadRequest("INVALID_CONTENT_MODERATION_ENGINE", "内容审计引擎无效")
 	}
 	cfg = cfg.effectiveEngine(engine)
+	cfg.normalize()
+	savedBaseURL := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
 	if input.Thresholds != nil {
 		cfg.Thresholds = mergeContentModerationThresholds(moderationEngineDefaults(engine).Thresholds, *input.Thresholds)
 	}
 	keys := normalizeModerationAPIKeys(input.APIKeys)
 	configured := false
+	requestedBaseURL := strings.TrimRight(strings.TrimSpace(input.BaseURL), "/")
 	if len(keys) == 0 {
+		if requestedBaseURL != "" && !strings.EqualFold(requestedBaseURL, savedBaseURL) {
+			return nil, infraerrors.BadRequest("API_KEY_REQUIRED_ON_BASE_URL_CHANGE", "changing base_url requires explicitly providing api_keys")
+		}
 		keys = cfg.apiKeys()
 		configured = true
 	}
-	if strings.TrimSpace(input.BaseURL) != "" {
-		cfg.BaseURL = input.BaseURL
+	if requestedBaseURL != "" {
+		cfg.BaseURL = requestedBaseURL
 	}
 	if strings.TrimSpace(input.Model) != "" {
 		cfg.Model = input.Model
@@ -2101,7 +2141,8 @@ func (s *ContentModerationService) callModerationOnceWithInput(ctx context.Conte
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-		return nil, fmt.Errorf("moderation api status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		slog.Debug("content_moderation.upstream_non_2xx", "status", resp.StatusCode, "body_len", len(body))
+		return nil, fmt.Errorf("moderation api status %d", resp.StatusCode)
 	}
 	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, maxModerationAPIResponseBytes+1))
 	if err != nil {

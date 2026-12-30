@@ -3,6 +3,7 @@ import { enableAutoUnmount, mount } from '@vue/test-utils'
 import PaymentQRDialog from '../PaymentQRDialog.vue'
 import PaymentStatusPanel from '../PaymentStatusPanel.vue'
 import PaymentQRCodeView from '@/views/user/PaymentQRCodeView.vue'
+import { clearPaymentRecoverySnapshot, createPaymentRecoverySnapshot, writePaymentRecoverySnapshot } from '../paymentFlow'
 
 vi.mock('vue-i18n', async (importOriginal) => ({
   ...await importOriginal<typeof import('vue-i18n')>(),
@@ -18,7 +19,7 @@ vi.mock('@/stores', () => ({ useAppStore: () => ({ showError: vi.fn() }) }))
 vi.mock('@/api/payment', () => ({ paymentAPI: {} }))
 vi.mock('qrcode', () => ({ default: { toCanvas: vi.fn() } }))
 vi.mock('vue-router', () => ({
-  useRoute: () => ({ query: { order_id: '42', expires_at: new Date(Date.now() + 120_000).toISOString() } }),
+  useRoute: () => ({ query: { order_id: '42' } }),
   useRouter: () => ({ push: vi.fn() }),
 }))
 
@@ -27,7 +28,10 @@ beforeEach(() => {
   vi.useFakeTimers()
   vi.setSystemTime(new Date('2026-09-30T12:00:00Z'))
 })
-afterEach(() => vi.useRealTimers())
+afterEach(() => {
+  clearPaymentRecoverySnapshot(window.localStorage)
+  vi.useRealTimers()
+})
 
 async function open(kind: 'dialog' | 'panel' | 'page') {
   const props = { orderId: 42, qrCode: '', expiresAt: new Date(Date.now() + 120_000).toISOString(), paymentType: 'custom' }
@@ -36,7 +40,25 @@ async function open(kind: 'dialog' | 'panel' | 'page') {
     AppLayout: { template: '<div><slot /></div>' },
     BaseDialog: { props: ['show'], template: '<div v-if="show"><slot /><slot name="footer" /></div>' },
   } }
-  if (kind === 'page') return mount(PaymentQRCodeView, { global })
+  if (kind === 'page') {
+    writePaymentRecoverySnapshot(window.localStorage, createPaymentRecoverySnapshot({
+      ...props,
+      qrCode: 'test-qr',
+      amount: 100,
+      payAmount: 100,
+      payUrl: '',
+      outTradeNo: 'sub2_42',
+      clientSecret: '',
+      intentId: '',
+      currency: 'CNY',
+      countryCode: 'CN',
+      paymentEnv: '',
+      orderType: 'balance',
+      paymentMode: 'qrcode',
+      resumeToken: '',
+    }))
+    return mount(PaymentQRCodeView, { global })
+  }
   if (kind === 'panel') return mount(PaymentStatusPanel, { props, global })
   const wrapper = mount(PaymentQRDialog, { props: { ...props, show: false }, global })
   await wrapper.setProps({ show: true })
@@ -56,7 +78,7 @@ describe.each(['dialog', 'panel', 'page'] as const)('payment countdown: %s', (ki
     const wrapper = await open(kind)
     vi.setSystemTime(Date.now() + 121_000)
     await vi.advanceTimersByTimeAsync(1000)
-    expect(wrapper.text()).toContain('payment.qr.expired')
+    expect(wrapper.text()).toContain(kind === 'panel' ? 'payment.qr.windowClosed' : 'payment.qr.expired')
     expect(vi.getTimerCount()).toBe(0)
   })
 

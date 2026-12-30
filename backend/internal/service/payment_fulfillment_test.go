@@ -123,6 +123,27 @@ func (r *paymentFulfillmentAffiliateRepoStub) BindInviter(context.Context, int64
 }
 
 func (r *paymentFulfillmentAffiliateRepoStub) AccrueQuota(_ context.Context, inviterID, inviteeUserID int64, amount float64, freezeHours int, sourceOrderID *int64) (bool, error) {
+	_, applied, err := r.AccrueQuotaWithCap(context.Background(), inviterID, inviteeUserID, amount, 0, freezeHours, sourceOrderID)
+	return applied, err
+}
+
+func (r *paymentFulfillmentAffiliateRepoStub) AccrueQuotaWithCap(_ context.Context, inviterID, inviteeUserID int64, amount, perInviteeCap float64, freezeHours int, sourceOrderID *int64) (float64, bool, error) {
+	effectiveAmount := amount
+	if perInviteeCap > 0 {
+		var existing float64
+		for _, c := range r.accrueCalls {
+			if c.inviterID == inviterID && c.inviteeUserID == inviteeUserID {
+				existing += c.amount
+			}
+		}
+		remaining := perInviteeCap - existing
+		if remaining <= 0 {
+			return 0, false, nil
+		}
+		if effectiveAmount > remaining {
+			effectiveAmount = roundTo(remaining, 8)
+		}
+	}
 	var sourceCopy *int64
 	if sourceOrderID != nil {
 		v := *sourceOrderID
@@ -131,11 +152,11 @@ func (r *paymentFulfillmentAffiliateRepoStub) AccrueQuota(_ context.Context, inv
 	r.accrueCalls = append(r.accrueCalls, paymentFulfillmentAffiliateAccrueCall{
 		inviterID:     inviterID,
 		inviteeUserID: inviteeUserID,
-		amount:        amount,
+		amount:        effectiveAmount,
 		freezeHours:   freezeHours,
 		sourceOrderID: sourceCopy,
 	})
-	return true, nil
+	return effectiveAmount, true, nil
 }
 
 func (r *paymentFulfillmentAffiliateRepoStub) GetAccruedRebateFromInvitee(context.Context, int64, int64) (float64, error) {

@@ -1,6 +1,6 @@
 import { defineComponent } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Channel, UpdateChannelRequest } from '@/api/admin/channels'
 import ChannelsView from '@/views/admin/ChannelsView.vue'
 
@@ -39,6 +39,7 @@ function mountView() {
           template: '<section v-if="show"><slot /><slot name="footer" /></section>'
         }),
         DataTable: defineComponent({
+          inheritAttrs: false,
           props: ['data'],
           template: '<div v-for="row in data" :key="row.id"><slot name="cell-actions" :row="row" /></div>'
         }),
@@ -99,5 +100,80 @@ describe('ChannelsView edit description', () => {
   it('sends the trimmed description when it is changed', async () => {
     const request = await editAndSubmitDescription('  New description  ')
     expect(request.description).toBe('New description')
+  })
+})
+
+describe('ChannelsView editor data integrity', () => {
+  const groups = [
+    { id: 11, name: 'Group A', platform: 'anthropic', rate_multiplier: 1 },
+    { id: 22, name: 'Group B', platform: 'anthropic', rate_multiplier: 1 }
+  ]
+  let wrapper: ReturnType<typeof mountView>
+
+  beforeEach(async () => {
+    vi.clearAllMocks()
+    localStorage.clear()
+    listChannels.mockResolvedValue({
+      items: [makeChannel(), { ...makeChannel(), id: 2, name: 'Second', group_ids: [22] }],
+      total: 2
+    })
+    getGroups.mockResolvedValue(groups)
+    updateChannel.mockResolvedValue(makeChannel())
+    wrapper = mountView()
+    await flushPromises()
+  })
+
+  afterEach(() => wrapper.unmount())
+
+  async function edit(index: number) {
+    const buttons = wrapper.findAll('button').filter(button => button.text() === 'common.edit')
+    await buttons[index]!.trigger('click')
+    await flushPromises()
+  }
+
+  async function save() {
+    await wrapper.get('textarea').setValue('Changed description')
+    await wrapper.get('#channel-form').trigger('submit')
+    await flushPromises()
+  }
+
+  it.each(['failed', 'missing', 'unknown platform'])('blocks %s group lookups and allows retry', async reason => {
+    if (reason === 'failed') getGroups.mockRejectedValueOnce(new Error('group service unavailable'))
+    else if (reason === 'missing') getGroups.mockResolvedValueOnce([groups[1]])
+    else getGroups.mockResolvedValueOnce([{ ...groups[0], platform: 'unavailable' }])
+
+    await edit(0)
+    expect(wrapper.find('#channel-form').exists()).toBe(false)
+    expect(showError).toHaveBeenCalledWith('admin.users.failedToLoadGroups')
+    expect(updateChannel).not.toHaveBeenCalled()
+
+    await edit(0)
+    await save()
+    expect(updateChannel).toHaveBeenCalledWith(1, expect.objectContaining({ group_ids: [11] }))
+  })
+
+  it('keeps the latest channel and group together when earlier group data arrives last', async () => {
+    let finish!: (value: unknown) => void
+    getGroups.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    await edit(0)
+    await edit(1)
+    finish([groups[0]])
+    await flushPromises()
+    expect(wrapper.get('#channel-form').text()).toContain('Group B')
+    await save()
+    expect(showError).not.toHaveBeenCalled()
+    expect(updateChannel).toHaveBeenCalledWith(2, expect.objectContaining({ name: 'Second', group_ids: [22] }))
+  })
+
+  it('ignores a late failure after another channel opens', async () => {
+    let fail!: (error: Error) => void
+    getGroups.mockReturnValueOnce(new Promise((_, reject) => { fail = reject }))
+    await edit(0)
+    await edit(1)
+    fail(new Error('stale'))
+    await flushPromises()
+    expect(showError).not.toHaveBeenCalled()
+    await save()
+    expect(updateChannel).toHaveBeenCalledWith(2, expect.objectContaining({ group_ids: [22] }))
   })
 })

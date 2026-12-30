@@ -53,7 +53,7 @@
     </BaseDialog>
 
     <!-- Refund Dialog -->
-    <BaseDialog :show="!!refundTarget" :title="t('payment.orders.requestRefund')" @close="refundTarget = null">
+    <BaseDialog :show="!!refundTarget" :title="t('payment.orders.requestRefund')" @close="closeRefundDialog">
       <div v-if="refundTarget" class="space-y-4">
         <div class="rounded-xl bg-gray-50 p-4 dark:bg-dark-800">
           <div class="flex justify-between text-sm">
@@ -72,7 +72,7 @@
       </div>
       <template #footer>
         <div class="flex justify-end gap-3">
-          <button class="btn btn-secondary" @click="refundTarget = null">{{ t('common.cancel') }}</button>
+          <button class="btn btn-secondary" @click="closeRefundDialog">{{ t('common.cancel') }}</button>
           <button class="btn btn-primary" :disabled="actionLoading || !refundReason.trim()" @click="confirmRefund">{{ actionLoading ? t('common.processing') : t('payment.orders.requestRefund') }}</button>
         </div>
       </template>
@@ -147,15 +147,23 @@ async function fetchOrders() {
 function handlePageChange(page: number) { pagination.page = page; fetchOrders() }
 function handlePageSizeChange(size: number) { pagination.page_size = size; pagination.page = 1; fetchOrders() }
 
-function handleCancel(orderId: number) { cancelTargetId.value = orderId }
+// Reopening the same order creates a new dialog, independent of the old request.
+let cancelRevision = 0
+let refundRevision = 0
+
+function handleCancel(orderId: number) {
+  cancelRevision++
+  cancelTargetId.value = orderId
+}
 
 async function confirmCancel() {
-  if (!cancelTargetId.value) return
+  if (!cancelTargetId.value || actionLoading.value) return
+  const revision = cancelRevision
   actionLoading.value = true
   try {
     const response = await paymentAPI.cancelOrder(cancelTargetId.value)
     appStore.showSuccess(t(response.data.message === 'already_paid' ? 'payment.status.paid' : 'common.success'))
-    cancelTargetId.value = null
+    if (revision === cancelRevision) cancelTargetId.value = null
     await fetchOrders()
   } catch (err: unknown) {
     appStore.showError(extractI18nErrorMessage(err, t, 'payment.errors', t('common.error')))
@@ -164,16 +172,25 @@ async function confirmCancel() {
   }
 }
 
-function openRefundDialog(order: PaymentOrder) { refundTarget.value = order; refundReason.value = '' }
+function openRefundDialog(order: PaymentOrder) {
+  refundRevision++
+  refundTarget.value = order
+  refundReason.value = ''
+}
+
+function closeRefundDialog() {
+  refundTarget.value = null
+  refundReason.value = ''
+}
 
 async function confirmRefund() {
-  if (!refundTarget.value || !refundReason.value.trim()) return
+  if (!refundTarget.value || actionLoading.value || !refundReason.value.trim()) return
+  const revision = refundRevision
   actionLoading.value = true
   try {
     await paymentAPI.requestRefund(refundTarget.value.id, { reason: refundReason.value.trim() })
     appStore.showSuccess(t('common.success'))
-    refundTarget.value = null
-    refundReason.value = ''
+    if (revision === refundRevision) closeRefundDialog()
     await fetchOrders()
   } catch (err: unknown) {
     appStore.showError(extractI18nErrorMessage(err, t, 'payment.errors', t('common.error')))

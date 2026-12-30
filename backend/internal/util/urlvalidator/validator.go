@@ -5,11 +5,42 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
 )
+
+var extraBlockedPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),     // "this network" (routes to loopback on Linux)
+	netip.MustParsePrefix("100.64.0.0/10"), // CGNAT & Alibaba Cloud IMDS (100.100.100.200)
+	netip.MustParsePrefix("192.0.0.0/24"),  // IETF protocol assignments
+	netip.MustParsePrefix("198.18.0.0/15"), // Benchmarking
+	netip.MustParsePrefix("240.0.0.0/4"),   // Reserved / broadcast
+	netip.MustParsePrefix("fc00::/7"),      // IPv6 ULA
+}
+
+// IsBlockedIP reports whether ip falls into loopback, private, link-local,
+// multicast, unspecified, CGNAT (including Alibaba Cloud IMDS 100.100.100.200),
+// 0.0.0.0/8, IPv4-mapped IPv6 equivalents, or reserved non-public ranges.
+func IsBlockedIP(ip net.IP) bool {
+	addr, ok := netip.AddrFromSlice(ip)
+	if !ok {
+		return true
+	}
+	addr = addr.Unmap()
+	if addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast() ||
+		addr.IsLinkLocalMulticast() || addr.IsMulticast() || addr.IsUnspecified() {
+		return true
+	}
+	for _, pfx := range extraBlockedPrefixes {
+		if pfx.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
 
 type ValidationOptions struct {
 	AllowedHosts     []string
@@ -108,21 +139,71 @@ func ValidateHTTPSURL(raw string, opts ValidationOptions) (string, error) {
 // ValidateResolvedIP 验证 DNS 解析后的 IP 地址是否安全
 // 用于防止 DNS Rebinding 攻击：在实际 HTTP 请求时调用此函数验证解析后的 IP
 func ValidateResolvedIP(host string) error {
+	trimmed := strings.TrimSpace(host)
+	if trimmed == "" || IsBlockedHost(trimmed) {
+		return fmt.Errorf("host %s is not allowed", trimmed)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	ips, err := net.DefaultResolver.LookupIP(ctx, "ip", host)
+	ips, err := net.DefaultResolver.LookupIP(ctx, "ip", trimmed)
 	if err != nil {
 		return fmt.Errorf("dns resolution failed: %w", err)
 	}
+	if len(ips) == 0 {
+		return fmt.Errorf("dns resolution returned no ips for %s", trimmed)
+	}
 
 	for _, ip := range ips {
-		if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
-			ip.IsLinkLocalMulticast() || ip.IsUnspecified() {
+		if IsBlockedIP(ip) {
 			return fmt.Errorf("resolved ip %s is not allowed", ip.String())
 		}
 	}
 	return nil
+}
+
+// SafeDialContext resolves host once, validates every returned IP against IsBlockedIP,
+// and dials the validated IP directly so short-TTL DNS rebinding cannot hijack TCP connect.
+func SafeDialContext(base *net.Dialer) func(ctx context.Context, network, addr string) (net.Conn, error) {
+	if base == nil {
+		base = &net.Dialer{Timeout: 5 * time.Second}
+	}
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, fmt.Errorf("invalid dial address %q: %w", addr, err)
+		}
+		if strings.TrimSpace(host) == "" || IsBlockedHost(host) {
+			return nil, fmt.Errorf("host %s is not allowed", host)
+		}
+		if ip := net.ParseIP(host); ip != nil {
+			if IsBlockedIP(ip) {
+				return nil, fmt.Errorf("resolved ip %s is not allowed", ip.String())
+			}
+			return base.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+		}
+		ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+		if err != nil {
+			return nil, fmt.Errorf("dns resolution failed: %w", err)
+		}
+		if len(ips) == 0 {
+			return nil, fmt.Errorf("dns resolution returned no ips for %s", host)
+		}
+		for _, ip := range ips {
+			if IsBlockedIP(ip.IP) {
+				return nil, fmt.Errorf("resolved ip %s is not allowed", ip.IP.String())
+			}
+		}
+		var lastErr error
+		for _, ip := range ips {
+			conn, dialErr := base.DialContext(ctx, network, net.JoinHostPort(ip.IP.String(), port))
+			if dialErr == nil {
+				return conn, nil
+			}
+			lastErr = dialErr
+		}
+		return nil, lastErr
+	}
 }
 
 func normalizeAllowlist(values []string) []string {
@@ -169,13 +250,16 @@ func IsBlockedHost(host string) bool {
 }
 
 func isBlockedHost(host string) bool {
-	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+	trimmed := strings.ToLower(strings.TrimSpace(host))
+	if trimmed == "" {
+		return false
+	}
+	normalized := strings.TrimRight(trimmed, ".")
+	if normalized == "" || normalized == "localhost" || strings.HasSuffix(normalized, ".localhost") {
 		return true
 	}
-	if ip := net.ParseIP(host); ip != nil {
-		if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() {
-			return true
-		}
+	if ip := net.ParseIP(normalized); ip != nil {
+		return IsBlockedIP(ip)
 	}
 	return false
 }

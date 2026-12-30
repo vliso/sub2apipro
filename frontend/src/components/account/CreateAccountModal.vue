@@ -84,180 +84,101 @@
       <!-- Platform Selection - Segmented Control Style -->
       <div>
         <label class="input-label">{{ t('admin.accounts.platform') }}</label>
-        <div class="mt-2 flex flex-wrap rounded-lg bg-gray-100 p-1 dark:bg-dark-700" data-tour="account-form-platform">
+        <div class="account-platform-row" data-tour="account-form-platform">
           <button
             type="button"
             @click="form.platform = 'anthropic'"
-            :class="[
-              'flex flex-1 items-center justify-center gap-2 rounded-md px-4 py-2.5 text-sm font-medium transition-all',
-              form.platform === 'anthropic'
-                ? 'bg-white text-orange-600 shadow-sm dark:bg-dark-600 dark:text-orange-400'
-                : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200'
-            ]"
+            :aria-pressed="form.platform === 'anthropic'"
           >
-            <Icon name="sparkles" size="sm" />
+            <PlatformIcon platform="anthropic" size="md" branded />
             Anthropic
           </button>
           <button
             type="button"
             @click="form.platform = 'openai'"
-            :class="[
-              'flex flex-1 items-center justify-center gap-2 rounded-md px-4 py-2.5 text-sm font-medium transition-all',
-              form.platform === 'openai'
-                ? 'bg-white text-green-600 shadow-sm dark:bg-dark-600 dark:text-green-400'
-                : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200'
-            ]"
+            :aria-pressed="form.platform === 'openai'"
           >
-            <svg
-              class="h-4 w-4"
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-              stroke-width="1.5"
-            >
-              <path
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                d="M3.75 13.5l10.5-11.25L12 10.5h8.25L9.75 21.75 12 13.5H3.75z"
-              />
-            </svg>
+            <PlatformIcon platform="openai" size="md" branded />
             OpenAI
           </button>
           <button
             type="button"
             @click="form.platform = 'gemini'"
-            :class="[
-              'flex flex-1 items-center justify-center gap-2 rounded-md px-4 py-2.5 text-sm font-medium transition-all',
-              form.platform === 'gemini'
-                ? 'bg-white text-blue-600 shadow-sm dark:bg-dark-600 dark:text-blue-400'
-                : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200'
-            ]"
+            :aria-pressed="form.platform === 'gemini'"
           >
-            <svg
-              class="h-4 w-4"
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-              stroke-width="1.5"
-            >
-              <path
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                d="M12 2l1.5 6.5L20 10l-6.5 1.5L12 18l-1.5-6.5L4 10l6.5-1.5L12 2z"
-              />
-            </svg>
+            <PlatformIcon platform="gemini" size="md" branded />
             Gemini
           </button>
           <button
             type="button"
             @click="form.platform = 'antigravity'"
-            :class="[
-              'flex flex-1 items-center justify-center gap-2 rounded-md px-4 py-2.5 text-sm font-medium transition-all',
-              form.platform === 'antigravity'
-                ? 'bg-white text-purple-600 shadow-sm dark:bg-dark-600 dark:text-purple-400'
-                : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200'
-            ]"
+            :aria-pressed="form.platform === 'antigravity'"
           >
-            <Icon name="cloud" size="sm" />
+            <PlatformIcon platform="antigravity" size="md" branded />
             Antigravity
           </button>
           <button
             type="button"
             @click="form.platform = 'grok'"
-            :class="[
-              'flex flex-1 items-center justify-center gap-2 rounded-md px-4 py-2.5 text-sm font-medium transition-all',
-              form.platform === 'grok'
-                ? 'bg-white text-zinc-900 shadow-sm dark:bg-dark-600 dark:text-zinc-100'
-                : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200'
-            ]"
+            :aria-pressed="form.platform === 'grok'"
           >
-            <PlatformIcon platform="grok" size="sm" />
+            <PlatformIcon platform="grok" size="md" branded />
             Grok
           </button>
           <button
             type="button"
             @click="selectTypeSafePlatform()"
-            :class="[
-              'flex flex-1 items-center justify-center gap-2 rounded-md px-4 py-2.5 text-sm font-medium transition-all',
-              form.platform === 'typesafe'
-                ? 'bg-white text-sky-700 shadow-sm dark:bg-dark-600 dark:text-sky-300'
-                : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200'
-            ]"
+            :aria-pressed="form.platform === 'typesafe'"
           >
-            <PlatformIcon platform="typesafe" size="sm" />
+            <PlatformIcon platform="typesafe" size="md" branded />
             TypeSafe / Jev
           </button>
         </div>
         <!-- 国产厂商：Kimi / Zhipu GLM / DeepSeek / MiniMax -->
-        <div class="mt-2 flex flex-wrap rounded-lg bg-gray-100 p-1 dark:bg-dark-700" data-testid="platform-row-cn">
+        <div class="account-platform-row" data-testid="platform-row-cn">
           <button
             type="button"
             @click="selectCNPlatform('kimi')"
-            :class="[
-              'flex flex-1 items-center justify-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium transition-all',
-              form.platform === 'kimi'
-                ? 'bg-white text-pink-600 shadow-sm dark:bg-dark-600 dark:text-pink-400'
-                : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200'
-            ]"
+            :aria-pressed="form.platform === 'kimi'"
           >
-            <PlatformIcon platform="kimi" size="sm" />
+            <PlatformIcon platform="kimi" size="md" branded />
             Kimi
           </button>
           <button
             type="button"
             @click="selectCNPlatform('zhipu')"
-            :class="[
-              'flex flex-1 items-center justify-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium transition-all',
-              form.platform === 'zhipu'
-                ? 'bg-white text-indigo-600 shadow-sm dark:bg-dark-600 dark:text-indigo-400'
-                : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200'
-            ]"
+            :aria-pressed="form.platform === 'zhipu'"
           >
-            <PlatformIcon platform="zhipu" size="sm" />
+            <PlatformIcon platform="zhipu" size="md" branded />
             Zhipu GLM
           </button>
           <button
             type="button"
             @click="selectCNPlatform('deepseek')"
-            :class="[
-              'flex flex-1 items-center justify-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium transition-all',
-              form.platform === 'deepseek'
-                ? 'bg-white text-teal-600 shadow-sm dark:bg-dark-600 dark:text-teal-400'
-                : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200'
-            ]"
+            :aria-pressed="form.platform === 'deepseek'"
           >
-            <PlatformIcon platform="deepseek" size="sm" />
+            <PlatformIcon platform="deepseek" size="md" branded />
             DeepSeek
           </button>
           <button
             type="button"
             @click="selectCNPlatform('minimax')"
-            :class="[
-              'flex flex-1 items-center justify-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium transition-all',
-              form.platform === 'minimax'
-                ? 'bg-white text-rose-600 shadow-sm dark:bg-dark-600 dark:text-rose-400'
-                : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200'
-            ]"
+            :aria-pressed="form.platform === 'minimax'"
           >
-            <PlatformIcon platform="minimax" size="sm" />
+            <PlatformIcon platform="minimax" size="md" branded />
             MiniMax
           </button>
         </div>
 
         <!-- 多模型聚合平台：OpenCode 与平台清单中登记的其他多协议供应商 -->
-        <div class="mt-2 flex flex-wrap rounded-lg bg-gray-100 p-1 dark:bg-dark-700" data-testid="platform-row-aggregators">
+        <div class="account-platform-row" data-testid="platform-row-aggregators">
           <button
             type="button"
             data-testid="platform-button-opencode_go"
             @click="selectOpenCodeGoPlatform()"
-            :class="[
-              'flex flex-1 items-center justify-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium transition-all',
-              form.platform === 'opencode_go'
-                ? 'bg-white text-amber-700 shadow-sm dark:bg-dark-600 dark:text-amber-300'
-                : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200'
-            ]"
+            :aria-pressed="form.platform === 'opencode_go'"
           >
-            <PlatformIcon platform="opencode_go" size="sm" />
+            <PlatformIcon platform="opencode_go" size="md" branded />
             OpenCode
           </button>
           <!-- 没有专属界面的多协议供应商：通用表单（模式 / 协议 / 端点来自 profile） -->
@@ -267,27 +188,17 @@
             type="button"
             :data-testid="`platform-button-${spec.id}`"
             @click="selectGenericMultiProtocolPlatform(spec.id)"
-            :class="[
-              'flex flex-1 items-center justify-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium transition-all',
-              form.platform === spec.id
-                ? 'bg-white text-primary-600 shadow-sm dark:bg-dark-600 dark:text-primary-400'
-                : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200'
-            ]"
+            :aria-pressed="form.platform === spec.id"
           >
-            <PlatformIcon :platform="spec.id" size="sm" />
-            {{ spec.display_name }}
+            <PlatformIcon :platform="spec.id" size="md" branded />
+            <span class="min-w-0 [overflow-wrap:anywhere]">{{ spec.display_name }}</span>
           </button>
           <button
             type="button"
             @click="selectOllamaCloudPlatform()"
-            :class="[
-              'flex flex-1 items-center justify-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium transition-all',
-              form.platform === 'ollama_cloud'
-                ? 'bg-white text-stone-700 shadow-sm dark:bg-dark-600 dark:text-stone-300'
-                : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-200'
-            ]"
+            :aria-pressed="form.platform === 'ollama_cloud'"
           >
-            <PlatformIcon platform="ollama_cloud" size="sm" />
+            <PlatformIcon platform="ollama_cloud" size="md" branded />
             Ollama
           </button>
         </div>
@@ -3516,7 +3427,7 @@
         data-testid="create-openai-ws-mode"
         class="border-t border-gray-200 pt-4 dark:border-dark-600"
       >
-        <div class="flex items-center justify-between">
+        <div class="account-option-row">
           <div>
             <label class="input-label mb-0">{{ t('admin.accounts.openai.wsMode') }}</label>
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
@@ -3526,8 +3437,8 @@
               {{ t(openAIWSModeHintKey) }}
             </p>
           </div>
-          <div class="w-52">
-            <Select v-model="openaiResponsesWebSocketV2Mode" :options="openAIWSModeOptions" />
+          <div class="min-w-0">
+            <Select v-model="openaiResponsesWebSocketV2Mode" :aria-label="t('admin.accounts.openai.wsMode')" :options="openAIWSModeOptions" />
           </div>
         </div>
       </div>
@@ -3773,7 +3684,7 @@
         v-if="form.platform === 'openai' && (form.type === 'oauth' || form.type === 'apikey')"
         class="border-t border-gray-200 pt-4 dark:border-dark-600"
       >
-        <div class="flex items-center justify-between gap-4">
+        <div class="account-option-row">
           <div class="min-w-0">
             <label class="input-label mb-0">{{ t('admin.accounts.openai.codexVideoReadBridge') }}</label>
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
@@ -3784,7 +3695,7 @@
               }}
             </p>
           </div>
-          <div class="w-52 flex-shrink-0">
+          <div class="min-w-0">
             <Select
               v-model="codexVideoReadBridgeMode"
               data-testid="create-codex-video-read-bridge-select"
@@ -3799,14 +3710,14 @@
         v-if="form.platform === 'openai' && accountCategory === 'oauth-based'"
         class="border-t border-gray-200 pt-4 dark:border-dark-600"
       >
-        <div class="flex items-center justify-between gap-4">
+        <div class="account-option-row">
           <div class="min-w-0">
             <label class="input-label mb-0">{{ t('admin.accounts.openai.codexFingerprintMode') }}</label>
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
               {{ t('admin.accounts.openai.codexFingerprintModeDesc') }}
             </p>
           </div>
-          <div class="w-52 flex-shrink-0">
+          <div class="min-w-0">
             <Select v-model="codexFingerprintMode" data-testid="create-codex-fingerprint-mode-select" :options="codexFingerprintModeOptions" />
           </div>
         </div>
@@ -3817,14 +3728,14 @@
         v-if="form.platform === 'openai' && (accountCategory === 'oauth-based' || accountCategory === 'apikey')"
         class="border-t border-gray-200 pt-4 dark:border-dark-600 space-y-4"
       >
-        <div class="flex items-center justify-between">
+        <div class="account-option-row">
           <div>
             <label class="input-label mb-0">{{ t('admin.accounts.openai.compactMode') }}</label>
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
               {{ t('admin.accounts.openai.compactModeDesc') }}
             </p>
           </div>
-          <div class="w-44">
+          <div class="min-w-0">
             <Select v-model="openAICompactMode" :options="openAICompactModeOptions" />
           </div>
         </div>
@@ -4065,7 +3976,7 @@
     </div>
 
     <template #footer>
-      <div v-if="step === 1" class="flex justify-end gap-3">
+      <div v-if="step === 1" class="flex flex-wrap justify-end gap-3">
         <button @click="handleClose" type="button" class="btn btn-secondary">
           {{ t('common.cancel') }}
         </button>
@@ -4380,6 +4291,7 @@
 import { ref, reactive, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
+import { extractApiErrorField, extractApiErrorMessage, extractApiErrorStatus } from '@/utils/apiError'
 
 import {
   claudeModels,
@@ -5954,10 +5866,12 @@ const submitCreateAccount = async (payload: CreateAccountRequest) => {
     appStore.showSuccess(t('admin.accounts.accountCreated'))
     emit('created')
     handleClose()
-  } catch (error: any) {
-    if (error.response?.status === 409 && error.response?.data?.error === 'mixed_channel_warning' && needsMixedChannelCheck(form.platform)) {
+  } catch (error: unknown) {
+    const status = extractApiErrorStatus(error)
+    const errKey = extractApiErrorField(error, 'error') || extractApiErrorField(error, 'reason')
+    if (status === 409 && errKey === 'mixed_channel_warning' && needsMixedChannelCheck(form.platform)) {
       openMixedChannelDialog({
-        message: error.response?.data?.message,
+        message: extractApiErrorMessage(error, ''),
         onConfirm: async () => {
           antigravityMixedChannelConfirmed.value = true
           await submitCreateAccount(payload)
@@ -5965,7 +5879,7 @@ const submitCreateAccount = async (payload: CreateAccountRequest) => {
       })
       return
     }
-    appStore.showError(error.response?.data?.message || error.response?.data?.detail || t('admin.accounts.failedToCreate'))
+    appStore.showError(extractApiErrorMessage(error, t('admin.accounts.failedToCreate')))
   } finally {
     submitting.value = false
   }
@@ -7946,3 +7860,17 @@ watch(
 )
 
 </script>
+
+<style scoped>
+.account-platform-row {
+  @apply mt-2 flex flex-wrap gap-1 rounded-lg bg-gray-100 p-1 dark:bg-dark-700;
+}
+
+.account-platform-row > button {
+  @apply flex min-h-11 min-w-0 flex-auto items-center justify-center gap-2 rounded-md px-3 py-2 text-sm font-medium text-gray-600 transition-colors hover:text-gray-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 dark:text-gray-400 dark:hover:text-gray-200;
+}
+
+.account-platform-row > button[aria-pressed="true"] {
+  @apply bg-white text-gray-950 shadow-sm dark:bg-dark-600 dark:text-white;
+}
+</style>

@@ -481,6 +481,8 @@ export default {
     // VSVE Modal Auth
     modal: {
       closeAria: 'Close authentication dialog',
+      showPassword: 'Show password',
+      showConfirmationPassword: 'Show confirmation password',
       orDivider: 'OR',
       humanVerification: 'Confirm you are human',
       loginTitle: 'Sign in to {siteName}',

@@ -240,6 +240,8 @@ func writeWebSearchStreamResponse(
 	msgID := webSearchMsgIDPrefix + uuid.New().String()
 	toolUseID := webSearchToolUseIDPrefix + uuid.New().String()[:16]
 	textSummary := buildTextSummary(query, resp.Results)
+	estInputTokens := max(1, len(query)/tokenEstimateDivisor)
+	estOutputTokens := max(1, len(textSummary)/tokenEstimateDivisor)
 
 	setSSEHeaders(c)
 	w := c.Writer
@@ -248,7 +250,7 @@ func writeWebSearchStreamResponse(
 		func() error { return writeSSEServerToolUse(w, toolUseID, query, 0) },
 		func() error { return writeSSEToolResult(w, toolUseID, resp.Results, 1) },
 		func() error { return writeSSETextBlock(w, textSummary, 2) },
-		func() error { return writeSSEMessageEnd(w, len(textSummary)/tokenEstimateDivisor) },
+		func() error { return writeSSEMessageEnd(w, estOutputTokens) },
 	} {
 		if err := fn(); err != nil {
 			slog.Warn("web search emulation: SSE write failed, stopping", "error", err)
@@ -257,7 +259,15 @@ func writeWebSearchStreamResponse(
 	}
 	w.Flush()
 
-	return &ForwardResult{Model: model, Duration: time.Since(startTime), Usage: ClaudeUsage{}}, nil
+	return &ForwardResult{
+		Model:    model,
+		Duration: time.Since(startTime),
+		Usage: ClaudeUsage{
+			InputTokens:  estInputTokens,
+			OutputTokens: estOutputTokens,
+		},
+		SearchCount: 1,
+	}, nil
 }
 
 func setSSEHeaders(c *gin.Context) {
@@ -358,6 +368,8 @@ func writeWebSearchNonStreamResponse(
 	msgID := webSearchMsgIDPrefix + uuid.New().String()
 	toolUseID := webSearchToolUseIDPrefix + uuid.New().String()[:16]
 	textSummary := buildTextSummary(query, resp.Results)
+	estInputTokens := max(1, len(query)/tokenEstimateDivisor)
+	estOutputTokens := max(1, len(textSummary)/tokenEstimateDivisor)
 
 	msg := map[string]any{
 		"id": msgID, "type": "message", "role": "assistant", "model": model,
@@ -373,7 +385,7 @@ func writeWebSearchNonStreamResponse(
 			map[string]any{"type": "text", "text": textSummary},
 		},
 		"stop_reason": "end_turn", "stop_sequence": nil,
-		"usage": map[string]int{"input_tokens": 0, "output_tokens": len(textSummary) / tokenEstimateDivisor},
+		"usage": map[string]int{"input_tokens": estInputTokens, "output_tokens": estOutputTokens},
 	}
 
 	body, err := json.Marshal(msg)
@@ -382,7 +394,15 @@ func writeWebSearchNonStreamResponse(
 	}
 	c.Data(http.StatusOK, "application/json", body)
 
-	return &ForwardResult{Model: model, Duration: time.Since(startTime), Usage: ClaudeUsage{}}, nil
+	return &ForwardResult{
+		Model:    model,
+		Duration: time.Since(startTime),
+		Usage: ClaudeUsage{
+			InputTokens:  estInputTokens,
+			OutputTokens: estOutputTokens,
+		},
+		SearchCount: 1,
+	}, nil
 }
 
 // --- Helpers ---

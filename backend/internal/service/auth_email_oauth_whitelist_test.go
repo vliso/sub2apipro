@@ -15,8 +15,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestLoginOrRegisterVerifiedEmailOAuth_ExistingNonWhitelistUserCanStillSignIn(t *testing.T) {
-	svc, repo, _ := newAuthServiceForEmailBindWithRefreshCache(t, map[string]string{
+func TestLoginOrRegisterVerifiedEmailOAuth_ExistingBoundNonWhitelistUserCanStillSignIn(t *testing.T) {
+	svc, repo, client := newAuthServiceForEmailBindWithRefreshCache(t, map[string]string{
 		service.SettingKeyRegistrationEnabled:              "true",
 		service.SettingKeyRegistrationEmailSuffixWhitelist: `["@qq.com"]`,
 	}, nil, nil, newEmailBindRefreshTokenCacheStub())
@@ -31,6 +31,14 @@ func TestLoginOrRegisterVerifiedEmailOAuth_ExistingNonWhitelistUserCanStillSignI
 		Concurrency:  1,
 	}
 	require.NoError(t, repo.Create(ctx, existing))
+	_, err := client.AuthIdentity.Create().
+		SetUserID(existing.ID).
+		SetProviderType("github").
+		SetProviderKey("github").
+		SetProviderSubject("gh-legacy-163").
+		SetMetadata(map[string]any{"email": "legacy.user@163.com"}).
+		Save(ctx)
+	require.NoError(t, err)
 
 	tokens, user, err := svc.LoginOrRegisterVerifiedEmailOAuth(ctx, service.EmailOAuthIdentityInput{
 		ProviderType:    "github",

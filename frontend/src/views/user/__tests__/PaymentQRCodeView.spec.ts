@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { enableAutoUnmount, flushPromises, shallowMount } from '@vue/test-utils'
 import PaymentQRCodeView from '../PaymentQRCodeView.vue'
+import { PAYMENT_RECOVERY_STORAGE_KEY, type PaymentRecoverySnapshot } from '@/components/payment/paymentFlow'
 
 const { query, poll, draw, push, cancelOrder } = vi.hoisted(() => ({
   query: {} as Record<string, string | undefined>,
@@ -19,6 +20,30 @@ vi.mock('@/stores/payment', () => ({ usePaymentStore: () => ({ pollOrderStatus: 
 vi.mock('@/stores', () => ({ useAppStore: () => ({ showError: vi.fn() }) }))
 vi.mock('@/api/payment', () => ({ paymentAPI: { cancelOrder } }))
 
+function seedSnapshot(overrides: Partial<PaymentRecoverySnapshot> = {}) {
+  const snapshot: PaymentRecoverySnapshot = {
+    orderId: 42,
+    amount: 100,
+    qrCode: 'test-qr',
+    expiresAt: '',
+    paymentType: 'alipay',
+    payUrl: '',
+    outTradeNo: 'sub2_42',
+    clientSecret: '',
+    intentId: '',
+    currency: 'CNY',
+    countryCode: 'CN',
+    paymentEnv: '',
+    payAmount: 100,
+    orderType: 'balance',
+    paymentMode: 'qrcode',
+    resumeToken: '',
+    createdAt: Date.now(),
+    ...overrides,
+  }
+  window.localStorage.setItem(PAYMENT_RECOVERY_STORAGE_KEY, JSON.stringify(snapshot))
+}
+
 function mountView() {
   return shallowMount(PaymentQRCodeView, {
     global: { stubs: { AppLayout: { template: '<div><slot/></div>' } } },
@@ -28,17 +53,59 @@ function mountView() {
 enableAutoUnmount(afterEach)
 beforeEach(() => {
   vi.useFakeTimers()
+  Object.keys(query).forEach((k) => { delete query[k] })
   query.order_id = '42'
-  query.qr = 'test-qr'
-  query.expires_at = undefined
+  window.localStorage.clear()
+  seedSnapshot()
   poll.mockReset().mockResolvedValue({ status: 'PENDING' })
   draw.mockReset().mockResolvedValue(undefined)
   push.mockReset()
   cancelOrder.mockReset()
 })
 afterEach(() => {
+  window.localStorage.clear()
   vi.clearAllTimers()
   vi.useRealTimers()
+})
+
+it('rejects untrusted route.query.qr and query.pay_url when no matching same-origin snapshot exists', async () => {
+  window.localStorage.clear()
+  query.order_id = '42'
+  query.qr = 'https://evil.example/attacker-qr'
+  query.pay_url = 'javascript:alert(1)'
+  const view = mountView()
+  await vi.advanceTimersByTimeAsync(9000)
+  expect(view.get('[role="alert"]').text()).toBe('payment.qr.invalidLink')
+  expect(view.find('canvas').exists()).toBe(false)
+  expect(view.find('a').exists()).toBe(false)
+  expect(draw).not.toHaveBeenCalled()
+  expect(poll).not.toHaveBeenCalled()
+})
+
+it('rejects snapshot with mismatched orderId or unsafe javascript: payUrl', async () => {
+  seedSnapshot({ orderId: 999 })
+  query.order_id = '42'
+  const mismatch = mountView()
+  await flushPromises()
+  expect(mismatch.get('[role="alert"]').text()).toBe('payment.qr.invalidLink')
+  expect(draw).not.toHaveBeenCalled()
+
+  seedSnapshot({ orderId: 42, qrCode: '', payUrl: 'javascript:alert(1)' })
+  const unsafePay = mountView()
+  await flushPromises()
+  expect(unsafePay.get('[role="alert"]').text()).toBe('payment.qr.invalidLink')
+  expect(unsafePay.find('a').exists()).toBe(false)
+  expect(poll).not.toHaveBeenCalled()
+})
+
+it('renders safe https payUrl when snapshot has payUrl without qrCode', async () => {
+  seedSnapshot({ orderId: 42, qrCode: '', payUrl: 'https://pay.example.com/checkout' })
+  const view = mountView()
+  await flushPromises()
+  const link = view.get('a')
+  expect(link.attributes('href')).toBe('https://pay.example.com/checkout')
+  expect(link.attributes('rel')).toBe('noopener noreferrer')
+  expect(draw).not.toHaveBeenCalled()
 })
 
 it.each([
@@ -49,9 +116,10 @@ it.each([
   ['42', 'now', 'payment.qr.expired'],
 ])('does not poll or render when order %s has deadline %s', async (id, deadline, reason) => {
   query.order_id = id
-  query.expires_at = deadline === 'past' || deadline === 'now'
+  const expiresAt = deadline === 'past' || deadline === 'now'
     ? new Date(Date.now() - (deadline === 'past' ? 1 : 0)).toISOString()
     : deadline
+  seedSnapshot({ orderId: 42, expiresAt })
   const view = mountView()
   await vi.advanceTimersByTimeAsync(9000)
   expect(view.get('[role="alert"]').text()).toBe(reason)
@@ -62,7 +130,7 @@ it.each([
 })
 
 it('draws once and ignores an in-flight success after expiry', async () => {
-  query.expires_at = new Date(Date.now() + 5000).toISOString()
+  seedSnapshot({ expiresAt: new Date(Date.now() + 5000).toISOString() })
   let finish!: (result: unknown) => void
   poll.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
   const view = mountView()

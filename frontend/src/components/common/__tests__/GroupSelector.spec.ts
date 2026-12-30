@@ -35,6 +35,22 @@ describe('GroupSelector simple-mode binding policy', () => {
     expect(wrapper.text()).toContain('Composite')
   })
 
+  it('selects the last matching ID only once and keeps the original selection after clearing search', async () => {
+    const wrapper = mountSelector([1])
+    const items = Array.from({ length: 8 }, (_, i) => ({ ...groups[0], id: i + 1, name: 'LongGroupName' + i }))
+    await wrapper.setProps({ groups: items })
+    const search = wrapper.get('input[type=text]')
+    await search.setValue('missing')
+    expect(wrapper.findAll('input[type=checkbox]')).toHaveLength(0)
+    await search.setValue('name7')
+    await wrapper.get('input[type=checkbox]').setValue(true)
+    expect(wrapper.emitted('update:modelValue')).toEqual([[[1, 8]]])
+    await wrapper.setProps({ modelValue: [1, 8] })
+    await search.setValue('')
+    expect(wrapper.findAll('input:checked').map(el => (el.element as HTMLInputElement).value)).toEqual(['1', '8'])
+    wrapper.unmount()
+  })
+
   it('cleans hidden historical composite IDs while preserving visible selections', () => {
     authState.isSimpleMode = true
     const wrapper = mountSelector([1, 2])

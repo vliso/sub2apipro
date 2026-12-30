@@ -1,7 +1,7 @@
 <template>
   <span
     class="inline-flex shrink-0 items-center justify-center"
-    :class="[sizeClass, iconColorClass]"
+    :class="sizeClass"
     aria-hidden="true"
   >
     <BrandSvg
@@ -32,32 +32,33 @@
 import { computed } from 'vue'
 import type { ModelVendorId } from '@/components/modelPlaza/catalogUtils'
 import BrandSvg from '@/components/icons/BrandSvg'
-import { BRAND_ICONS, BRAND_MONO_COLORS, type BrandIconId } from '@/components/icons/brandIcons'
+import type { BrandIconId } from '@/components/icons/brandIcons'
+import { customVendorMark, resolveModelBrand } from '@/utils/modelBrand'
 
 const props = withDefaults(
   defineProps<{
-    vendor: ModelVendorId
-    size?: 'xs' | 'sm' | 'md' | 'lg'
-    /** Use authentic 1:1 brand colors/gradients (set false inside solid inverted active pills) */
+    vendor?: ModelVendorId
+    model?: string
+    size?: 'xs' | 'sm' | 'list' | 'md' | 'lg' | 'detail'
+    /** Use the color variant where available. */
     branded?: boolean
   }>(),
   {
+    vendor: 'other',
     size: 'md',
     branded: true,
   },
 )
 
-const brandIconId = computed<BrandIconId | null>(() => {
-  if (props.vendor === 'other') return null
-  return props.vendor in BRAND_ICONS ? (props.vendor as BrandIconId) : null
-})
+// Vendor labels in the catalog refer to the parent, not the flagship product.
+const vendorMarks: Partial<Record<ModelVendorId, BrandIconId>> = {
+  doubao: 'bytedance', kimi: 'moonshot', hunyuan: 'tencent', wenxin: 'baidu', qwen: 'alibaba',
+}
 
-const iconColorClass = computed(() => {
-  if (!props.branded) return 'text-current'
-  if (brandIconId.value && BRAND_MONO_COLORS[brandIconId.value]) {
-    return BRAND_MONO_COLORS[brandIconId.value]
-  }
-  return 'text-gray-700 dark:text-dark-200'
+const brandIconId = computed<string | null>(() => {
+  if (props.model !== undefined) return resolveModelBrand(props.model)
+  if (props.vendor.startsWith('brand:')) return customVendorMark(props.vendor.slice(6))
+  return props.vendor === 'other' ? null : vendorMarks[props.vendor] ?? props.vendor
 })
 
 const sizeClass = computed(() => {
@@ -66,6 +67,10 @@ const sizeClass = computed(() => {
       return 'h-3.5 w-3.5'
     case 'sm':
       return 'h-4 w-4'
+    case 'list':
+      return 'h-[18px] w-[18px]'
+    case 'detail':
+      return 'h-[26px] w-[26px] sm:h-8 sm:w-8'
     case 'lg':
       return 'h-6 w-6'
     default:

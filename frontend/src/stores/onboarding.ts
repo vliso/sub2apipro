@@ -48,6 +48,18 @@ export const useOnboardingStore = defineStore('onboarding', () => {
     return driverInstance.value?.isActive?.() ?? false
   }
 
+  function destroyActiveTour(): void {
+    const current = driverInstance.value
+    driverInstance.value = null
+    if (current) {
+      try {
+        current.destroy()
+      } catch {
+        // Ignore teardown errors during logout or navigation cleanup.
+      }
+    }
+  }
+
   function replay(): void {
     if (replayCallback.value) {
       replayCallback.value()
@@ -81,6 +93,7 @@ export const useOnboardingStore = defineStore('onboarding', () => {
     setDriverInstance,
     getDriverInstance,
     isDriverActive,
+    destroyActiveTour,
     replay,
     nextStep,
     isCurrentStep

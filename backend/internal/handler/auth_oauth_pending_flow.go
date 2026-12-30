@@ -2033,6 +2033,29 @@ func (h *AuthHandler) ExchangePendingOAuthCompletion(c *gin.Context) {
 		}
 	}
 
+	if canIssueTokenPair && h.totpService != nil && h.settingSvc != nil &&
+		h.settingSvc.IsTotpEnabled(c.Request.Context()) && loginUser.TotpEnabled {
+		tempToken, err := h.totpService.CreateLoginSession(c.Request.Context(), loginUser.ID, loginUser.Email)
+		if err != nil {
+			clearCookies()
+			response.InternalError(c, "Failed to create 2FA session")
+			return
+		}
+		if _, err := svc.ConsumeBrowserSession(c.Request.Context(), sessionToken, browserSessionKey); err != nil {
+			clearCookies()
+			response.ErrorFrom(c, err)
+			return
+		}
+		clearCookies()
+		delete(payload, "access_token")
+		delete(payload, "refresh_token")
+		payload["requires_2fa"] = true
+		payload["temp_token"] = tempToken
+		payload["user_email_masked"] = service.MaskEmail(loginUser.Email)
+		response.Success(c, payload)
+		return
+	}
+
 	decision, err := h.ensurePendingOAuthAdoptionDecision(c, session.ID, decisionReq)
 	if err != nil {
 		response.ErrorFrom(c, err)

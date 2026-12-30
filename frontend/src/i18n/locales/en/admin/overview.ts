@@ -238,6 +238,7 @@ export default {
         downloadFailed: 'Download URL is empty',
         restore: 'Restore',
         restoreConfirm: 'Are you sure you want to restore from this backup? This will overwrite the current database!',
+        restoreUnverifiedConfirm: 'This legacy backup has no SHA-256 checksum and cannot be verified for integrity. Are you sure you want to proceed with restoring it anyway?',
         restorePasswordPrompt: 'Please enter your admin password to confirm the restore operation',
         restoreSuccess: 'Database restored successfully',
         deleteConfirm: 'Are you sure you want to delete this backup?',

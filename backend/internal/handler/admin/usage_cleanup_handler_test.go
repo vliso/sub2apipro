@@ -346,7 +346,7 @@ func TestUsageHandlerCreateCleanupTaskSuccess(t *testing.T) {
 	require.Equal(t, "gpt-4", *created.Filters.Model)
 
 	start := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
-	end := time.Date(2024, 1, 2, 0, 0, 0, 0, time.UTC).Add(24*time.Hour - time.Nanosecond)
+	end := time.Date(2024, 1, 3, 0, 0, 0, 0, time.UTC).Add(-time.Microsecond)
 	require.True(t, created.Filters.StartTime.Equal(start))
 	require.True(t, created.Filters.EndTime.Equal(end))
 }
@@ -460,4 +460,31 @@ func TestUsageHandlerCancelCleanupTaskSuccess(t *testing.T) {
 	router.ServeHTTP(rec, req)
 
 	require.Equal(t, http.StatusOK, rec.Code)
+}
+
+func TestUsageHandlerCleanupUsesCalendarDays(t *testing.T) {
+	loc, err := time.LoadLocation("America/New_York")
+	require.NoError(t, err)
+	for _, date := range []string{"2026-03-07", "2026-03-08", "2026-11-01"} {
+		t.Run(date, func(t *testing.T) {
+			repo := &cleanupRepoStub{}
+			cfg := &config.Config{UsageCleanup: config.UsageCleanupConfig{Enabled: true, MaxRangeDays: 1}}
+			router := setupCleanupRouter(service.NewUsageCleanupService(repo, nil, nil, cfg), 99)
+			body, err := json.Marshal(map[string]string{"start_date": date, "end_date": date, "timezone": loc.String()})
+			require.NoError(t, err)
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/usage/cleanup-tasks", bytes.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			recorder := httptest.NewRecorder()
+			router.ServeHTTP(recorder, req)
+			require.Equal(t, http.StatusOK, recorder.Code)
+			repo.mu.Lock()
+			defer repo.mu.Unlock()
+			require.Len(t, repo.created, 1)
+			filters := repo.created[0].Filters
+			start, err := time.ParseInLocation(time.DateOnly, date, loc)
+			require.NoError(t, err)
+			require.True(t, start.Equal(filters.StartTime))
+			require.True(t, start.AddDate(0, 0, 1).Equal(filters.EndTime.Add(time.Microsecond)))
+		})
+	}
 }

@@ -40,7 +40,9 @@ import AppLayout from '@/components/layout/AppLayout.vue'
 import { usePaymentStore } from '@/stores/payment'
 import { paymentAPI } from '@/api/payment'
 import { isPaymentConfirmed, paymentTerminalErrors } from '@/components/payment/orderStatus'
+import { safeReadPaymentRecoverySnapshot } from '@/components/payment/paymentFlow'
 import { extractI18nErrorMessage } from '@/utils/apiError'
+import { sanitizeUrl } from '@/utils/url'
 import { useAppStore } from '@/stores'
 import { isBuiltInAlipayMethod, isBuiltInWxpayMethod } from '@/components/payment/providerConfig'
 import QRCode from 'qrcode'
@@ -196,26 +198,52 @@ function cleanup() {
 }
 
 onMounted(() => {
-  const id = Number(route.query.order_id)
-  const raw = route.query.expires_at
-  deadline = raw == null || raw === ''
-    ? Date.now() + 30 * 60_000
-    : typeof raw === 'string' ? Date.parse(raw) : NaN
-  if (!Number.isSafeInteger(id) || id <= 0 || !Number.isFinite(deadline)) {
+  const rawOrderId = Array.isArray(route.query.order_id) ? route.query.order_id[0] : route.query.order_id
+  const id = Number(rawOrderId)
+  if (!Number.isSafeInteger(id) || id <= 0) {
     stopWithError('payment.qr.invalidLink')
     return
   }
+
+  // Never trust qr / pay_url / expires_at / payment_type from route.query:
+  // only restore payment payload written to same-origin storage when our checkout created this order.
+  const rawResumeToken = Array.isArray(route.query.resume_token) ? route.query.resume_token[0] : route.query.resume_token
+  const resumeToken = typeof rawResumeToken === 'string' && rawResumeToken.trim() ? rawResumeToken.trim() : undefined
+  const snapshot = safeReadPaymentRecoverySnapshot({ resumeToken, allowExpired: true })
+  if (!snapshot || snapshot.orderId !== id) {
+    stopWithError('payment.qr.invalidLink')
+    return
+  }
+
+  const rawExpiresAt = snapshot.expiresAt.trim()
+  deadline = rawExpiresAt === ''
+    ? Date.now() + 30 * 60_000
+    : Date.parse(rawExpiresAt)
+  if (!Number.isFinite(deadline)) {
+    stopWithError('payment.qr.invalidLink')
+    return
+  }
+
+  const safeQrCode = snapshot.qrCode.trim()
+  const safePayUrl = snapshot.payUrl ? sanitizeUrl(snapshot.payUrl) : ''
+  if (!safeQrCode && !safePayUrl) {
+    stopWithError('payment.qr.invalidLink')
+    return
+  }
+
   if (!updateCountdown()) return
   orderId.value = id
-  qrUrl.value = String(route.query.qr || '')
-  payUrl.value = String(route.query.pay_url || '')
-  paymentType.value = String(route.query.payment_type || '')
+  qrUrl.value = safeQrCode
+  payUrl.value = safePayUrl
+  paymentType.value = snapshot.paymentType
 
   countdownTimer = setInterval(updateCountdown, 1000)
   pollTimer = setInterval(pollStatus, 3000)
-  void renderQR().catch(() => {
-    if (pollTimer !== null) stopWithError('payment.qr.renderFailed')
-  })
+  if (qrUrl.value) {
+    void renderQR().catch(() => {
+      if (pollTimer !== null) stopWithError('payment.qr.renderFailed')
+    })
+  }
 })
 
 onUnmounted(() => cleanup())

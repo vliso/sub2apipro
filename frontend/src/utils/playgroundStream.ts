@@ -7,10 +7,15 @@ type CompletionChunk = {
   usage?: { total_tokens?: number }
 }
 
+function streamError(value: unknown): Error {
+  const message = typeof value === 'string' ? value.trim().slice(0, 240) : ''
+  return new Error(message || 'Stream error')
+}
+
 export function throwResponseError(chunk: CompletionChunk): void {
   if (chunk?.error) {
     const error = chunk.error
-    throw new Error(typeof error === 'string' ? error : error.message || error.type || 'Request failed')
+    throw streamError(typeof error === 'string' ? error : error.message || error.type || 'Request failed')
   }
 }
 
@@ -30,18 +35,23 @@ export async function consumeSSE(body: ReadableStream<Uint8Array>, onChunk: (chu
     data = []
     eventName = ''
     eventSize = 0
+    if (currentEvent === 'error' && !payload.trim()) throw streamError('')
     if (!payload) return
-    if (payload.trim() === '[DONE]') { finished = true; return }
+    if (currentEvent !== 'error' && payload.trim() === '[DONE]') { finished = true; return }
     let chunk: CompletionChunk
     try {
       chunk = JSON.parse(payload)
     } catch {
       if (currentEvent === 'error') {
-        throw new Error(payload.trim().slice(0, 240) || 'Stream error')
+        throw streamError(payload)
       }
       return // Ignore non-JSON keepalives.
     }
     throwResponseError(chunk)
+    if (currentEvent === 'error') {
+      const raw: unknown = chunk
+      throw streamError(raw && typeof raw === 'object' && 'message' in raw ? raw.message : raw)
+    }
     onChunk(chunk)
   }
   const line = (value: string) => {

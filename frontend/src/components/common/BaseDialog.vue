@@ -10,33 +10,34 @@
         aria-modal="true"
         @click.self="handleClose"
       >
-        <!-- Modal panel -->
-        <div ref="dialogRef" :class="['modal-content', widthClasses]" @click.stop>
-          <!-- Header -->
-          <div class="modal-header">
-            <slot name="header" :title-id="dialogId">
-              <h3 :id="dialogId" class="modal-title">
-                {{ title }}
-              </h3>
-            </slot>
-            <button
-              v-if="showCloseButton"
-              @click="emit('close')"
-              class="-mr-2 rounded-xl p-2 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/30 focus-visible:ring-offset-2 dark:text-dark-500 dark:hover:bg-dark-700 dark:hover:text-dark-300 dark:focus-visible:ring-offset-dark-900"
-              aria-label="Close modal"
-            >
-              <Icon name="x" size="md" />
-            </button>
-          </div>
+        <div ref="viewportRef" class="dialog-viewport">
+          <div ref="dialogRef" tabindex="-1" :class="['modal-content', widthClasses]" @click.stop>
+            <!-- Header -->
+            <div class="modal-header">
+              <slot name="header" :title-id="dialogId">
+                <h3 :id="dialogId" class="modal-title">
+                  {{ title }}
+                </h3>
+              </slot>
+              <button
+                v-if="showCloseButton"
+                @click="emit('close')"
+                class="-mr-2 rounded-xl p-2 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500/30 focus-visible:ring-offset-2 dark:text-dark-500 dark:hover:bg-dark-700 dark:hover:text-dark-300 dark:focus-visible:ring-offset-dark-900"
+                aria-label="Close modal"
+              >
+                <Icon name="x" size="md" />
+              </button>
+            </div>
 
-          <!-- Body -->
-          <div ref="modalBodyRef" class="modal-body">
-            <slot></slot>
-          </div>
+            <!-- Body -->
+            <div ref="modalBodyRef" class="modal-body">
+              <slot></slot>
+            </div>
 
-          <!-- Footer -->
-          <div v-if="$slots.footer" class="modal-footer">
-            <slot name="footer"></slot>
+            <!-- Footer -->
+            <div v-if="$slots.footer" class="modal-footer">
+              <slot name="footer"></slot>
+            </div>
           </div>
         </div>
       </div>
@@ -46,18 +47,21 @@
 
 <script lang="ts">
 let dialogIdCounter = 0
-const openDialogs = new Set<string>()
 </script>
 
 <script setup lang="ts">
-import { computed, watch, onMounted, onUnmounted, ref, nextTick } from 'vue'
+import { computed, watch, onBeforeUnmount, ref, nextTick } from 'vue'
+import { getTopDialogElement, registerDialog, isTopDialog } from '@/utils/dialogStack'
 import Icon from '@/components/icons/Icon.vue'
+import { useDialogViewport } from '@/composables/useDialogViewport'
 
 // 生成唯一ID以避免多个对话框时ID冲突
 const dialogId = `modal-title-${++dialogIdCounter}`
 
 // 焦点管理
 const dialogRef = ref<HTMLElement | null>(null)
+const viewportRef = ref<HTMLElement | null>(null)
+useDialogViewport(viewportRef, dialogRef)
 const modalBodyRef = ref<HTMLElement | null>(null)
 let previousActiveElement: HTMLElement | null = null
 
@@ -112,58 +116,47 @@ const handleClose = () => {
   }
 }
 
-const handleEscape = (event: KeyboardEvent) => {
-  if (props.show && props.closeOnEscape && event.key === 'Escape' && [...openDialogs].pop() === dialogId) {
-    emit('close')
+let release: (() => void) | undefined
+
+function closeLayer() {
+  if (!release) return
+  const restore = isTopDialog(dialogRef.value)
+  release()
+  release = undefined
+  if (restore) {
+    if (previousActiveElement?.isConnected && !previousActiveElement.closest('[inert]')) {
+      previousActiveElement.focus({ preventScroll: true })
+    } else {
+      getTopDialogElement()?.focus({ preventScroll: true })
+    }
   }
+  previousActiveElement = null
 }
 
-const updateScrollLock = (isOpen: boolean) => {
-  if (isOpen) openDialogs.add(dialogId)
-  else openDialogs.delete(dialogId)
-  document.body.classList.toggle('modal-open', openDialogs.size > 0)
-}
-
-// Prevent body scroll when modal is open and manage focus
 watch(
   () => props.show,
-  async (isOpen) => {
-    if (isOpen) {
-      // 保存当前焦点元素
-      previousActiveElement = document.activeElement as HTMLElement
-      // 使用CSS类而不是直接操作style,更易于管理多个对话框
-      updateScrollLock(true)
-
-      // 等待DOM更新后设置焦点到对话框
-      await nextTick()
-      if (modalBodyRef.value) {
-        modalBodyRef.value.scrollTop = 0
+  async (open) => {
+    if (!open) return closeLayer()
+    previousActiveElement = document.activeElement as HTMLElement | null
+    const unregister = registerDialog({
+      element: () => dialogRef.value,
+      zIndex: props.zIndex,
+      trapFocus: true,
+      onEscape: () => {
+        if (props.closeOnEscape) emit('close')
       }
-      if (dialogRef.value) {
-        const firstFocusable = dialogRef.value.querySelector<HTMLElement>(
-          'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
-        )
-        firstFocusable?.focus()
-      }
-    } else {
-      updateScrollLock(false)
-      // 恢复之前的焦点
-      if (previousActiveElement && typeof previousActiveElement.focus === 'function') {
-        previousActiveElement.focus()
-      }
-      previousActiveElement = null
-    }
+    })
+    release = unregister
+    await nextTick()
+    if (release !== unregister || !isTopDialog(dialogRef.value)) return
+    if (modalBodyRef.value) modalBodyRef.value.scrollTop = 0
+    const focusTarget = dialogRef.value?.querySelector<HTMLElement>(
+      'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'
+    ) ?? dialogRef.value
+    focusTarget?.focus({ preventScroll: true })
   },
   { immediate: true }
 )
 
-onMounted(() => {
-  document.addEventListener('keydown', handleEscape)
-})
-
-onUnmounted(() => {
-  document.removeEventListener('keydown', handleEscape)
-  // 确保组件卸载时移除滚动锁定
-  updateScrollLock(false)
-})
+onBeforeUnmount(closeLayer)
 </script>

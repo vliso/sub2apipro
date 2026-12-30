@@ -260,6 +260,17 @@ func (h *UserHandler) BindAuthIdentity(c *gin.Context) {
 		return
 	}
 
+	target, err := h.adminService.GetUser(c.Request.Context(), userID)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	if target.Role == service.RoleAdmin {
+		if !middleware.EnforceStepUp(c, h.totpService, h.userService, h.settingService) {
+			return
+		}
+	}
+
 	input := service.AdminBindAuthIdentityInput{
 		ProviderType:    req.ProviderType,
 		ProviderKey:     req.ProviderKey,
@@ -343,15 +354,21 @@ func (h *UserHandler) Update(c *gin.Context) {
 		return
 	}
 
-	// 把普通用户提升为管理员属权限敏感操作：需最近完成 step-up 2FA 验证。
-	// 目标已是管理员时（前端编辑表单总是携带 role）不触发，避免日常编辑被打断。
-	if req.Role == service.RoleAdmin {
+	// 提升为管理员、或修改既有管理员的密码/邮箱/角色均属权限敏感操作，需最近完成 step-up 2FA 验证。
+	// 目标已是管理员且未修改凭证或角色时（前端表单常透传 role/email 原值）不触发，避免打断日常编辑。
+	var targetBeforeUpdate *service.User
+	if req.Role == service.RoleAdmin || req.Role == service.RoleUser || req.Password != "" || req.Email != "" {
 		target, err := h.adminService.GetUser(c.Request.Context(), userID)
 		if err != nil {
 			response.ErrorFrom(c, err)
 			return
 		}
-		if target.Role != service.RoleAdmin {
+		targetBeforeUpdate = target
+		promotingToAdmin := target.Role != service.RoleAdmin && req.Role == service.RoleAdmin
+		mutatingExistingAdmin := target.Role == service.RoleAdmin && (req.Password != "" ||
+			(req.Email != "" && !strings.EqualFold(strings.TrimSpace(req.Email), strings.TrimSpace(target.Email))) ||
+			req.Role == service.RoleUser)
+		if promotingToAdmin || mutatingExistingAdmin {
 			if !middleware.EnforceStepUp(c, h.totpService, h.userService, h.settingService) {
 				return
 			}
@@ -377,6 +394,13 @@ func (h *UserHandler) Update(c *gin.Context) {
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
+	}
+	if h.totpService != nil {
+		emailChanged := targetBeforeUpdate != nil && req.Email != "" && !strings.EqualFold(strings.TrimSpace(req.Email), strings.TrimSpace(targetBeforeUpdate.Email))
+		roleChanged := targetBeforeUpdate != nil && req.Role != "" && req.Role != targetBeforeUpdate.Role
+		if req.Password != "" || emailChanged || roleChanged || (req.Status != "" && req.Status != service.StatusActive) {
+			h.totpService.RevokeStepUpGrants(c.Request.Context(), userID)
+		}
 	}
 
 	response.Success(c, dto.UserFromServiceAdmin(user))

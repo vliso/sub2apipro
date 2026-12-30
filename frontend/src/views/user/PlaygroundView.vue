@@ -1,14 +1,15 @@
 <template>
   <AppLayout hide-page-header full-bleed>
     <div
-      class="flex min-h-0 flex-1 flex-col bg-[var(--vsve-kumo-canvas)]"
+      ref="chatRoot"
+      class="playground-shell flex min-h-0 flex-1 flex-col bg-[var(--vsve-kumo-canvas)]"
       @pointerdown.capture="session.recordActivity"
       @keydown.capture="session.recordActivity"
       @input.capture="session.recordActivity"
     >
       <!-- Top Header Bar -->
       <div
-        class="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] px-4 py-3 sm:px-6"
+        class="playground-heading flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] px-4 py-3 sm:px-6"
       >
         <div class="min-w-0">
           <h1 class="text-base font-semibold tracking-tight text-gray-950 dark:text-white">
@@ -30,7 +31,7 @@
 
       <!-- Secondary Toolbar: Model Picker + API Key + Panel Toggles -->
       <div
-        class="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-b border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)]/65 px-4 py-2 sm:px-6"
+        class="playground-tools flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-b border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)]/65 px-4 py-2 sm:px-6"
       >
         <div class="flex flex-wrap items-center gap-2">
           <!-- Model Selector Pill -->
@@ -38,10 +39,13 @@
             type="button"
             class="inline-flex h-8 items-center gap-2 rounded-lg border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] px-2.5 text-xs font-medium text-gray-900 shadow-2xs transition-colors hover:border-gray-400 disabled:cursor-not-allowed disabled:opacity-50 dark:text-white dark:hover:border-dark-500"
             :disabled="modelPickerDisabled"
+            ref="modelPickerRef"
+            aria-haspopup="dialog"
+            :aria-expanded="modelModalOpen"
             data-test="playground-model-picker"
             @click="openModelModal"
           >
-            <ModelVendorIcon :vendor="currentVendor" size="xs" />
+            <ModelVendorIcon :vendor="currentVendor" :model="selectedModelName" size="sm" />
             <span class="max-w-[200px] truncate font-mono text-xs font-semibold">
               {{ selectedModelName || t('playground.selectModel') }}
             </span>
@@ -150,18 +154,18 @@
       </div>
 
       <!-- Body Split: Main Chat Canvas + Right Adaptive Parameters Panel -->
-      <div class="relative flex min-h-0 flex-1 overflow-hidden">
+      <div class="playground-body relative flex min-h-0 flex-1 overflow-hidden">
         <!-- Main Chat Column -->
         <div class="flex min-w-0 flex-1 flex-col overflow-hidden">
           <!-- Collapsible System Prompt Box -->
           <Transition name="vsve-collapse">
             <div
               v-if="showSystemPrompt"
-              class="shrink-0 border-b border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] px-4 py-3 sm:px-6"
+              class="playground-prompt shrink-0 border-b border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] px-4 py-3 sm:px-6"
             >
               <div class="mx-auto max-w-3xl">
                 <div class="mb-1.5 flex items-center justify-between">
-                  <label class="text-[11px] font-semibold uppercase tracking-wider text-gray-500 dark:text-dark-400">
+                  <label for="playground-system-prompt" class="text-[11px] font-semibold uppercase tracking-wider text-gray-500 dark:text-dark-400">
                     {{ t('playground.systemPrompt') }}
                   </label>
                   <button
@@ -174,6 +178,7 @@
                   </button>
                 </div>
                 <textarea
+                  id="playground-system-prompt"
                   v-model="systemPrompt"
                   rows="2"
                   class="w-full resize-none rounded-lg border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)] px-3 py-2 text-xs text-gray-900 placeholder-gray-400 focus:border-gray-900 focus:outline-none dark:text-white dark:focus:border-white"
@@ -186,7 +191,7 @@
           <!-- Messages Viewport -->
           <div
             ref="messagesContainerRef"
-            class="flex-1 overflow-y-auto px-4 py-6 sm:px-6"
+            class="playground-messages min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6"
             @scroll="handleMessagesScroll"
           >
             <!-- Empty Hero State -->
@@ -196,13 +201,12 @@
             >
               <div class="my-auto flex w-full flex-col items-center">
                 <div
-                  class="flex h-14 w-14 items-center justify-center rounded-2xl border shadow-xs"
-                  :class="currentVendorWellClass"
+                  class="flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)] sm:h-12 sm:w-12"
                 >
-                  <ModelVendorIcon :vendor="currentVendor" size="lg" />
+                  <ModelVendorIcon :vendor="currentVendor" :model="selectedModelName" size="detail" />
                 </div>
 
-                <h2 class="mt-4 text-lg font-semibold tracking-tight text-gray-950 dark:text-white sm:text-2xl">
+                <h2 class="mt-4 max-w-full text-lg font-semibold tracking-tight text-gray-950 [overflow-wrap:anywhere] dark:text-white sm:text-2xl">
                   {{ t('playground.emptyHeading', { model: selectedModelName || 'VSVE AI' }) }}
                 </h2>
                 <p class="mt-1.5 text-xs text-gray-500 dark:text-dark-400">
@@ -234,14 +238,13 @@
               >
                 <div
                   v-if="msg.role === 'assistant'"
-                  class="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border"
-                  :class="getVendorWellClass(msg.vendor || currentVendor)"
+                  class="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)]"
                 >
-                  <ModelVendorIcon :vendor="msg.vendor || currentVendor" size="sm" />
+                  <ModelVendorIcon :model="msg.model || ''" size="list" />
                 </div>
 
                 <div
-                  class="max-w-[85%] rounded-2xl px-4 py-3 text-sm leading-relaxed"
+                  class="min-w-0 max-w-[85%] rounded-2xl px-4 py-3 text-sm leading-relaxed"
                   :class="
                     msg.role === 'user'
                       ? 'bg-gray-950 text-white dark:bg-white dark:text-gray-950'
@@ -315,8 +318,8 @@
                     v-if="msg.role === 'assistant' && !msg.streaming"
                     class="mt-2.5 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--vsve-kumo-hairline)] pt-2 text-[11px] text-gray-400 dark:text-dark-400"
                   >
-                    <div class="vsve-mono-num flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono">
-                      <span v-if="msg.model">{{ msg.model }}</span>
+                    <div class="vsve-mono-num flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 font-mono">
+                      <span v-if="msg.model" class="min-w-0 [overflow-wrap:anywhere]">{{ msg.model }}</span>
                       <span v-if="msg.ttftMs != null">{{ t('playground.ttftShort') }} {{ msg.ttftMs }}ms</span>
                       <span v-if="msg.latencyMs != null">{{ (msg.latencyMs / 1000).toFixed(2) }}s</span>
                       <span v-if="msg.totalTokens != null">{{ msg.totalTokens }} tokens</span>
@@ -348,7 +351,7 @@
           </div>
 
           <!-- Bottom Composer -->
-          <div class="shrink-0 border-t border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] px-4 py-3 sm:px-6">
+          <div class="playground-composer shrink-0 border-t border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] px-4 py-3 sm:px-6">
             <div class="mx-auto max-w-3xl">
               <div
                 class="flex items-end gap-2 rounded-2xl border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)]/60 p-2 transition-colors focus-within:border-gray-950 dark:focus-within:border-white"
@@ -359,7 +362,7 @@
                   rows="2"
                   class="max-h-40 min-h-[44px] flex-1 resize-none bg-transparent px-2.5 py-1.5 text-sm text-gray-900 placeholder-gray-400 focus:outline-none dark:text-white dark:placeholder-dark-500"
                   :placeholder="t('playground.inputPlaceholder')"
-                  @keydown.enter.exact.prevent="handleSend"
+                  @keydown.enter.exact="onComposerEnter"
                 />
 
                 <button
@@ -422,10 +425,9 @@
               <div class="rounded-xl border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)] p-3">
                 <div class="flex items-center gap-2.5">
                   <div
-                    class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border"
-                    :class="currentVendorWellClass"
+                    class="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)]"
                   >
-                    <ModelVendorIcon :vendor="currentVendor" size="sm" />
+                    <ModelVendorIcon :vendor="currentVendor" :model="selectedModelName" size="list" />
                   </div>
                   <div class="min-w-0">
                     <div class="truncate font-mono font-semibold text-gray-900 dark:text-white">
@@ -568,28 +570,28 @@
       <Transition name="modal">
         <div
           v-if="modelModalOpen"
-          class="fixed inset-0 z-[95] flex items-start justify-center bg-black/40 px-4 pt-20 backdrop-blur-[6px]"
+          class="fixed inset-0 z-[95] bg-black/40 backdrop-blur-[6px]"
           role="dialog"
           aria-modal="true"
+          :aria-label="t('playground.selectModel')"
           @pointerdown.capture="session.recordActivity"
           @keydown.capture="session.recordActivity"
           @click="session.recordActivity"
           @input.capture="session.recordActivity"
           @click.self="modelModalOpen = false"
         >
-          <div
-            class="modal-content flex max-h-[70vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] shadow-2xl"
-          >
+          <div ref="modelViewportRef" class="dialog-viewport">
+          <div ref="modelPanelRef" tabindex="-1" class="modal-content max-w-xl rounded-2xl border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] outline-none">
             <!-- Command Search Bar -->
-            <div class="flex items-center gap-2.5 border-b border-[var(--vsve-kumo-hairline)] px-4 py-3">
+            <div class="modal-header gap-2.5 border-[var(--vsve-kumo-hairline)] px-4 py-3">
               <Icon name="search" size="sm" class="text-gray-400" />
               <input
                 ref="modelSearchInputRef"
                 v-model="modelSearch"
                 type="text"
-                class="flex-1 bg-transparent text-sm text-gray-900 placeholder-gray-400 focus:outline-none dark:text-white"
+                class="min-w-0 flex-1 bg-transparent text-sm text-gray-900 placeholder-gray-400 focus:outline-none dark:text-white"
                 :placeholder="t('playground.searchModelPlaceholder')"
-                @keydown.escape="modelModalOpen = false"
+                :aria-label="t('playground.searchModelPlaceholder')"
               />
               <span class="vsve-mono-num font-mono text-[11px] text-gray-400">
                 {{ filteredModelsCount }} / {{ availableModels.length }}
@@ -597,14 +599,14 @@
             </div>
 
             <!-- Grouped Model List -->
-            <div class="flex-1 overflow-y-auto p-2">
+            <div class="modal-body p-2 sm:px-2">
               <div v-if="groupedModalModels.length === 0" class="space-y-3 py-10 text-center text-xs text-gray-400">
                 <p>{{ t('modelPlaza.noSearchResult') }}</p>
                 <button
                   v-if="modelSearch.trim()"
                   type="button"
                   data-test="playground-use-custom-model"
-                  class="inline-flex items-center gap-1.5 rounded-lg border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)] px-3 py-1.5 font-mono text-xs font-medium text-gray-900 transition-colors hover:border-gray-400 dark:text-white"
+                  class="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)] px-3 py-1.5 font-mono text-xs font-medium text-gray-900 transition-colors [overflow-wrap:anywhere] hover:border-gray-400 dark:text-white"
                   @click="chooseModel(modelSearch.trim(), true)"
                 >
                   {{ t('playground.useCustomModel', { model: modelSearch.trim() }) }}
@@ -618,17 +620,18 @@
                   v-for="m in group.models"
                   :key="m.name"
                   type="button"
-                  class="flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left text-xs transition-colors"
+                  :aria-pressed="selectedModelName === m.name"
+                  class="flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left text-xs transition-colors [@media(pointer:coarse)]:min-h-11"
                   :class="
                     selectedModelName === m.name
-                      ? 'bg-gray-950 text-white dark:bg-white dark:text-gray-950'
+                      ? 'bg-[var(--vsve-kumo-recessed)] text-gray-950 ring-1 ring-inset ring-gray-950 dark:text-white dark:ring-white'
                       : 'text-gray-800 hover:bg-[var(--vsve-kumo-elevated)] dark:text-dark-200'
                   "
                   @click="chooseModel(m.name)"
                 >
                   <span class="flex min-w-0 items-center gap-2.5">
-                    <ModelVendorIcon :vendor="m.vendor" size="sm" :branded="selectedModelName !== m.name" />
-                    <span class="truncate font-mono font-medium">{{ m.name }}</span>
+                    <ModelVendorIcon :vendor="m.vendor" :model="m.name" size="sm" />
+                    <span class="min-w-0 font-mono font-medium [overflow-wrap:anywhere]">{{ m.name }}</span>
                   </span>
                   <span
                     v-if="m.effectiveRate != null"
@@ -643,13 +646,14 @@
 
             <!-- Footer Hints -->
             <div
-              class="flex items-center justify-between border-t border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)] px-4 py-2 text-[11px] text-gray-400"
+              class="modal-footer justify-between border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)] px-4 py-2 text-[11px] text-gray-400"
             >
               <span>{{ t('playground.modalHint') }}</span>
               <kbd class="rounded border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] px-1.5 py-0.5 font-mono text-[10px]">
                 ESC
               </kbd>
             </div>
+          </div>
           </div>
         </div>
       </Transition>
@@ -667,7 +671,11 @@
           @keydown.capture="session.recordActivity"
           @click.self="lightboxImage = null"
         >
-          <div class="modal-content relative flex max-h-[90vh] max-w-[92vw] flex-col items-center gap-3">
+          <div
+            ref="lightboxPanelRef"
+            tabindex="-1"
+            class="modal-content relative flex max-h-[90vh] max-w-[92vw] flex-col items-center gap-3 outline-none"
+          >
             <img
               :src="lightboxImage"
               alt="Preview"
@@ -710,6 +718,8 @@ import PlaygroundMarkdown from '@/components/playground/PlaygroundMarkdown.vue'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import Icon from '@/components/icons/Icon.vue'
 import ModelVendorIcon from '@/components/icons/ModelVendorIcon.vue'
+import { useDialogViewport } from '@/composables/useDialogViewport'
+import { isTopDialog, registerDialog } from '@/utils/dialogStack'
 import { keysAPI } from '@/api'
 import { buildGatewayUrl } from '@/api/url'
 import { getModelPlaza } from '@/api/modelPlaza'
@@ -719,7 +729,6 @@ import {
   detectVendor,
   formatRateMultiplier,
   getVendorLabel,
-  getVendorWellClass,
   type AggregatedModelItem,
   type ModelVendorId,
 } from '@/components/modelPlaza/catalogUtils'
@@ -763,6 +772,25 @@ const modelsLoading = ref(false)
 const activeKeys = ref<ApiKey[]>([])
 
 const modelModalOpen = ref(false)
+const modelPickerRef = ref<HTMLButtonElement | null>(null)
+const modelViewportRef = ref<HTMLElement | null>(null)
+const modelPanelRef = ref<HTMLElement | null>(null)
+useDialogViewport(modelViewportRef, modelPanelRef)
+watch([modelModalOpen, modelPanelRef], ([open, panel], _, onCleanup) => {
+  if (!open || !panel) return
+  const unregister = registerDialog({
+    element: () => panel,
+    zIndex: 95,
+    trapFocus: true,
+    inertApp: true,
+    onEscape: () => { modelModalOpen.value = false },
+  })
+  onCleanup(() => {
+    const restore = isTopDialog(panel)
+    unregister()
+    if (restore) modelPickerRef.value?.focus({ preventScroll: true })
+  })
+}, { flush: 'post' })
 const keyDropdownOpen = ref(false)
 const keyDropdownRef = ref<HTMLElement | null>(null)
 const modelSearch = ref('')
@@ -771,6 +799,25 @@ const messagesContainerRef = ref<HTMLElement | null>(null)
 const composerRef = ref<HTMLTextAreaElement | null>(null)
 const copiedMsgId = ref<string | null>(null)
 const lightboxImage = ref<string | null>(null)
+const lightboxPanelRef = ref<HTMLElement | null>(null)
+
+watch([lightboxImage, lightboxPanelRef], ([img, panel], _, onCleanup) => {
+  if (!img || !panel) return
+  const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  const unregister = registerDialog({
+    element: () => panel,
+    zIndex: 105,
+    trapFocus: true,
+    inertApp: true,
+    onEscape: () => { lightboxImage.value = null },
+  })
+  panel.focus({ preventScroll: true })
+  onCleanup(() => {
+    const restore = isTopDialog(panel)
+    unregister()
+    if (restore && previous?.isConnected) previous.focus({ preventScroll: true })
+  })
+}, { flush: 'post' })
 
 let modelsAbortController: AbortController | null = null
 let copyResetTimer: ReturnType<typeof setTimeout> | null = null
@@ -864,7 +911,6 @@ const currentVendor = computed<ModelVendorId>(() => {
   }
   return 'other'
 })
-const currentVendorWellClass = computed(() => getVendorWellClass(currentVendor.value))
 
 const selectedApiKeyLabel = computed(() => {
   const k = selectedApiKey.value
@@ -1237,6 +1283,12 @@ async function copyMessage(id: string, text: string) {
   }
 }
 
+function onComposerEnter(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  if (!event.repeat) void handleSend()
+}
+
 async function handleSend() {
   if (session.checkIdleExpiry() || !canSend.value || !selectedApiKey.value) return
 
@@ -1283,8 +1335,41 @@ async function handleRegenerateLast() {
   })
 }
 
+const chatRoot = ref<HTMLElement | null>(null)
+let viewportFrame: number | undefined
+let observedMessages: ResizeObserver | undefined
+
+function syncViewport() {
+  viewportFrame = undefined
+  const el = chatRoot.value
+  if (!el) return
+  const viewport = window.visualViewport
+  if (!viewport || viewport.height <= 0 || viewport.scale > 1) {
+    el.style.removeProperty('max-height')
+    return
+  }
+  // Mobile keyboards can shrink only the visual viewport. Leave the normal
+  // flex height in control when the keyboard closes, including split screens.
+  const available = Math.max(0, viewport.offsetTop + viewport.height - el.getBoundingClientRect().top)
+  el.style.maxHeight = available + 'px'
+}
+
+function scheduleViewport() {
+  if (viewportFrame === undefined) viewportFrame = requestAnimationFrame(syncViewport)
+}
+
 let disposed = false
 onMounted(async () => {
+  syncViewport()
+  window.visualViewport?.addEventListener('resize', scheduleViewport)
+  window.visualViewport?.addEventListener('scroll', scheduleViewport)
+  window.addEventListener('resize', scheduleViewport)
+  if (typeof ResizeObserver !== 'undefined' && messagesContainerRef.value) {
+    observedMessages = new ResizeObserver(() => {
+      if (!disposed && messages.value.length > 0) scrollToBottom()
+    })
+    observedMessages.observe(messagesContainerRef.value)
+  }
   document.addEventListener('click', handleDocumentClick)
   document.addEventListener('visibilitychange', session.checkIdleExpiry)
   window.addEventListener('pageshow', session.checkIdleExpiry)
@@ -1325,6 +1410,11 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   disposed = true
+  observedMessages?.disconnect()
+  if (viewportFrame !== undefined) cancelAnimationFrame(viewportFrame)
+  window.visualViewport?.removeEventListener('resize', scheduleViewport)
+  window.visualViewport?.removeEventListener('scroll', scheduleViewport)
+  window.removeEventListener('resize', scheduleViewport)
   // Intentionally do NOT abort active generation here so switching pages
   // keeps in-flight SSE streams running in background.
   if (scrollFrame !== null) cancelAnimationFrame(scrollFrame)
@@ -1342,6 +1432,66 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.playground-shell {
+  container: chat / size;
+  overflow-y: auto;
+}
+
+/* The available height excludes app navigation and the onscreen keyboard. */
+@container chat (max-height: 430px) {
+  .playground-heading {
+    padding-block: 2px;
+    gap: 4px;
+  }
+  .playground-heading p,
+  .playground-composer p {
+    display: none;
+  }
+  .playground-tools {
+    padding-block: 3px;
+    gap: 4px;
+  }
+  .playground-body {
+    /* If even these controls don't fit, scroll the containing shell. */
+    min-height: 158px;
+  }
+  .playground-prompt {
+    max-height: 56px;
+    overflow-y: auto;
+    padding-block: 3px;
+  }
+  .playground-prompt > div {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .playground-prompt > div > div {
+    flex: none;
+    flex-direction: column;
+    margin-bottom: 0;
+  }
+  .playground-prompt textarea {
+    min-width: 0;
+    height: 48px;
+    padding-block: 4px;
+  }
+  .playground-messages {
+    padding-block: 4px;
+  }
+  .playground-composer {
+    padding-block: 4px;
+  }
+  .playground-composer textarea {
+    height: 44px;
+    min-width: 0;
+  }
+}
+@container chat (max-height: 280px) {
+  .playground-heading {
+    display: none;
+  }
+}
+
 .playground-prose :deep(pre) {
   margin: 0.75rem 0;
   overflow-x: auto;

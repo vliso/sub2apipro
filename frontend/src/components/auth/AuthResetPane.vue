@@ -46,7 +46,6 @@
           v-model="email"
           type="email"
           required
-          autofocus
           autocomplete="email"
           :disabled="isLoading || !settingsLoaded"
           class="input h-10 text-sm"

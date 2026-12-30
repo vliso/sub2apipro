@@ -830,3 +830,31 @@ func TestHasUserPlatformQuotaLimit(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckUserPlatformQuotaEligibility_MissAdvancesExpiredWindowStartBeforeCaching(t *testing.T) {
+	daily := 5.0
+	past := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	repo := &fakeQuotaRepo{rec: &UserPlatformQuotaRecord{
+		UserID:           1,
+		Platform:         "anthropic",
+		DailyLimitUSD:    &daily,
+		DailyUsageUSD:    10.0,
+		DailyWindowStart: &past,
+	}}
+	cache := &fakeFullCache{} // cache MISS
+	svc := newServiceForPreflight(t, repo, cache)
+
+	if err := svc.checkUserPlatformQuotaEligibility(context.Background(), 1, "anthropic"); err != nil {
+		t.Fatalf("expired DB window should allow request, got %v", err)
+	}
+	cached := cache.getEntry()
+	if cached == nil {
+		t.Fatal("expected backfilled cache entry")
+	}
+	if cached.DailyUsageUSD != 0 {
+		t.Fatalf("backfilled DailyUsageUSD = %v, want 0", cached.DailyUsageUSD)
+	}
+	if cached.DailyWindowStart == nil || cached.DailyWindowStart.Equal(past) {
+		t.Fatalf("backfilled DailyWindowStart = %v, must advance past stale %v to avoid re-zeroing on next HIT", cached.DailyWindowStart, past)
+	}
+}

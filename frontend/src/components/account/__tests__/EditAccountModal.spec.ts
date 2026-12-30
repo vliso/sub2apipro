@@ -1902,6 +1902,24 @@ describe('EditAccountModal', () => {
     shadowWrapper.unmount()
   })
 
+  it('ignores rapid duplicate submits and permits retry after a failed update', async () => {
+    const account = buildOpenAISetupTokenAccount()
+    let rejectUpdate!: (error: Error) => void
+    updateAccountMock.mockReset()
+    updateAccountMock.mockImplementationOnce(() => new Promise((_, reject) => { rejectUpdate = reject }))
+      .mockResolvedValueOnce(account)
+    const wrapper = mountModal(account)
+    const form = wrapper.get('form#edit-account-form')
+    await Promise.all([form.trigger('submit.prevent'), form.trigger('submit.prevent')])
+    expect(updateAccountMock).toHaveBeenCalledTimes(1)
+    rejectUpdate(new Error('retry'))
+    await flushPromises()
+    await form.trigger('submit.prevent')
+    await flushPromises()
+    expect(updateAccountMock).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
   it('setup-token account can select and submit OAuth WS mode', async () => {
     const account = buildOpenAISetupTokenAccount()
     updateAccountMock.mockReset()

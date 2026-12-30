@@ -115,6 +115,7 @@ type poolSettings struct {
 	maxConnsPerHost       int           // 每主机最大连接数（含活跃）
 	idleConnTimeout       time.Duration // 空闲连接超时时间
 	responseHeaderTimeout time.Duration // 等待响应头超时时间
+	validateResolvedIP    bool          // 强制直连 DialContext 校验解析 IP，防 DNS Rebinding TOCTOU
 }
 
 type openAIHTTP2Settings struct {
@@ -1350,12 +1351,15 @@ func defaultPoolSettings(cfg *config.Config) poolSettings {
 		}
 	}
 
+	validateResolvedIP := cfg != nil && cfg.Security.URLAllowlist.Enabled && !cfg.Security.URLAllowlist.AllowPrivateHosts
+
 	return poolSettings{
 		maxIdleConns:          maxIdleConns,
 		maxIdleConnsPerHost:   maxIdleConnsPerHost,
 		maxConnsPerHost:       maxConnsPerHost,
 		idleConnTimeout:       idleConnTimeout,
 		responseHeaderTimeout: responseHeaderTimeout,
+		validateResolvedIP:    validateResolvedIP,
 	}
 }
 
@@ -1396,8 +1400,19 @@ func newUpstreamDialer() *net.Dialer {
 //   - IdleConnTimeout: 空闲连接超时（超时后关闭）
 //   - ResponseHeaderTimeout: 等待响应头超时（不影响流式传输）
 func buildUpstreamTransport(settings poolSettings, proxyURL *url.URL, protocolMode string) (*http.Transport, error) {
+	baseDialer := newUpstreamDialer()
+	dialContext := baseDialer.DialContext
+	if proxyURL == nil {
+		safeDial := urlvalidator.SafeDialContext(baseDialer)
+		dialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if settings.validateResolvedIP || service.HTTPUpstreamPublicHostsOnly(ctx) {
+				return safeDial(ctx, network, addr)
+			}
+			return baseDialer.DialContext(ctx, network, addr)
+		}
+	}
 	transport := &http.Transport{
-		DialContext:           newUpstreamDialer().DialContext,
+		DialContext:           dialContext,
 		TLSHandshakeTimeout:   defaultUpstreamTLSHandshakeTimeout,
 		MaxIdleConns:          settings.maxIdleConns,
 		MaxIdleConnsPerHost:   settings.maxIdleConnsPerHost,
@@ -1476,9 +1491,18 @@ func buildUpstreamTransportWithTLSFingerprint(settings poolSettings, proxyURL *u
 
 	// 根据代理类型选择合适的 TLS 指纹 Dialer
 	if proxyURL == nil {
-		// 直连：使用 TLSFingerprintDialer
+		// 直连：使用带超时和 SSRF 防护的 TLSFingerprintDialer
 		slog.Debug("tls_fingerprint_transport_direct")
-		dialer := tlsfingerprint.NewDialer(profile, nil)
+		baseDialer := newUpstreamDialer()
+		safeDial := urlvalidator.SafeDialContext(baseDialer)
+		dialContext := func(ctx context.Context, network, addr string) (net.Conn, error) {
+			if settings.validateResolvedIP || service.HTTPUpstreamPublicHostsOnly(ctx) {
+				return safeDial(ctx, network, addr)
+			}
+			return baseDialer.DialContext(ctx, network, addr)
+		}
+		dialer := tlsfingerprint.NewDialer(profile, dialContext)
+		transport.DialContext = dialContext
 		transport.DialTLSContext = dialer.DialTLSContext
 	} else {
 		scheme := strings.ToLower(proxyURL.Scheme)

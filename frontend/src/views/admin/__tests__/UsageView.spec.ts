@@ -202,6 +202,69 @@ describe('admin UsageView route filters', () => {
     vi.useRealTimers()
   })
 
+  it.each([[true, false], [false, true], [true, true]])(
+    'clears stale rows and stats and allows independent retry (logs %s, stats %s)',
+    async (failLogs, failStats) => {
+      list.mockResolvedValueOnce({ items: [{ id: 1 }], total: 21, total_is_lower_bound: true })
+      getStats.mockResolvedValueOnce({ total_requests: 21 })
+      const wrapper = mountRouteFilteredUsageView()
+      await flushPromises()
+      if (failLogs) list.mockRejectedValueOnce(new Error('offline'))
+      if (failStats) getStats.mockRejectedValueOnce(new Error('offline'))
+      const vm = wrapper.vm as any
+      vm.onDateRangeChange({ startDate: '2025-04-05', endDate: '2025-04-05', preset: null })
+      await flushPromises()
+      expect(vm.usageLogs).toEqual([])
+      expect(vm.pagination.total).toBe(0)
+      expect(vm.pagination.totalIsLowerBound).toBe(false)
+      expect(vm.usageStats?.total_requests).toBe(failStats ? undefined : 0)
+      const buttons = wrapper.findAll('[data-testid="inline-error-retry-btn"]')
+      expect(buttons.length).toBe(Number(failLogs) + Number(failStats))
+      for (const button of buttons) await button.trigger('click')
+      await flushPromises()
+      expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+      expect(list).toHaveBeenCalledTimes(failLogs ? 3 : 2)
+      expect(getStats).toHaveBeenCalledTimes(failStats ? 3 : 2)
+      wrapper.unmount()
+    }
+  )
+
+  it('retains the dashboard window through drill-down and clears it on calendar selection', async () => {
+    const exact = { start_time: '2026-03-07T17:00:00.123Z', end_time: '2026-03-08T17:00:00.123Z' }
+    Object.assign(routeQuery, exact, { start_date: '2026-03-07', end_date: '2026-03-08' })
+    const wrapper = mountRouteFilteredUsageView()
+    vi.advanceTimersByTime(120)
+    await flushPromises()
+    const vm = wrapper.vm as any
+    expect(vm.breakdownFilters).toMatchObject(exact)
+    for (const request of [list, getStats, getModelStats, getSnapshotV2]) {
+      expect(request.mock.calls.at(-1)?.[0]).toMatchObject(exact)
+    }
+    vm.onDateRangeChange({ startDate: '2026-03-07', endDate: '2026-03-08', preset: null })
+    await flushPromises()
+    for (const request of [list, getStats, getModelStats, getSnapshotV2]) {
+      expect(request.mock.calls.at(-1)?.[0]).not.toHaveProperty('start_time')
+    }
+    wrapper.unmount()
+  })
+
+  it('ignores stale list and stats failures after switching to another range', async () => {
+    let rejectList!: (err: Error) => void
+    let rejectStats!: (err: Error) => void
+    list.mockReturnValueOnce(new Promise((_, reject) => { rejectList = reject }))
+    getStats.mockReturnValueOnce(new Promise((_, reject) => { rejectStats = reject }))
+    const wrapper = mountRouteFilteredUsageView()
+    const vm = wrapper.vm as any
+    vm.onDateRangeChange({ startDate: '2025-04-05', endDate: '2025-04-05', preset: null })
+    await flushPromises()
+    rejectList(new Error('late list'))
+    rejectStats(new Error('late stats'))
+    await flushPromises()
+    expect(vm.usageStats.total_requests).toBe(0)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('marks the fast list total as a lower bound and clears it on the last page', async () => {
     list.mockResolvedValueOnce({ items: [], total: 21, pages: 2, total_is_lower_bound: true })
       .mockResolvedValueOnce({ items: [], total: 37, pages: 2 })

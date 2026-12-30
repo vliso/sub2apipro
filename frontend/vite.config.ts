@@ -163,6 +163,10 @@ export default defineConfig(({ mode }) => {
       host: '0.0.0.0',
       port: devPort,
       proxy: {
+        '^/(robots[.]txt|sitemap[.]xml|llms(-full)?[.]txt|optimization/share-image)([?]|$)': {
+          target: backendUrl,
+          changeOrigin: true
+        },
         '/api': {
           target: backendUrl,
           changeOrigin: true

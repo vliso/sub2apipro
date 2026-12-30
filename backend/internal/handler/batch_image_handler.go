@@ -271,6 +271,8 @@ func (h *BatchImageHandler) Download(c *gin.Context) {
 	}, c.Writer)
 	if err != nil {
 		if result == nil || !c.Writer.Written() {
+			c.Writer.Header().Del("Content-Disposition")
+			c.Writer.Header().Del("Content-Type")
 			batchImageError(c, err)
 		}
 		return

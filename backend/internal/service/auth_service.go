@@ -220,6 +220,37 @@ func (s *AuthService) RegisterWithUsernameAndVerification(ctx context.Context, u
 	if err := s.validateRegistrationEmailPreCheck(ctx, email); err != nil {
 		return "", nil, err
 	}
+
+	// 开启邮件验证时先校验验证码（不提前销毁），防止攻击者传假 verify_code 绕过人机校验后
+	// 探测邮箱/用户名/邀请码状态，同时避免后续冲突校验提前烧毁合法用户的一次性验证码。
+	emailVerifyEnabled := s.settingService != nil && s.settingService.IsEmailVerifyEnabled(ctx)
+	if emailVerifyEnabled {
+		// 如果邮件验证已开启但邮件服务未配置，拒绝注册
+		// 这是一个配置错误，不应该允许绕过验证
+		if s.emailService == nil {
+			logger.LegacyPrintf("service.auth", "%s", "[Auth] Email verification enabled but email service not configured, rejecting registration")
+			return "", nil, ErrServiceUnavailable
+		}
+		if verifyCode == "" {
+			return "", nil, ErrEmailVerifyRequired
+		}
+		if err := s.emailService.CheckVerifyCode(ctx, email, verifyCode); err != nil {
+			return "", nil, fmt.Errorf("verify code: %w", err)
+		}
+	}
+
+	// 检查邮箱是否已存在（含 +别名 / Gmail 点号变体归一化，防止单个收件箱批量派生注册）
+	existsEmail, err := s.existsByEmailOrAlias(ctx, email)
+	if err != nil {
+		logger.LegacyPrintf("service.auth", "[Auth] Database error checking email exists: %v", err)
+		return "", nil, ErrServiceUnavailable
+	}
+	if existsEmail {
+		return "", nil, ErrEmailExists
+	}
+	if err := s.validateRegistrationEmailQuota(ctx, email); err != nil {
+		return "", nil, err
+	}
 	if err := s.ensureUsernameAvailable(ctx, cleanedUsername); err != nil {
 		return "", nil, err
 	}
@@ -243,34 +274,11 @@ func (s *AuthService) RegisterWithUsernameAndVerification(ctx context.Context, u
 		invitationRedeemCode = redeemCode
 	}
 
-	// 检查是否需要邮件验证
-	if s.settingService != nil && s.settingService.IsEmailVerifyEnabled(ctx) {
-		// 如果邮件验证已开启但邮件服务未配置，拒绝注册
-		// 这是一个配置错误，不应该允许绕过验证
-		if s.emailService == nil {
-			logger.LegacyPrintf("service.auth", "%s", "[Auth] Email verification enabled but email service not configured, rejecting registration")
-			return "", nil, ErrServiceUnavailable
-		}
-		if verifyCode == "" {
-			return "", nil, ErrEmailVerifyRequired
-		}
-		// 验证邮箱验证码
+	// 所有前置检查通过后才消费一次性邮箱验证码
+	if emailVerifyEnabled {
 		if err := s.emailService.VerifyCode(ctx, email, verifyCode); err != nil {
 			return "", nil, fmt.Errorf("verify code: %w", err)
 		}
-	}
-
-	// 检查邮箱是否已存在（含 +别名 / Gmail 点号变体归一化，防止单个收件箱批量派生注册）
-	existsEmail, err := s.existsByEmailOrAlias(ctx, email)
-	if err != nil {
-		logger.LegacyPrintf("service.auth", "[Auth] Database error checking email exists: %v", err)
-		return "", nil, ErrServiceUnavailable
-	}
-	if existsEmail {
-		return "", nil, ErrEmailExists
-	}
-	if err := s.validateRegistrationEmailQuota(ctx, email); err != nil {
-		return "", nil, err
 	}
 
 	// 密码哈希

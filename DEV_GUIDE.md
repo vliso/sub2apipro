@@ -4,6 +4,10 @@
 
 ---
 
+## 涉及界面时从这里开始
+
+所有可见变更默认执行 [UI 开发与多设备验收规范](./docs/UI_DEVELOPMENT.md)，包括新组件、交互修复和文案调整。先选同区域参照，再确定各端布局与状态，最后用实际操作和截图验收。设备覆盖 Windows、macOS、Android、iPhone、iPad 及窄窗分屏。无需等待需求方逐次提醒。
+
 ## 一、技术栈与仓库结构
 
 | 层级 | 技术选型 | 目录 |
@@ -28,7 +32,8 @@
   - 底部无缝滚动生态栏：`frontend/src/components/portal/VsveEcosystemMarquee.vue`
 - **模型广场与全站品牌图标**：`frontend/src/views/portal/PortalPricingView.vue`、`frontend/src/components/modelPlaza/VsveModelPlazaCatalog.vue`
   - 子组件：`PlazaHeroBanner.vue`、`PlazaSidebarFilters.vue`、`PlazaToolbar.vue`、`PlazaModelCard.vue`、`PlazaModelCompactTable.vue`、`PlazaModelDetailDrawer.vue`、`catalogUtils.ts`（覆盖 33+ 模型厂商识别）
-  - 统一 1:1 本地官方品牌 SVG 图标库：`frontend/src/components/icons/brandIcons.ts` + `BrandSvg.ts`（离线静态提取、零外链 CDN、全局唯一梯度 ID），统一驱动 `ModelVendorIcon.vue`、`ModelIcon.vue`、`PlatformIcon.vue`、`ProviderIcon.vue`
+  - 品牌图形由 [本地注册表](frontend/src/components/icons/brandIcons.ts) 和 [BrandSvg](frontend/src/components/icons/BrandSvg.ts) 渲染，涵盖 SVG、PNG 与中性标识。图形来源和新增内置品牌流程见 [UI 开发规范](docs/UI_DEVELOPMENT.md#模型与品牌标识)。
+  - 本站模型图标和匹配规则可在 [渠道管理 → 品牌管理](frontend/src/views/admin/ModelBrandsView.vue) 维护。修改前阅读 [品牌维护](frontend/src/components/icons/BRAND_SOURCES.md#品牌维护)，接口校验见 [后端设置服务](backend/internal/service/setting_model_brands.go)。
   - 控制台内嵌入口：复用 `/pricing?embedded=1`，嵌入态采用 `VsvePageHeader`、合并单行 `⌘K` 工具栏、`2xl` 以下抽屉筛选与 6 列无横向滚动精简表，并遵守模型广场开关
 - **其他门户页与代码展示**：`PortalQuickstartView.vue`（`/quickstart`）、`PortalDocsView.vue`（`/docs`）、`PortalStatusView.vue`（`/status`）；示例请求代码统一通过 `frontend/src/components/portal/PortalCode.vue` 本地词法高亮渲染，首页 SDK 示例卡开启可选的纯本地 `TextType` 打字机模式（`typewriter` + 居中触发 + 占位锁高 + 预分词无闪烁高亮 + 细竖线滑行光标）
 
@@ -160,6 +165,7 @@ go run github.com/google/wire/cmd/wire ./cmd/server
 5. **后台排序 API 约定**
    - 账号列表排序走 `PUT /api/v1/admin/accounts/sort-order`（维护 `accounts.sort_order`，严禁修改不可变主键 `accounts.id`）；分组、用户、渠道、代理列表统一走 `PUT /api/v1/admin/{groups|users|channels|proxies}/display-order`。不要重新引入已删除的 `PUT /api/v1/admin/groups/sort-order` 或分组独立排序弹窗。
 6. **视觉与风格红线（VSVE Kumo 极简单色体系）**
+   - 下面是项目视觉基线。具体的设计比对、组件复用、屏幕矩阵、交互验证和交付记录统一维护在 [UI 开发与多设备验收规范](./docs/UI_DEVELOPMENT.md)。改动设计系统时同步校准两处。
    - 保持 VSVE 极简黑白 + 苹果毛玻璃审美，避免彩虹渐变和过重阴影；所有视觉特效必须本地原生实现，不得引入第三方外部脚本或在线动画 CDN。
    - **单层 1px 细线，禁止双层套娃边框**：控制台面板统一复用 `VsveLayerCard` / `VsveMetricStrip` 与 `--vsve-kumo-base` / `--vsve-kumo-elevated` / `--vsve-kumo-hairline` 令牌；卡片内嵌指标网格须使用 `body-class="p-0"` + `gap-px bg-[var(--vsve-kumo-hairline)]` 与外框无缝贴合，不在卡片内部再套带内边距的圆角边框。
    - **整卡禁染红与语义色克制**：`VsveLayerCard` 的 `danger` 仅用于不可逆危险操作区（如删除账号/清空数据）；高频查看的健康检查、经营分析与监控面板始终保持单色表面，仅在异常数值、状态点（dot）或 `.badge-*` 上克制点缀红/琥珀/绿。

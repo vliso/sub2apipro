@@ -399,8 +399,50 @@
   /* ============ 模态框与对话框（macOS Sheet 景深毛玻璃，背景与弹窗隔离合成层防滚动闪烁） ============ */
   .modal-overlay {
     @apply fixed inset-0 z-50;
-    @apply flex items-center justify-center p-2 sm:p-4;
     overscroll-behavior: contain;
+  }
+
+  .dialog-viewport {
+    @apply pointer-events-none absolute left-0 top-0 flex h-full w-full items-center justify-center;
+    --dialog-gap: 0.5rem;
+    height: 100dvh;
+    padding: max(var(--dialog-gap), env(safe-area-inset-top, 0px))
+      max(var(--dialog-gap), env(safe-area-inset-right, 0px))
+      max(var(--dialog-gap), env(safe-area-inset-bottom, 0px))
+      max(var(--dialog-gap), env(safe-area-inset-left, 0px));
+  }
+
+  .dialog-viewport > .modal-content {
+    @apply pointer-events-auto min-w-0;
+    max-height: min(95vh, 100%);
+  }
+
+  @media (min-width: 640px) {
+    .dialog-viewport { --dialog-gap: 1rem; }
+    .dialog-viewport > .modal-content { max-height: min(90vh, 100%); }
+  }
+
+  .dialog-viewport > .dialog-scroll-all {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .dialog-scroll-all > .modal-body {
+    flex: none;
+    overflow: visible;
+  }
+
+  .account-option-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+    align-items: center;
+    gap: 0.75rem;
+    overflow-wrap: anywhere;
+  }
+
+  .account-option-row .select-trigger .select-value {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .modal-overlay::before {
@@ -429,7 +471,7 @@
   }
 
   .modal-body {
-    @apply px-4 py-4 sm:px-6 flex-1 overflow-y-auto;
+    @apply min-h-0 px-4 py-4 sm:px-6 flex-1 overflow-y-auto;
     overscroll-behavior: contain;
     -webkit-overflow-scrolling: touch;
     will-change: scroll-position;
@@ -437,10 +479,11 @@
 
   .modal-footer {
     @apply border-t border-gray-200 px-4 py-3.5 dark:border-dark-800 sm:px-6;
-    @apply flex items-center justify-end gap-2.5 flex-shrink-0;
+    @apply flex flex-wrap items-center justify-end gap-2.5 flex-shrink-0;
   }
 
-  body.modal-open {
+  body.modal-open,
+  body.modal-open main[data-app-scroll] {
     overflow: hidden;
   }
 

@@ -957,10 +957,9 @@ func TestTryOIDCVerifiedEmailFastPathCreatesUserAndIdentity(t *testing.T) {
 	require.Equal(t, http.StatusFound, recorder.Code)
 
 	location := recorder.Header().Get("Location")
-	require.Contains(t, location, "/auth/oidc/callback")
-	require.Contains(t, location, "access_token=")
-	require.Contains(t, location, "refresh_token=")
-	require.Contains(t, location, "token_type=Bearer")
+	require.Equal(t, "/auth/oidc/callback", location)
+	require.NotContains(t, location, "access_token=")
+	require.NotContains(t, location, "refresh_token=")
 
 	user, err := client.User.Query().Where(dbuser.EmailEQ("fastpath@example.com")).Only(ctx)
 	require.NoError(t, err)
@@ -979,7 +978,93 @@ func TestTryOIDCVerifiedEmailFastPathCreatesUserAndIdentity(t *testing.T) {
 
 	pendingCount, err := client.PendingAuthSession.Query().Count(ctx)
 	require.NoError(t, err)
-	require.Zero(t, pendingCount)
+	require.Equal(t, 1, pendingCount)
+}
+
+func TestTryOIDCVerifiedEmailFastPathSkippedForUnboundExistingUserAndTotpUser(t *testing.T) {
+	totpCache := &oauthPendingFlowTotpCacheStub{}
+	handler, client := newOAuthPendingFlowTestHandlerWithDependencies(t, oauthPendingFlowTestHandlerOptions{
+		settingValues: map[string]string{
+			service.SettingKeyTotpEnabled: "true",
+		},
+		totpCache:     totpCache,
+		totpEncryptor: oauthPendingFlowTotpEncryptorStub{},
+	})
+	t.Cleanup(func() { _ = client.Close() })
+	ctx := context.Background()
+
+	t.Run("unbound existing local email must not auto-bind on fast path", func(t *testing.T) {
+		_, err := client.User.Create().
+			SetEmail("unbound-oidc@example.com").
+			SetUsername("unbound_oidc").
+			SetPasswordHash("hash").
+			SetRole(service.RoleUser).
+			SetStatus(service.StatusActive).
+			Save(ctx)
+		require.NoError(t, err)
+
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/auth/oauth/oidc/callback", nil)
+
+		completed := handler.tryOIDCVerifiedEmailFastPath(
+			c,
+			"/auth/oidc/callback",
+			"/dashboard",
+			service.PendingAuthIdentityKey{
+				ProviderType:    "oidc",
+				ProviderKey:     "https://issuer.example.com",
+				ProviderSubject: "oidc-unbound-attacker",
+			},
+			"unbound-oidc@example.com",
+			"attacker",
+			nil,
+		)
+		require.False(t, completed)
+		require.NotContains(t, recorder.Header().Get("Location"), "access_token=")
+	})
+
+	t.Run("bound user with TOTP enabled must not bypass 2FA on fast path", func(t *testing.T) {
+		user, err := client.User.Create().
+			SetEmail("totp-oidc@example.com").
+			SetUsername("totp_oidc").
+			SetPasswordHash("hash").
+			SetRole(service.RoleUser).
+			SetStatus(service.StatusActive).
+			SetTotpEnabled(true).
+			SetTotpSecretEncrypted("JBSWY3DPEHPK3PXP").
+			Save(ctx)
+		require.NoError(t, err)
+
+		_, err = client.AuthIdentity.Create().
+			SetUserID(user.ID).
+			SetProviderType("oidc").
+			SetProviderKey("https://issuer.example.com").
+			SetProviderSubject("oidc-totp-bound").
+			SetMetadata(map[string]any{"email": "totp-oidc@example.com"}).
+			Save(ctx)
+		require.NoError(t, err)
+
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/auth/oauth/oidc/callback", nil)
+
+		completed := handler.tryOIDCVerifiedEmailFastPath(
+			c,
+			"/auth/oidc/callback",
+			"/dashboard",
+			service.PendingAuthIdentityKey{
+				ProviderType:    "oidc",
+				ProviderKey:     "https://issuer.example.com",
+				ProviderSubject: "oidc-totp-bound",
+			},
+			"totp-oidc@example.com",
+			"totp_oidc",
+			nil,
+		)
+		require.False(t, completed)
+		require.NotContains(t, recorder.Header().Get("Location"), "access_token=")
+	})
 }
 
 func TestOIDCOAuthCallbackVerifiedEmailFastPathIssuesTokenWithoutPendingSession(t *testing.T) {
@@ -1011,14 +1096,9 @@ func TestOIDCOAuthCallbackVerifiedEmailFastPathIssuesTokenWithoutPendingSession(
 
 	require.Equal(t, http.StatusFound, recorder.Code)
 	location := recorder.Header().Get("Location")
-	require.Contains(t, location, "/auth/oidc/callback#")
-	require.Contains(t, location, "access_token=")
-	require.Contains(t, location, "refresh_token=")
-	require.Contains(t, location, "token_type=Bearer")
-	fragmentValues := parseOAuthRedirectFragment(t, location)
-	require.Equal(t, "/dashboard", fragmentValues.Get("redirect"))
-	requireCookieCleared(t, recorder, oauthPendingSessionCookieName)
-	requireCookieCleared(t, recorder, oauthPendingBrowserCookieName)
+	require.Equal(t, "/auth/oidc/callback", location)
+	require.NotContains(t, location, "access_token=")
+	require.NotContains(t, location, "refresh_token=")
 
 	ctx := context.Background()
 	user, err := client.User.Query().Where(dbuser.EmailEQ("oidc-fast-callback@example.com")).Only(ctx)
@@ -1040,7 +1120,7 @@ func TestOIDCOAuthCallbackVerifiedEmailFastPathIssuesTokenWithoutPendingSession(
 
 	pendingCount, err := client.PendingAuthSession.Query().Count(ctx)
 	require.NoError(t, err)
-	require.Zero(t, pendingCount)
+	require.Equal(t, 1, pendingCount)
 }
 
 func TestOIDCOAuthCallbackVerifiedEmailFastPathBackendModeBlocksBeforeUserCreation(t *testing.T) {

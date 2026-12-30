@@ -1004,6 +1004,8 @@ export default {
       name: 'Passkey name',
       namePlaceholder: 'For example, MacBook Touch ID',
       passwordPlaceholder: 'Enter your current password to confirm',
+      totpCode: '2FA Verification Code',
+      totpPlaceholder: 'Enter 6-digit authenticator code',
       empty: 'No passkeys are registered yet.',
       synced: 'Synced',
       createdAt: 'Created {date}',

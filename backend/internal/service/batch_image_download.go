@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"path/filepath"
 	"sort"
@@ -191,14 +192,16 @@ func (s *BatchImageDownloadService) StreamZip(ctx context.Context, owner BatchIm
 	if job.SuccessCount > maxItems {
 		return nil, ErrBatchImageZipTooManyItems
 	}
-	successItems, err := s.Repo.ListBatchImageItemsForDownload(ctx, job.BatchID, BatchImageItemStatusSuccess, maxItems+1)
+	probeLimit := min(maxItems, math.MaxInt-1) + 1
+	successItems, err := s.Repo.ListBatchImageItemsForDownload(ctx, job.BatchID, BatchImageItemStatusSuccess, probeLimit)
 	if err != nil {
 		return nil, err
 	}
 	if len(successItems) > maxItems {
 		return nil, ErrBatchImageZipTooManyItems
 	}
-	failedItems, err := s.Repo.ListBatchImageItemsForDownload(ctx, job.BatchID, BatchImageItemStatusFailed, maxItems)
+	// max_items 限制成功图片项，失败明细应与清单中的失败数一致。
+	failedItems, err := s.Repo.ListBatchImageItemsForDownload(ctx, job.BatchID, BatchImageItemStatusFailed, max(maxItems, job.FailCount))
 	if err != nil {
 		return nil, err
 	}
@@ -211,22 +214,22 @@ func (s *BatchImageDownloadService) StreamZip(ctx context.Context, owner BatchIm
 		defer func() { _ = permit.Release(ctx) }()
 	}
 
-	provider, account, err := s.providerAndAccount(ctx, job)
-	if err != nil {
-		return nil, err
-	}
-	r, _, err := provider.OpenResult(ctx, job, account)
-	if err != nil {
-		return nil, ErrBatchImageResultMissing.WithCause(err)
-	}
-	defer func() { _ = r.Close() }()
-
 	streamCtx := ctx
 	cancel := func() {}
 	if d := s.maxDownloadDuration(); d > 0 {
 		streamCtx, cancel = context.WithTimeout(ctx, d)
 	}
 	defer cancel()
+
+	provider, account, err := s.providerAndAccount(streamCtx, job)
+	if err != nil {
+		return nil, err
+	}
+	r, _, err := provider.OpenResult(streamCtx, job, account)
+	if err != nil {
+		return nil, ErrBatchImageResultMissing.WithCause(err)
+	}
+	defer func() { _ = r.Close() }()
 
 	limitedWriter := &batchImageDownloadLimitWriter{w: w, limit: s.maxDownloadBytes()}
 	zipWriter := zip.NewWriter(limitedWriter)
@@ -308,6 +311,14 @@ func (s *BatchImageDownloadService) writeZipImages(ctx context.Context, zipWrite
 			continue
 		}
 		for idx, image := range images.Images {
+			// ZIP 条目创建后无法撤回。先流式校验，避免保留残缺文件或缓存整张解码图片。
+			decode := func() io.Reader {
+				return base64.NewDecoder(base64.StdEncoding, strings.NewReader(image.Base64Data))
+			}
+			if _, err := io.Copy(io.Discard, decode()); err != nil {
+				zipErrors = append(zipErrors, batchImageZipError{CustomID: item.CustomID, Code: "IMAGE_DECODE_FAILED", Message: "image data could not be decoded"})
+				continue
+			}
 			extension := image.Extension
 			if extension == "" {
 				extension = "bin"
@@ -317,10 +328,8 @@ func (s *BatchImageDownloadService) writeZipImages(ctx context.Context, zipWrite
 			if err != nil {
 				return result, manifestFiles, zipErrors, err
 			}
-			decoder := base64.NewDecoder(base64.StdEncoding, strings.NewReader(image.Base64Data))
-			if _, err := io.Copy(entry, decoder); err != nil {
-				zipErrors = append(zipErrors, batchImageZipError{CustomID: item.CustomID, Code: "IMAGE_DECODE_FAILED", Message: "image data could not be decoded"})
-				continue
+			if _, err := io.Copy(entry, decode()); err != nil {
+				return result, manifestFiles, zipErrors, err
 			}
 			result.FileCount++
 			manifestFiles = append(manifestFiles, batchImageZipManifestFile{

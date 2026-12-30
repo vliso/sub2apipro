@@ -66,12 +66,9 @@
           <!-- 平台徽章 -->
           <td class="align-top px-4 py-3">
             <span
-              :class="[
-                'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium uppercase',
-                platformBadgeClass(section.platform),
-              ]"
+              class="inline-flex items-center gap-1 rounded-md border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)] px-2 py-0.5 text-[11px] font-medium uppercase text-gray-700 dark:text-dark-200"
             >
-              <PlatformIcon :platform="section.platform as GroupPlatform" size="xs" />
+              <PlatformIcon :platform="section.platform as GroupPlatform" size="sm" branded />
               {{ section.platform }}
             </span>
           </td>
@@ -96,6 +93,7 @@
                   class="inline-flex flex-wrap items-center gap-1"
                 >
                   <GroupBadge
+                    neutral
                     :name="g.name"
                     :platform="g.platform as GroupPlatform"
                     :subscription-type="(g.subscription_type || 'standard') as SubscriptionType"
@@ -130,6 +128,7 @@
                   class="inline-flex flex-wrap items-center gap-1"
                 >
                   <GroupBadge
+                    neutral
                     :name="g.name"
                     :platform="g.platform as GroupPlatform"
                     :subscription-type="(g.subscription_type || 'standard') as SubscriptionType"
@@ -202,12 +201,9 @@
             class="min-w-0 py-3 first:pt-0 last:pb-0"
           >
             <span
-              :class="[
-                'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium uppercase',
-                platformBadgeClass(section.platform),
-              ]"
+              class="inline-flex items-center gap-1 rounded-md border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)] px-2 py-0.5 text-[11px] font-medium uppercase text-gray-700 dark:text-dark-200"
             >
-              <PlatformIcon :platform="section.platform as GroupPlatform" size="xs" />
+              <PlatformIcon :platform="section.platform as GroupPlatform" size="sm" branded />
               {{ section.platform }}
             </span>
 
@@ -234,6 +230,7 @@
                       class="inline-flex max-w-full min-w-0 flex-wrap items-center gap-1"
                     >
                       <GroupBadge
+                        neutral
                         class="max-w-full"
                         :name="g.name"
                         :platform="g.platform as GroupPlatform"
@@ -269,6 +266,7 @@
                       class="inline-flex max-w-full min-w-0 flex-wrap items-center gap-1"
                     >
                       <GroupBadge
+                        neutral
                         class="max-w-full"
                         :name="g.name"
                         :platform="g.platform as GroupPlatform"
@@ -327,7 +325,6 @@ import GroupBadge from '@/components/common/GroupBadge.vue'
 import SupportedModelChip from './SupportedModelChip.vue'
 import type { UserAvailableChannel, UserAvailableGroup, UserChannelPlatformSection } from '@/api/channels'
 import type { GroupPlatform, SubscriptionType } from '@/types'
-import { platformBadgeClass } from '@/utils/platformColors'
 import { useAppStore } from '@/stores/app'
 import { hasPeakRate as groupHasPeakRate, formatPeakRateWindow, serverTimezoneLabel } from '@/utils/peak-rate'
 

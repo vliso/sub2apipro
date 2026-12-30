@@ -11,14 +11,45 @@ interface ApiErrorLike {
   message?: string
   error?: string
   reason?: string
+  detail?: string
   metadata?: Record<string, unknown>
   response?: {
+    status?: number
     data?: {
       detail?: string
       message?: string
+      error?: string
+      reason?: string
       code?: number | string
     }
   }
+}
+
+/**
+ * Extract HTTP status from either normalized flat apiClient errors (`err.status`)
+ * or raw AxiosError objects (`err.response.status`).
+ */
+export function extractApiErrorStatus(err: unknown): number | undefined {
+  if (!err || typeof err !== 'object') return undefined
+  const e = err as ApiErrorLike
+  if (typeof e.status === 'number') return e.status
+  if (typeof e.response?.status === 'number') return e.response.status
+  return undefined
+}
+
+/**
+ * Extract a string field from either normalized flat apiClient errors or raw AxiosError responses.
+ */
+export function extractApiErrorField(
+  err: unknown,
+  key: 'error' | 'reason' | 'code' | 'message' | 'detail',
+): string {
+  if (!err || typeof err !== 'object') return ''
+  const e = err as ApiErrorLike
+  const top = e[key]
+  if (typeof top === 'string' && top.trim()) return top
+  const nested = e.response?.data?.[key]
+  return typeof nested === 'string' ? nested : ''
 }
 
 /**

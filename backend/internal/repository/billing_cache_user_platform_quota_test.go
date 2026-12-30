@@ -132,3 +132,72 @@ func TestUserPlatformQuotaCache_Delete(t *testing.T) {
 		t.Error("expected miss after delete")
 	}
 }
+
+func TestUserPlatformQuotaCache_ResetExpiredWindows_CASPreservesConcurrentIncr(t *testing.T) {
+	c, _ := newMiniRedisCache(t)
+	ctx := context.Background()
+	dailyLimit := 10.0
+	yesterday := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
+	today := time.Date(2026, 4, 2, 0, 0, 0, 0, time.UTC)
+	thisWeek := time.Date(2026, 3, 30, 0, 0, 0, 0, time.UTC)
+
+	if err := c.SetUserPlatformQuotaCache(ctx, 7, "openai", &service.UserPlatformQuotaCacheEntry{
+		DailyUsageUSD:     8.0,
+		WeeklyUsageUSD:    20.0,
+		MonthlyUsageUSD:   30.0,
+		DailyLimitUSD:     &dailyLimit,
+		DailyWindowStart:  &yesterday,
+		WeeklyWindowStart: &thisWeek,
+		Version:           1,
+		SchemaVersion:     service.UserPlatformQuotaCacheSchemaV1,
+	}, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+
+	// Matching oldStart resets ONLY the expired daily window while keeping weekly/monthly usage and limits.
+	if err := c.ResetExpiredUserPlatformQuotaWindows(
+		ctx, 7, "openai",
+		true, &yesterday, &today,
+		false, nil, nil,
+		false, nil, nil,
+		time.Minute,
+	); err != nil {
+		t.Fatal(err)
+	}
+	got, ok, err := c.GetUserPlatformQuotaCache(ctx, 7, "openai")
+	if err != nil || !ok {
+		t.Fatalf("get after CAS reset: ok=%v err=%v", ok, err)
+	}
+	if got.DailyUsageUSD != 0 {
+		t.Fatalf("DailyUsageUSD = %v, want 0", got.DailyUsageUSD)
+	}
+	if got.WeeklyUsageUSD != 20.0 || got.MonthlyUsageUSD != 30.0 {
+		t.Fatalf("non-expired windows must be preserved: got weekly=%v monthly=%v", got.WeeklyUsageUSD, got.MonthlyUsageUSD)
+	}
+	if got.DailyWindowStart == nil || !got.DailyWindowStart.Equal(today) {
+		t.Fatalf("DailyWindowStart = %v, want %v", got.DailyWindowStart, today)
+	}
+
+	// Simulate a concurrent request accruing usage in the new window.
+	if err := c.IncrUserPlatformQuotaUsageCache(ctx, 7, "openai", 3.5, time.Minute, false); err != nil {
+		t.Fatal(err)
+	}
+
+	// A second worker with stale OldStart=yesterday must NOT wipe out the new window's 3.5 usage!
+	if err := c.ResetExpiredUserPlatformQuotaWindows(
+		ctx, 7, "openai",
+		true, &yesterday, &today,
+		false, nil, nil,
+		false, nil, nil,
+		time.Minute,
+	); err != nil {
+		t.Fatal(err)
+	}
+	got, ok, err = c.GetUserPlatformQuotaCache(ctx, 7, "openai")
+	if err != nil || !ok {
+		t.Fatalf("get after stale CAS: ok=%v err=%v", ok, err)
+	}
+	if got.DailyUsageUSD != 3.5 {
+		t.Fatalf("stale CAS must NOT zero concurrent usage: got %v, want 3.5", got.DailyUsageUSD)
+	}
+}

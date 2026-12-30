@@ -8,6 +8,27 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestSupportedModels_IndependentSingleModelPricing(t *testing.T) {
+	ch := Channel{
+		ModelMapping: map[string]map[string]string{"openai": {"alias": "a"}},
+		ModelPricing: []ChannelModelPricing{{
+			Platform: "openai", Models: []string{"a", "b"},
+			ReasoningEffortMultipliers: map[string]float64{"high": 2},
+		}},
+	}
+	items := ch.SupportedModels()
+	require.Len(t, items, 3)
+	for _, item := range items {
+		require.NotNil(t, item.Pricing)
+		require.Equal(t, []string{item.Name}, item.Pricing.Models)
+		require.Equal(t, 2.0, item.Pricing.ReasoningEffortMultipliers["high"])
+		item.Pricing.Models[0] = "edited"
+		item.Pricing.ReasoningEffortMultipliers["high"] = 3
+	}
+	require.Equal(t, []string{"a", "b"}, ch.ModelPricing[0].Models)
+	require.Equal(t, 2.0, ch.ModelPricing[0].ReasoningEffortMultipliers["high"])
+}
+
 func TestGetModelPricing(t *testing.T) {
 	ch := &Channel{
 		ModelPricing: []ChannelModelPricing{
@@ -776,4 +797,25 @@ func TestSupportedModels_ExactMappingTargetMissingFromPricing(t *testing.T) {
 	require.Nil(t, got[0].Pricing, "target 在渠道定价中缺失时不虚假填充，留给 ListAvailable 走 LiteLLM 回落")
 	require.Equal(t, "some-priced-model", got[1].Name)
 	require.NotNil(t, got[1].Pricing)
+}
+
+func TestImageTierPriceUsesCaseInsensitiveLabels(t *testing.T) {
+	base, tier := 0.03, 0.08
+	resolver := &ModelPricingResolver{}
+	for _, tc := range []struct {
+		label       string
+		price, want float64
+	}{{"2k", tier, tier}, {"2K", tier, tier}, {"2k", 0, 0}, {"4K", tier, base}} {
+		card := &ChannelModelPricing{BillingMode: BillingModeImage, PerRequestPrice: &base, Intervals: []PricingInterval{{TierLabel: tc.label, PerRequestPrice: &tc.price}}}
+		resolved := &ResolvedPricing{Mode: BillingModeImage}
+		resolver.applyRequestTierOverrides(card, resolved)
+		actual, err := (&BillingService{}).CalculateCostUnified(CostInput{Resolver: resolver, Resolved: resolved, RateMultiplier: 1, RequestCount: 1, SizeTier: "2K"})
+		require.NoError(t, err)
+		require.Equal(t, tc.want, actual.ActualCost)
+		display := plazaImageDisplayPricing(card, &Group{ImagePrice1K: &base})
+		require.Equal(t, tc.want, *display.GetTierByLabel("2k").PerRequestPrice)
+	}
+	for _, mode := range []BillingMode{BillingModeImage, BillingModeVideo, BillingModePerRequest} {
+		require.Error(t, ValidateIntervals([]PricingInterval{{TierLabel: "2k"}, {TierLabel: "2K"}}, mode))
+	}
 }

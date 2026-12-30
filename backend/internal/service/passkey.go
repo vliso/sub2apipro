@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -314,6 +315,10 @@ func (s *PasskeyService) FinishLogin(
 
 	validatedUser, credential, err := s.webAuthn.FinishPasskeyLogin(handler, session.WebAuthn, request)
 	if err != nil {
+		return nil, ErrPasskeyVerify
+	}
+	if credential == nil || credential.Authenticator.CloneWarning {
+		slog.Warn("passkey login rejected due to authenticator clone warning", "has_credential", credential != nil)
 		return nil, ErrPasskeyVerify
 	}
 	waUser, ok := validatedUser.(*passkeyUser)

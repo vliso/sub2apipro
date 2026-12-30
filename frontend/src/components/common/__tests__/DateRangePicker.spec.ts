@@ -34,7 +34,7 @@ const formatLocalDate = (date: Date): string => {
 }
 
 describe('DateRangePicker', () => {
-  it('uses last 24 hours as the default recognized preset', () => {
+  it('shows a rolling label only for an explicitly rolling window', async () => {
     const now = new Date()
     const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000)
 
@@ -50,6 +50,8 @@ describe('DateRangePicker', () => {
       }
     })
 
+    expect(wrapper.text()).not.toContain('Last 24 Hours')
+    await wrapper.setProps({ rolling: true })
     expect(wrapper.text()).toContain('Last 24 Hours')
   })
 

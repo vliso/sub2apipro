@@ -47,7 +47,7 @@
               :class="compact ? 'px-3.5 py-2.5' : 'px-4 py-3'"
             >
               <div class="flex min-w-0 items-center gap-2">
-                <ModelVendorIcon :vendor="groupCard.vendor" size="xs" class="shrink-0" />
+                <PlatformIcon :platform="groupCard.platform" size="sm" branded />
                 <span class="truncate text-xs font-semibold text-gray-950 dark:text-white sm:text-[13px]">
                   {{ groupCard.groupName }}
                 </span>
@@ -77,6 +77,7 @@
                   <!-- Model Name + Price Line -->
                   <div class="min-w-0 flex-1">
                     <div class="flex items-center gap-1.5">
+                      <ModelIcon :model="entry.model_name" size="16px" />
                       <button
                         type="button"
                         class="truncate font-mono text-[13px] font-medium text-gray-950 transition-colors hover:text-gray-600 dark:text-white dark:hover:text-dark-200"
@@ -196,8 +197,10 @@
 import { computed, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
-import ModelVendorIcon from '@/components/icons/ModelVendorIcon.vue'
-import { detectVendor, formatUsdPrice, type ModelVendorId } from '@/components/modelPlaza/catalogUtils'
+import PlatformIcon from '@/components/common/PlatformIcon.vue'
+import ModelIcon from '@/components/common/ModelIcon.vue'
+import type { GroupPlatform } from '@/types'
+import { formatUsdPrice } from '@/components/modelPlaza/catalogUtils'
 import type { SiteChangePricingSnapshot, SiteModelChange } from '@/api/siteChanges'
 
 const props = withDefaults(
@@ -231,7 +234,7 @@ interface GroupCard {
   key: string
   groupId: number
   groupName: string
-  vendor: ModelVendorId
+  platform: GroupPlatform
   timeLabel: string
   entries: SiteModelChange[]
 }
@@ -291,7 +294,7 @@ const daySections = computed<DaySection[]>(() => {
         key: cardKey,
         groupId: item.group_id,
         groupName: item.group_name,
-        vendor: detectVendor(item.model_name, item.group_platform),
+        platform: item.group_platform as GroupPlatform,
         timeLabel,
         entries: [],
       }

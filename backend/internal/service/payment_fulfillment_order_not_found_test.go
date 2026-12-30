@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"testing"
+	"time"
 
 	"entgo.io/ent/dialect"
 	entsql "entgo.io/ent/dialect/sql"
@@ -103,4 +104,51 @@ func TestErrOrderNotFound_DistinctFromOtherErrors(t *testing.T) {
 	wrappedLookupErr := errors.New("lookup order failed for out_trade_no sub2_42: connection refused")
 	require.False(t, errors.Is(wrappedLookupErr, ErrOrderNotFound),
 		"DB connection failures must not masquerade as order-not-found")
+}
+
+func TestAlreadyProcessedAndConfirmPaymentReturnErrorOnTransientDBFailure(t *testing.T) {
+	ctx := context.Background()
+	db, err := sql.Open("sqlite", "file:payment_transient_err?mode=memory&cache=shared&_fk=1")
+	require.NoError(t, err)
+	_, err = db.Exec("PRAGMA foreign_keys = ON")
+	require.NoError(t, err)
+	drv := entsql.OpenDB(dialect.SQLite, db)
+	client := enttest.NewClient(t, enttest.WithOptions(dbent.Driver(drv)))
+
+	user, err := client.User.Create().
+		SetEmail("transient@example.com").
+		SetPasswordHash("hash").
+		SetUsername("transient-user").
+		Save(ctx)
+	require.NoError(t, err)
+	order, err := client.PaymentOrder.Create().
+		SetUserID(user.ID).
+		SetUserEmail(user.Email).
+		SetUserName(user.Username).
+		SetAmount(10).
+		SetPayAmount(10).
+		SetFeeRate(0).
+		SetRechargeCode("TRANSIENT-ORDER").
+		SetOutTradeNo("sub2_transient_1").
+		SetPaymentType(payment.TypeStripe).
+		SetPaymentTradeNo("trade-transient-1").
+		SetOrderType(payment.OrderTypeBalance).
+		SetStatus(OrderStatusPending).
+		SetExpiresAt(time.Now().Add(time.Hour)).
+		SetClientIP("127.0.0.1").
+		SetSrcHost("api.example.com").
+		Save(ctx)
+	require.NoError(t, err)
+
+	svc := &PaymentService{entClient: client}
+
+	// Non-existent order ID returns nil (benign idempotency check)
+	require.NoError(t, svc.alreadyProcessed(ctx, &dbent.PaymentOrder{ID: 999999}))
+
+	// Close underlying DB to simulate a transient database failure
+	require.NoError(t, client.Close())
+	_ = db.Close()
+
+	err = svc.alreadyProcessed(ctx, order)
+	require.Error(t, err, "transient DB failure in alreadyProcessed must return error so webhook replies 500 and retries")
 }

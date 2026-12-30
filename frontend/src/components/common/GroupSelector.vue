@@ -1,5 +1,5 @@
 <template>
-  <div>
+  <div class="min-w-0">
     <label class="input-label">
       {{ t('admin.users.groups') }}
       <span class="font-normal text-gray-400">{{ t('common.selectedCount', { count: modelValue.length }) }}</span>
@@ -13,12 +13,12 @@
         v-model="searchText"
         type="text"
         :placeholder="t('common.searchPlaceholder')"
-        class="flex-1 bg-transparent text-sm text-gray-900 placeholder:text-gray-400 focus:outline-none dark:text-gray-100 dark:placeholder:text-dark-400"
+        class="min-w-0 flex-1 bg-transparent text-base text-gray-900 placeholder:text-gray-400 focus:outline-none dark:text-gray-100 dark:placeholder:text-dark-400"
       />
     </div>
     <div
       :class="[
-        'grid max-h-32 grid-cols-2 gap-1 overflow-y-auto p-2',
+        'group-options grid gap-1 overflow-y-auto p-2',
         isSearchable
           ? 'rounded-b-lg border border-t-0 border-gray-200 bg-gray-50 dark:border-dark-600 dark:bg-dark-800'
           : 'rounded-lg border border-gray-200 bg-gray-50 dark:border-dark-600 dark:bg-dark-800'
@@ -27,7 +27,7 @@
       <label
         v-for="group in filteredGroups"
         :key="group.id"
-        class="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 transition-colors hover:bg-white dark:hover:bg-dark-700"
+        class="flex min-h-11 min-w-0 cursor-pointer items-center gap-2 rounded px-2 py-1.5 transition-colors hover:bg-white dark:hover:bg-dark-700"
         :title="group.rate_multiplier == null ? group.name : t('admin.groups.rateAndAccounts', { rate: group.rate_multiplier, count: group.account_count || 0 })"
       >
         <input
@@ -39,16 +39,17 @@
         />
         <GroupBadge
           :name="group.name"
+          :truncate="false"
           :platform="group.platform"
           :subscription-type="group.subscription_type || undefined"
           :rate-multiplier="group.rate_multiplier == null ? undefined : group.rate_multiplier"
-          class="min-w-0 flex-1"
+          class="group-choice min-w-0 flex-1 flex-wrap"
         />
         <span class="shrink-0 text-xs text-gray-400">{{ group.account_count || 0 }}</span>
       </label>
       <div
         v-if="filteredGroups.length === 0"
-        class="col-span-2 py-2 text-center text-sm text-gray-500 dark:text-gray-400"
+        class="col-span-full py-2 text-center text-sm text-gray-500 dark:text-gray-400"
       >
         {{ t('common.noGroupsAvailable') }}
       </div>
@@ -132,3 +133,20 @@ const handleChange = (groupId: number, checked: boolean) => {
   emit('update:modelValue', newValue)
 }
 </script>
+
+<style scoped>
+.group-options {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(15rem, 49%)), 1fr));
+  max-height: 18rem;
+  max-height: clamp(8rem, 40dvh, 18rem);
+}
+
+.group-choice :deep(.group-rate) {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+@media (max-height: 380px) {
+  .group-options { max-height: none; }
+}
+</style>

@@ -27,8 +27,9 @@
               <ModelVendorIcon
                 v-if="item.vendor"
                 :vendor="item.vendor"
+                :model="item.id === 'anthropic' || item.id === 'openai' ? undefined : item.id"
                 size="sm"
-                :class="item.darkInvert ? 'text-white' : ''"
+                class="[&_svg]:text-white"
               />
 
               <!-- Cursor prism/pointer -->
@@ -100,7 +101,6 @@ interface EcosystemProduct {
   id: string
   name: string
   vendor?: ModelVendorId
-  darkInvert?: boolean
   toolIcon?: 'cursor' | 'vscode' | 'cherry'
 }
 
@@ -113,9 +113,9 @@ const products: EcosystemProduct[] = [
   { id: 'anthropic', name: 'Anthropic', vendor: 'anthropic' },
   { id: 'gemini', name: 'Gemini', vendor: 'google' },
   { id: 'deepseek', name: 'DeepSeek', vendor: 'deepseek' },
-  { id: 'grok', name: 'xAI Grok', vendor: 'xai', darkInvert: true },
+  { id: 'grok', name: 'xAI Grok', vendor: 'xai' },
   { id: 'qwen', name: 'Qwen', vendor: 'qwen' },
-  { id: 'kimi', name: 'Kimi', vendor: 'kimi', darkInvert: true },
+  { id: 'kimi', name: 'Kimi', vendor: 'kimi' },
   { id: 'glm', name: 'GLM', vendor: 'zhipu' },
   { id: 'minimax', name: 'MiniMax', vendor: 'minimax' },
   { id: 'cherry-studio', name: 'Cherry Studio', toolIcon: 'cherry' },

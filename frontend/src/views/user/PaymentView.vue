@@ -21,6 +21,7 @@
         <!-- Payment in progress (shared by recharge and subscription) -->
         <template v-if="paymentPhase === 'paying'">
           <PaymentStatusPanel
+            :key="paymentState.orderId"
             :order-id="paymentState.orderId"
             :amount="paymentState.amount"
             :pay-amount="paymentState.payAmount"
@@ -375,17 +376,17 @@ import AmountInput from '@/components/payment/AmountInput.vue'
 import PaymentMethodSelector from '@/components/payment/PaymentMethodSelector.vue'
 import { METHOD_ORDER, getPaymentPopupFeatures, isBuiltInAlipayMethod, isBuiltInWxpayMethod } from '@/components/payment/providerConfig'
 import {
-  PAYMENT_RECOVERY_STORAGE_KEY,
   buildCreateOrderPayload,
-  clearPaymentRecoverySnapshot,
   decidePaymentLaunch,
   getVisibleMethods,
   normalizeVisibleMethod,
-  readPaymentRecoverySnapshot,
+  safeClearPaymentRecoverySnapshot,
+  safeReadPaymentRecoverySnapshot,
+  safeWritePaymentRecoverySnapshot,
   type PaymentRecoverySnapshot,
-  writePaymentRecoverySnapshot,
 } from '@/components/payment/paymentFlow'
 import { platformAccentBarClass, platformBadgeLightClass, platformBadgeClass, platformTextClass, platformLabel } from '@/utils/platformColors'
+import { sanitizeAuthRedirect, sanitizeUrl } from '@/utils/url'
 import SubscriptionPlanCard from '@/components/payment/SubscriptionPlanCard.vue'
 import PaymentStatusPanel from '@/components/payment/PaymentStatusPanel.vue'
 import Icon from '@/components/icons/Icon.vue'
@@ -511,13 +512,12 @@ async function invokeWechatJsapiPayment(payload: Record<string, unknown>): Promi
 const paymentState = ref<PaymentRecoverySnapshot>(emptyPaymentState())
 
 function persistRecoverySnapshot(snapshot: PaymentRecoverySnapshot) {
-  if (typeof window === 'undefined' || !snapshot.orderId) return
-  writePaymentRecoverySnapshot(window.localStorage, snapshot, PAYMENT_RECOVERY_STORAGE_KEY)
+  if (!snapshot.orderId) return
+  safeWritePaymentRecoverySnapshot(snapshot)
 }
 
 function removeRecoverySnapshot() {
-  if (typeof window === 'undefined') return
-  clearPaymentRecoverySnapshot(window.localStorage, PAYMENT_RECOVERY_STORAGE_KEY)
+  safeClearPaymentRecoverySnapshot()
 }
 
 function resetPayment() {
@@ -549,13 +549,20 @@ function buildWechatOAuthAuthorizeUrl(
 ): string {
   const normalizedUrl = authorizeUrl.trim()
   if (!normalizedUrl || typeof window === 'undefined') {
-    return normalizedUrl
+    return ''
   }
 
   try {
     const targetUrl = new URL(normalizedUrl, window.location.origin)
-    const redirectPath = targetUrl.searchParams.get('redirect') || '/purchase'
-    const redirectUrl = new URL(redirectPath, window.location.origin)
+    const protocol = targetUrl.protocol.toLowerCase()
+    if (protocol !== 'http:' && protocol !== 'https:') {
+      return ''
+    }
+    const rawRedirect = sanitizeAuthRedirect(targetUrl.searchParams.get('redirect'), '/purchase')
+    const redirectUrl = new URL(rawRedirect, window.location.origin)
+    if (redirectUrl.origin !== window.location.origin) {
+      return ''
+    }
     const paymentType = normalizeVisibleMethod(context.paymentType) || context.paymentType.trim() || 'wxpay'
 
     redirectUrl.searchParams.set('payment_type', paymentType)
@@ -581,7 +588,7 @@ function buildWechatOAuthAuthorizeUrl(
     targetUrl.searchParams.set('redirect', `${redirectUrl.pathname}${redirectUrl.search}`)
     return targetUrl.toString()
   } catch {
-    return normalizedUrl
+    return ''
   }
 }
 
@@ -973,10 +980,18 @@ async function createOrder(orderAmount: number, orderType: OrderType, planId?: n
     }
 
     const result = await paymentStore.createOrder(payload) as CreateOrderResult & { resume_token?: string }
-    const openWindow = (url: string) => {
-      const win = window.open(url, 'paymentPopup', getPaymentPopupFeatures())
+    const openWindow = (url: string, opts: { allowRelative?: boolean; allowOpener?: boolean } = {}) => {
+      const safe = sanitizeUrl(url, { allowRelative: opts.allowRelative })
+      if (!safe) {
+        appStore.showError(t('payment.qr.invalidLink'))
+        return
+      }
+      const features = opts.allowOpener
+        ? getPaymentPopupFeatures()
+        : `${getPaymentPopupFeatures()},noopener,noreferrer`
+      const win = window.open(safe, 'paymentPopup', features)
       if (!win || win.closed) {
-        window.location.href = url
+        window.location.assign(safe)
       }
     }
     const visibleMethod = normalizeVisibleMethod(requestType) || requestType
@@ -1018,13 +1033,18 @@ async function createOrder(orderAmount: number, orderType: OrderType, planId?: n
     })
 
     if (decision.kind === 'wechat_oauth' && decision.oauth?.authorize_url) {
-      window.location.href = buildWechatOAuthAuthorizeUrl(decision.oauth.authorize_url, {
+      const safeAuthorizeUrl = buildWechatOAuthAuthorizeUrl(decision.oauth.authorize_url, {
         paymentType: visibleMethod,
         providerInstanceId: pinnedProviderId,
         orderType,
         planId,
         orderAmount,
       })
+      if (!safeAuthorizeUrl) {
+        appStore.showError(t('payment.qr.invalidLink'))
+        return
+      }
+      window.location.href = safeAuthorizeUrl
       return
     }
 
@@ -1038,15 +1058,19 @@ async function createOrder(orderAmount: number, orderType: OrderType, planId?: n
     persistRecoverySnapshot(decision.recovery)
 
     if (decision.kind === 'stripe_popup') {
-      openWindow(decision.paymentState.payUrl)
+      openWindow(decision.paymentState.payUrl, { allowRelative: true, allowOpener: true })
       return
     }
     if (decision.kind === 'stripe_route') {
-      window.location.href = decision.paymentState.payUrl
+      const safeRoute = sanitizeUrl(decision.paymentState.payUrl, { allowRelative: true })
+      if (safeRoute) window.location.href = safeRoute
+      else appStore.showError(t('payment.qr.invalidLink'))
       return
     }
     if (decision.kind === 'airwallex_route') {
-      window.location.href = decision.paymentState.payUrl
+      const safeRoute = sanitizeUrl(decision.paymentState.payUrl, { allowRelative: true })
+      if (safeRoute) window.location.href = safeRoute
+      else appStore.showError(t('payment.qr.invalidLink'))
       return
     }
     if (decision.kind === 'wechat_jsapi' && decision.jsapi) {
@@ -1093,10 +1117,15 @@ async function createOrder(orderAmount: number, orderType: OrderType, planId?: n
     }
     if (decision.kind === 'redirect_waiting' && decision.paymentState.payUrl) {
       if (isMobileDevice()) {
-        window.location.href = decision.paymentState.payUrl
+        const safePayUrl = sanitizeUrl(decision.paymentState.payUrl)
+        if (!safePayUrl) {
+          appStore.showError(t('payment.qr.invalidLink'))
+          return
+        }
+        window.location.assign(safePayUrl)
         return
       }
-      openWindow(decision.paymentState.payUrl)
+      openWindow(decision.paymentState.payUrl, { allowRelative: false, allowOpener: false })
     }
   } catch (err: unknown) {
     const apiErr = err as Record<string, unknown>
@@ -1308,8 +1337,7 @@ onMounted(async () => {
         : typeof route.query.wechat_resume_token === 'string'
           ? route.query.wechat_resume_token
           : undefined
-      const restored = readPaymentRecoverySnapshot(
-        window.localStorage.getItem(PAYMENT_RECOVERY_STORAGE_KEY),
+      const restored = safeReadPaymentRecoverySnapshot(
         { resumeToken: routeResumeToken },
       )
       if (restored) {

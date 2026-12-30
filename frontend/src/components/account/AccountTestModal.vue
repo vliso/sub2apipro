@@ -142,7 +142,7 @@
             class="group/img relative cursor-pointer overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm transition hover:border-primary-300 hover:shadow-md dark:border-dark-500 dark:bg-dark-700"
             @click="previewImageUrl = image.url"
           >
-            <img :src="image.url" :alt="`test-image-${index + 1}`" class="max-h-[360px] w-full object-contain" />
+            <img :src="image.url" :alt="`test-image-${index + 1}`" referrerpolicy="no-referrer" class="max-h-[360px] w-full object-contain" />
             <div class="absolute inset-0 flex items-center justify-center bg-black/0 transition-colors group-hover/img:bg-black/20">
               <Icon name="eye" size="lg" class="text-white opacity-0 drop-shadow-lg transition-opacity group-hover/img:opacity-100" :stroke-width="2" />
             </div>
@@ -170,6 +170,7 @@
             <img
               :src="previewImageUrl"
               alt="preview"
+              referrerpolicy="no-referrer"
               class="max-h-[90vh] max-w-[90vw] rounded-lg object-contain shadow-2xl"
             />
           </div>
@@ -242,7 +243,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch, nextTick } from 'vue'
+import { computed, onBeforeUnmount, ref, watch, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Select from '@/components/common/Select.vue'
@@ -251,6 +252,7 @@ import { Icon } from '@/components/icons'
 import { useClipboard } from '@/composables/useClipboard'
 import { buildApiUrl } from '@/api/client'
 import { adminAPI } from '@/api/admin'
+import { sanitizeUrl } from '@/utils/url'
 import type { Account, ClaudeModel } from '@/types'
 
 const { t } = useI18n()
@@ -285,6 +287,8 @@ const selectedModelId = ref('')
 const testPrompt = ref('')
 const loadingModels = ref(false)
 let abortController: AbortController | null = null
+let testSeq = 0
+let modelsSeq = 0
 const generatedImages = ref<PreviewImage[]>([])
 const testMode = ref<'default' | 'compact'>('default')
 const isOpenAIAccount = computed(() => props.account?.platform === 'openai')
@@ -343,17 +347,21 @@ watch(selectedModelId, () => {
 
 const loadAvailableModels = async () => {
   if (!props.account) return
+  const targetAccountId = props.account.id
+  const targetPlatform = props.account.platform
+  const seq = ++modelsSeq
 
   loadingModels.value = true
   selectedModelId.value = '' // Reset selection before loading
   try {
-    const models = await adminAPI.accounts.getAvailableModels(props.account.id)
-    availableModels.value = props.account.platform === 'gemini' || props.account.platform === 'antigravity'
+    const models = await adminAPI.accounts.getAvailableModels(targetAccountId)
+    if (seq !== modelsSeq || !props.show || props.account?.id !== targetAccountId) return
+    availableModels.value = targetPlatform === 'gemini' || targetPlatform === 'antigravity'
       ? sortTestModels(models)
       : models
     // Default selection by platform
     if (availableModels.value.length > 0) {
-      if (props.account.platform === 'gemini') {
+      if (targetPlatform === 'gemini') {
         selectedModelId.value = availableModels.value[0].id
       } else {
         // Try to select Sonnet as default, otherwise use first model
@@ -362,12 +370,15 @@ const loadAvailableModels = async () => {
       }
     }
   } catch (error) {
+    if (seq !== modelsSeq) return
     console.error('Failed to load available models:', error)
     // Fallback to empty list
     availableModels.value = []
     selectedModelId.value = ''
   } finally {
-    loadingModels.value = false
+    if (seq === modelsSeq) {
+      loadingModels.value = false
+    }
   }
 }
 
@@ -381,6 +392,8 @@ const resetState = () => {
 }
 
 const handleClose = () => {
+  testSeq++
+  modelsSeq++
   abortStream()
   emit('close')
 }
@@ -391,6 +404,12 @@ const abortStream = () => {
     abortController = null
   }
 }
+
+onBeforeUnmount(() => {
+  testSeq++
+  modelsSeq++
+  abortStream()
+})
 
 const addLine = (text: string, className: string = 'text-gray-300') => {
   outputLines.value.push({ text, class: className })
@@ -406,26 +425,33 @@ const scrollToBottom = async () => {
 
 const startTest = async () => {
   if (!props.account || !selectedModelId.value) return
+  const seq = ++testSeq
 
+  abortStream()
   resetState()
   status.value = 'connecting'
   addLine(t('admin.accounts.startingTestForAccount', { name: props.account.name }), 'text-blue-400')
   addLine(t('admin.accounts.testAccountTypeLabel', { type: props.account.type }), 'text-gray-400')
   addLine('', 'text-gray-300')
 
-  abortStream()
-
-  abortController = new AbortController()
+  const controller = new AbortController()
+  abortController = controller
 
   try {
     // Use the configured API base; EventSource does not support POST.
     const url = buildApiUrl(`/admin/accounts/${props.account.id}/test`)
+    let token = ''
+    try {
+      token = localStorage.getItem('auth_token') || ''
+    } catch {
+      token = ''
+    }
 
     // Use fetch with streaming for SSE since EventSource doesn't support POST
     const response = await fetch(url, {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${localStorage.getItem('auth_token')}`,
+        Authorization: `Bearer ${token}`,
         'Content-Type': 'application/json'
       },
       body: JSON.stringify({
@@ -433,9 +459,10 @@ const startTest = async () => {
         prompt: supportsImageTest.value ? testPrompt.value.trim() : '',
         mode: isOpenAIAccount.value ? testMode.value : 'default'
       }),
-      signal: abortController.signal
+      signal: controller.signal
     })
 
+    if (seq !== testSeq) return
     if (!response.ok) {
       throw new Error(`HTTP error! status: ${response.status}`)
     }
@@ -448,29 +475,35 @@ const startTest = async () => {
     const decoder = new TextDecoder()
     let buffer = ''
 
-    while (true) {
-      const { done, value } = await reader.read()
-      if (done) break
+    try {
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done || seq !== testSeq) break
 
-      buffer += decoder.decode(value, { stream: true })
-      const lines = buffer.split('\n')
-      buffer = lines.pop() || ''
+        buffer += decoder.decode(value, { stream: true })
+        const lines = buffer.split('\n')
+        buffer = lines.pop() || ''
 
-      for (const line of lines) {
-        if (line.startsWith('data: ')) {
-          const jsonStr = line.slice(6).trim()
-          if (jsonStr) {
-            try {
-              const event = JSON.parse(jsonStr)
-              handleEvent(event)
-            } catch (e) {
-              console.error('Failed to parse SSE event:', e)
+        for (const line of lines) {
+          if (seq !== testSeq) break
+          if (line.startsWith('data: ')) {
+            const jsonStr = line.slice(6).trim()
+            if (jsonStr) {
+              try {
+                const event = JSON.parse(jsonStr)
+                handleEvent(event)
+              } catch (e) {
+                console.error('Failed to parse SSE event:', e)
+              }
             }
           }
         }
       }
+    } finally {
+      reader.releaseLock()
     }
   } catch (error: unknown) {
+    if (seq !== testSeq) return
     if (error instanceof DOMException && error.name === 'AbortError') {
       status.value = 'idle'
       return
@@ -479,6 +512,10 @@ const startTest = async () => {
     const msg = error instanceof Error ? error.message : 'Unknown error'
     errorMessage.value = msg
     addLine(`Error: ${msg}`, 'text-red-400')
+  } finally {
+    if (abortController === controller) {
+      abortController = null
+    }
   }
 }
 
@@ -522,8 +559,10 @@ const handleEvent = (event: {
 
     case 'image':
       if (event.image_url) {
+        const safeImageUrl = sanitizeUrl(event.image_url, { allowDataUrl: true })
+        if (!safeImageUrl) break
         generatedImages.value.push({
-          url: event.image_url,
+          url: safeImageUrl,
           mimeType: event.mime_type
         })
         addLine(t('admin.accounts.imageReceived', { count: generatedImages.value.length }), 'text-purple-300')

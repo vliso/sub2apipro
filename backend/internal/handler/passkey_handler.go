@@ -21,6 +21,8 @@ type PasskeyHandler struct {
 	passkeys    *service.PasskeyService
 	authService *service.AuthService
 	settingSvc  *service.SettingService
+	totpService *service.TotpService
+	userService *service.UserService
 }
 
 func NewPasskeyHandler(
@@ -33,6 +35,19 @@ func NewPasskeyHandler(
 		authService: authService,
 		settingSvc:  settingService,
 	}
+}
+
+func ProvidePasskeyHandler(
+	passkeys *service.PasskeyService,
+	authService *service.AuthService,
+	settingService *service.SettingService,
+	totpService *service.TotpService,
+	userService *service.UserService,
+) *PasskeyHandler {
+	h := NewPasskeyHandler(passkeys, authService, settingService)
+	h.totpService = totpService
+	h.userService = userService
+	return h
 }
 
 type passkeyOptionsResponse struct {
@@ -51,24 +66,28 @@ type passkeyBeginLoginRequest struct {
 	TurnstileToken        string `json:"turnstile_token"`
 	TencentCaptchaTicket  string `json:"tencent_captcha_ticket"`
 	TencentCaptchaRandstr string `json:"tencent_captcha_randstr"`
+	GeetestCaptchaFields
 }
 
 type passkeyRenameRequest struct {
 	Name string `json:"name" binding:"required"`
 }
 
-// passkeyPasswordRequest carries the account password that gates passkey
-// enrollment and revocation. Binding errors are tolerated: a missing or
-// malformed body yields an empty password, which the service rejects with a
-// precise PASSWORD_REQUIRED error.
+// passkeyPasswordRequest carries the account password (and optional TOTP code
+// when the account has 2FA enabled) that gates passkey enrollment and revocation.
 type passkeyPasswordRequest struct {
 	Password string `json:"password"`
+	TotpCode string `json:"totp_code"`
+}
+
+func bindPasskeyPasswordRequest(c *gin.Context) passkeyPasswordRequest {
+	var req passkeyPasswordRequest
+	_ = c.ShouldBindJSON(&req)
+	return req
 }
 
 func bindPasskeyPassword(c *gin.Context) string {
-	var req passkeyPasswordRequest
-	_ = c.ShouldBindJSON(&req)
-	return req.Password
+	return bindPasskeyPasswordRequest(c).Password
 }
 
 const passkeyFinishBodyMaxBytes = 64 * 1024
@@ -80,11 +99,11 @@ func (h *PasskeyHandler) BeginLogin(c *gin.Context) {
 	}
 	var req passkeyBeginLoginRequest
 	_ = c.ShouldBindJSON(&req)
-	if err := h.authService.VerifyActionCaptchaIfEnabled(c.Request.Context(), service.CaptchaProof{
-		TurnstileToken: req.TurnstileToken,
-		TencentTicket:  req.TencentCaptchaTicket,
-		TencentRandstr: req.TencentCaptchaRandstr,
-	}, ip.GetClientIP(c)); err != nil {
+	if err := h.authService.VerifyActionCaptchaIfEnabled(
+		c.Request.Context(),
+		captchaProof(req.TurnstileToken, req.TencentCaptchaTicket, req.TencentCaptchaRandstr, req.GeetestCaptchaFields),
+		ip.GetClientIP(c),
+	); err != nil {
 		response.ErrorFrom(c, err)
 		return
 	}
@@ -133,7 +152,38 @@ func (h *PasskeyHandler) BeginRegistration(c *gin.Context) {
 		response.Unauthorized(c, "User not authenticated")
 		return
 	}
-	creation, token, err := h.passkeys.BeginRegistration(c.Request.Context(), subject.UserID, bindPasskeyPassword(c))
+	req := bindPasskeyPasswordRequest(c)
+	if h.totpService != nil && h.userService != nil && h.settingSvc != nil && h.settingSvc.IsTotpEnabled(c.Request.Context()) {
+		user, err := h.userService.GetByID(c.Request.Context(), subject.UserID)
+		if err != nil {
+			response.ErrorFrom(c, err)
+			return
+		}
+		if user.TotpEnabled {
+			if !user.IsActive() {
+				response.ErrorFrom(c, service.ErrUserNotActive)
+				return
+			}
+			if req.Password == "" {
+				response.ErrorFrom(c, service.ErrPasswordRequired)
+				return
+			}
+			if !user.CheckPassword(req.Password) {
+				response.ErrorFrom(c, service.ErrPasswordIncorrect)
+				return
+			}
+			code := strings.TrimSpace(req.TotpCode)
+			if code == "" {
+				response.ErrorFrom(c, infraerrors.BadRequest("TOTP_CODE_REQUIRED", "TOTP verification code is required to register a passkey"))
+				return
+			}
+			if err := h.totpService.VerifyCode(c.Request.Context(), subject.UserID, code); err != nil {
+				response.ErrorFrom(c, err)
+				return
+			}
+		}
+	}
+	creation, token, err := h.passkeys.BeginRegistration(c.Request.Context(), subject.UserID, req.Password)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return

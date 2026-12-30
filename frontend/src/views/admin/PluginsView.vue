@@ -379,7 +379,7 @@ const uiLoading = ref(false);
 const uiError = ref("");
 const iframeHeight = ref(640);
 const pluginFrameLoaded = ref(false);
-const pendingBridgeRequests = new Map<string, number>();
+const pendingBridgeRequests = new Map<string, number | null>();
 let uiSessionVersion = 0;
 
 function errorMessage(error: unknown): string {
@@ -554,7 +554,9 @@ function closeConfiguration(): void {
 }
 
 function clearPendingBridgeRequests(): void {
-  for (const timeout of pendingBridgeRequests.values()) window.clearTimeout(timeout);
+  for (const timeout of pendingBridgeRequests.values()) {
+    if (timeout !== null) window.clearTimeout(timeout);
+  }
   pendingBridgeRequests.clear();
 }
 
@@ -566,33 +568,72 @@ function handlePluginFrameLoad(): void {
   uiLoading.value = false;
 }
 
-function registerBridgeRequest(requestID: string): void {
+function bridgeRequestKey(sessionVersion: number, requestID: string): string {
+  return `${sessionVersion}:${requestID}`;
+}
+
+function registerBridgeRequest(
+  sessionVersion: number,
+  requestID: string,
+  deferTimeout = false,
+): void {
+  const key = bridgeRequestKey(sessionVersion, requestID);
+  if (deferTimeout) {
+    pendingBridgeRequests.set(key, null);
+    return;
+  }
   const timeout = window.setTimeout(() => {
-    pendingBridgeRequests.delete(requestID);
+    pendingBridgeRequests.delete(key);
   }, 30_000);
-  pendingBridgeRequests.set(requestID, timeout);
+  pendingBridgeRequests.set(key, timeout);
+}
+
+function armBridgeRequestTimeout(sessionVersion: number, requestID: string): void {
+  const key = bridgeRequestKey(sessionVersion, requestID);
+  if (!pendingBridgeRequests.has(key)) return;
+  const existing = pendingBridgeRequests.get(key);
+  if (existing !== null && existing !== undefined) {
+    window.clearTimeout(existing);
+  }
+  const timeout = window.setTimeout(() => {
+    pendingBridgeRequests.delete(key);
+  }, 30_000);
+  pendingBridgeRequests.set(key, timeout);
 }
 
 function postBridgeResult(
+  sessionVersion: number,
+  expectedBridgeToken: string,
   request: PluginBridgeMessage,
   payload: Record<string, unknown>,
 ): void {
-  if (!pluginFrame.value?.contentWindow || !uiSession.value) return;
   const requestID = typeof request.request_id === "string" ? request.request_id.trim() : "";
-  const timeout = pendingBridgeRequests.get(requestID);
-  if (!requestID || timeout === undefined) return;
-  window.clearTimeout(timeout);
-  pendingBridgeRequests.delete(requestID);
+  const key = bridgeRequestKey(sessionVersion, requestID);
+  const timeout = pendingBridgeRequests.get(key);
+  if (timeout !== undefined) {
+    if (timeout !== null) window.clearTimeout(timeout);
+    pendingBridgeRequests.delete(key);
+  }
+  if (
+    !requestID ||
+    timeout === undefined ||
+    sessionVersion !== uiSessionVersion ||
+    !pluginFrame.value?.contentWindow ||
+    !uiSession.value ||
+    uiSession.value.bridge_token !== expectedBridgeToken
+  ) {
+    return;
+  }
   pluginFrame.value.contentWindow.postMessage(
     {
       source: "sub2api-plugin-host",
-      bridge_token: uiSession.value.bridge_token,
+      bridge_token: expectedBridgeToken,
       type: `${request.type}.result`,
       request_id: requestID,
       ...payload,
     },
     // The sandboxed iframe has an opaque origin, so no fixed target origin exists.
-    // Pending request tracking plus load invalidation prevents cross-navigation leaks.
+    // Session version + bridge token binding plus load invalidation prevent cross-plugin leaks.
     "*",
   );
 }
@@ -613,25 +654,37 @@ async function handleBridgeMessage(event: MessageEvent): Promise<void> {
   )
     return;
 
+  // Snapshot session/plugin context before any await so closing or switching plugins
+  // during async API calls or Step-Up dialogs never leaks data or mutates the wrong plugin.
+  const sessionVersion = uiSessionVersion;
+  const pluginId = configPlugin.value.id;
+  const bridgeToken = uiSession.value.bridge_token;
+
   const requestID = typeof message.request_id === "string" ? message.request_id.trim() : "";
+  const key = bridgeRequestKey(sessionVersion, requestID);
   const expectsResponse =
     message.type === "config.load" ||
     message.type === "config.save" ||
     message.type === "config.test" ||
     message.type === "plugin.status";
+  const usesStepUp =
+    message.type === "config.save" || message.type === "config.test";
   if (expectsResponse) {
-    if (!requestID || pendingBridgeRequests.has(requestID)) return;
-    registerBridgeRequest(requestID);
+    if (!requestID || pendingBridgeRequests.has(key)) return;
+    registerBridgeRequest(sessionVersion, requestID, usesStepUp);
   }
 
   try {
     switch (message.type) {
       case "sub2api.plugin.ready":
-        uiLoading.value = false;
+        if (sessionVersion === uiSessionVersion) uiLoading.value = false;
         break;
       case "config.load": {
-        const config = await adminAPI.plugins.getConfig(configPlugin.value.id);
-        postBridgeResult(message, { ok: true, config });
+        const config = await adminAPI.plugins.getConfig(pluginId);
+        postBridgeResult(sessionVersion, bridgeToken, message, {
+          ok: true,
+          config,
+        });
         break;
       }
       case "config.save": {
@@ -642,21 +695,27 @@ async function handleBridgeMessage(event: MessageEvent): Promise<void> {
         ) {
           throw new Error(t("admin.plugins.bridgeRejected"));
         }
-        const config = await pluginStepUp.run(() =>
-          adminAPI.plugins.saveConfig(
-            configPlugin.value!.id,
-            message.config as Record<string, unknown>,
-          ),
-        );
-        postBridgeResult(message, { ok: true, config });
+        const configPayload = message.config as Record<string, unknown>;
+        const config = await pluginStepUp.run(() => {
+          armBridgeRequestTimeout(sessionVersion, requestID);
+          return adminAPI.plugins.saveConfig(pluginId, configPayload);
+        });
+        postBridgeResult(sessionVersion, bridgeToken, message, {
+          ok: true,
+          config,
+        });
         appStore.showSuccess(t("common.saved"));
         break;
       }
       case "config.test": {
-        const result = await pluginStepUp.run(() =>
-          adminAPI.plugins.test(configPlugin.value!.id),
-        );
-        postBridgeResult(message, { ok: result.success, result });
+        const result = await pluginStepUp.run(() => {
+          armBridgeRequestTimeout(sessionVersion, requestID);
+          return adminAPI.plugins.test(pluginId);
+        });
+        postBridgeResult(sessionVersion, bridgeToken, message, {
+          ok: result.success,
+          result,
+        });
         // A successful result is delivered back to the plugin UI, which owns how it
         // presents it (inline status, or an explicit ui.notify). Only force a host
         // toast on failure so genuine errors are never silently dropped — plugins
@@ -671,13 +730,16 @@ async function handleBridgeMessage(event: MessageEvent): Promise<void> {
         // effects, so it is intentionally NOT step-up gated and never raises a host
         // toast — the plugin UI renders it however it likes. This is the generic
         // channel for any plugin to surface live state without abusing config.test.
-        const result = await adminAPI.plugins.status(configPlugin.value!.id);
-        postBridgeResult(message, { ok: true, result });
+        const result = await adminAPI.plugins.status(pluginId);
+        postBridgeResult(sessionVersion, bridgeToken, message, {
+          ok: true,
+          result,
+        });
         break;
       }
       case "ui.resize": {
         const height = Number(message.height);
-        if (Number.isFinite(height))
+        if (sessionVersion === uiSessionVersion && Number.isFinite(height))
           iframeHeight.value = Math.min(960, Math.max(520, Math.round(height)));
         break;
       }
@@ -695,7 +757,7 @@ async function handleBridgeMessage(event: MessageEvent): Promise<void> {
     }
   } catch (error: unknown) {
     if (isStepUpBlocked(error)) reportSensitiveActionError(error);
-    postBridgeResult(message, {
+    postBridgeResult(sessionVersion, bridgeToken, message, {
       ok: false,
       error: isStepUpCancelled(error) ? t("common.cancel") : errorMessage(error),
     });

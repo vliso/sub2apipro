@@ -281,6 +281,7 @@ func TestContentModerationTestAPIKeysProxySemantics(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(moderationAPIResponse{Results: []moderationAPIResult{{Flagged: false}}})
 	}))
 	defer directSrv.Close()
+	svc.httpClient = directSrv.Client()
 
 	before := proxied.Load()
 	result, err = svc.TestAPIKeys(context.Background(), TestContentModerationAPIKeysInput{

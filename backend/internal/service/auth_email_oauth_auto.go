@@ -99,17 +99,20 @@ func (s *AuthService) loginOrRegisterVerifiedEmailOAuth(
 	user := identityUser
 	created := false
 	if user == nil {
-		user, err = s.userRepo.GetByEmail(ctx, email)
-		if err != nil {
-			if errors.Is(err, ErrUserNotFound) {
+		existingByEmail, lookupErr := s.userRepo.GetByEmail(ctx, email)
+		if lookupErr != nil {
+			if errors.Is(lookupErr, ErrUserNotFound) {
 				user, created, err = s.createEmailOAuthUser(ctx, email, input.Username, providerType, invitationCode, affiliateCode)
 				if err != nil {
 					return nil, nil, err
 				}
 			} else {
-				logger.LegacyPrintf("service.auth", "[Auth] Database error during %s oauth login: %v", providerType, err)
+				logger.LegacyPrintf("service.auth", "[Auth] Database error during %s oauth login: %v", providerType, lookupErr)
 				return nil, nil, ErrServiceUnavailable
 			}
+		} else if existingByEmail != nil {
+			// 安全策略：未绑定的第三方 OAuth 身份不得仅凭邮箱自动接管已有本地账号（须先完成本地密码/2FA 校验）。
+			return nil, nil, infraerrors.Conflict("OAUTH_BIND_LOGIN_REQUIRED", "existing account with this email must sign in with password before binding oauth")
 		}
 	}
 
@@ -233,16 +236,11 @@ func (s *AuthService) createEmailOAuthUser(ctx context.Context, email, username,
 	if createErr != nil {
 		switch {
 		case errors.Is(createErr, ErrEmailExists):
-			existing, loadErr := s.userRepo.GetByEmail(ctx, email)
-			if loadErr != nil {
-				if errors.Is(loadErr, ErrUserNotFound) {
-					// 命中的是不同字面邮箱的别名冲突（如 +tag / Gmail 点号变体），不得归并给他人。
-					return nil, false, ErrEmailExists
-				}
-				return nil, false, ErrServiceUnavailable
-			}
-			// 并发竞态命中同一邮箱的已存在账号：标记 created=false，避免跳过首绑设置或重复发放注册优惠码。
-			return existing, false, nil
+			// 安全策略：并发注册竞态命中已存在邮箱或邮箱别名冲突时，严禁静默合并到既有本地账号。
+			return nil, false, infraerrors.Conflict(
+				"OAUTH_BIND_LOGIN_REQUIRED",
+				"existing account with this email must sign in with password before binding oauth",
+			)
 		case errors.Is(createErr, ErrEmailSuffixNotAllowed):
 			return nil, false, createErr
 		case errors.Is(createErr, ErrEmailDomainRegistrationLimit):

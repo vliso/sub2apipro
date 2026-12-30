@@ -272,17 +272,27 @@ async function loadGroups() {
   catch (error) { loadErrors.groups = errorMessage(error, 'admin.promptAudit.errors.loadGroups') }
   finally { loading.groups = false }
 }
+let eventsSeq = 0
+let detailSeq = 0
+let deletePreviewSeq = 0
+
 async function loadEvents() {
+  const seq = ++eventsSeq
   loading.events = true
   loadErrors.events = ''
   try {
     const result = await promptAuditAPI.listEvents(appliedFilters.value, events.page, events.page_size)
+    if (seq !== eventsSeq) return
     Object.assign(events, result)
     selectedEventIds.value = []
   } catch (error) {
-    loadErrors.events = errorMessage(error, 'admin.promptAudit.errors.loadEvents')
+    if (seq === eventsSeq) {
+      loadErrors.events = errorMessage(error, 'admin.promptAudit.errors.loadEvents')
+    }
   } finally {
-    loading.events = false
+    if (seq === eventsSeq) {
+      loading.events = false
+    }
   }
 }
 async function loadInitial() {
@@ -355,14 +365,26 @@ function applyEventFilters(value: PromptEventFilters) {
 function changePage(value: number) { events.page = value; void loadEvents() }
 function changePageSize(value: number) { events.page_size = value; events.page = 1; void loadEvents() }
 async function openEvent(id: number) {
+  const seq = ++detailSeq
   showEventDetail.value = true
   loading.detail = true
   activeEvent.value = null
-  try { activeEvent.value = await promptAuditAPI.getEvent(id) }
-  catch (error) { appStore.showError(errorMessage(error, 'admin.promptAudit.errors.loadDetail')); showEventDetail.value = false }
-  finally { loading.detail = false }
+  try {
+    const event = await promptAuditAPI.getEvent(id)
+    if (seq !== detailSeq || !showEventDetail.value) return
+    activeEvent.value = event
+  } catch (error) {
+    if (seq === detailSeq) {
+      appStore.showError(errorMessage(error, 'admin.promptAudit.errors.loadDetail'))
+      showEventDetail.value = false
+    }
+  } finally {
+    if (seq === detailSeq) {
+      loading.detail = false
+    }
+  }
 }
-function closeEventDetail() { showEventDetail.value = false; activeEvent.value = null }
+function closeEventDetail() { detailSeq++; showEventDetail.value = false; activeEvent.value = null }
 function requestSingleDelete(id: number) { deleteRequest.mode = 'single'; deleteRequest.ids = [id] }
 function requestBatchDelete() { if (selectedEventIds.value.length) { deleteRequest.mode = 'batch'; deleteRequest.ids = [...selectedEventIds.value] } }
 function clearDeleteRequest() { deleteRequest.mode = ''; deleteRequest.ids = [] }
@@ -380,6 +402,7 @@ async function confirmIDDelete() {
   finally { loading.deleting = false }
 }
 function clearDeletePreview() {
+  deletePreviewSeq++
   deletePreview.value = null
   deletePreviewFilters.value = null
 }
@@ -392,14 +415,23 @@ function closeFilterDelete() {
   clearDeletePreview()
 }
 async function runFilterDeletePreview(value: PromptEventFilters) {
+  const seq = ++deletePreviewSeq
   loading.previewing = true
   try {
-    deletePreview.value = await promptAuditAPI.previewDelete(value)
+    const result = await promptAuditAPI.previewDelete(value)
+    if (seq !== deletePreviewSeq || !showFilterDelete.value) return
+    deletePreview.value = result
     deletePreviewFilters.value = cloneData(value)
   } catch (error) {
-    clearDeletePreview()
-    appStore.showError(errorMessage(error, 'admin.promptAudit.errors.previewDelete'))
-  } finally { loading.previewing = false }
+    if (seq === deletePreviewSeq) {
+      clearDeletePreview()
+      appStore.showError(errorMessage(error, 'admin.promptAudit.errors.previewDelete'))
+    }
+  } finally {
+    if (seq === deletePreviewSeq) {
+      loading.previewing = false
+    }
+  }
 }
 async function confirmFilterDelete(filters?: PromptEventFilters) {
   if (loading.deleting) return
@@ -407,10 +439,12 @@ async function confirmFilterDelete(filters?: PromptEventFilters) {
   try {
     let preview = deletePreview.value
     let previewFilters = deletePreviewFilters.value ? cloneData(deletePreviewFilters.value) : null
-    // One-click path: no fresh preview (never requested, or cleared by a
-    // criteria change) — mint the confirmation token on the fly from the
-    // criteria the dialog just emitted, then delete in the same action.
-    if ((!preview || !previewFilters) && filters) {
+    const filtersMismatch =
+      Boolean(filters && previewFilters) &&
+      JSON.stringify(filters) !== JSON.stringify(previewFilters)
+    // One-click path or stale/mismatched preview: always mint a fresh confirmation
+    // token from the exact criteria currently shown in the dialog before deleting.
+    if ((!preview || !previewFilters || filtersMismatch) && filters) {
       preview = await promptAuditAPI.previewDelete(filters)
       previewFilters = cloneData(filters)
     }

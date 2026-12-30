@@ -43,7 +43,6 @@
               v-model="formData.username"
               type="text"
               required
-              autofocus
               autocomplete="username"
               maxlength="32"
               :disabled="registrationActionDisabled"
@@ -130,7 +129,7 @@
                 required
                 autocomplete="new-password"
                 :disabled="registrationActionDisabled"
-                class="input h-[38px] pr-9 text-sm"
+                class="input h-11 pr-12 text-sm"
                 :class="{ 'input-error': Boolean(errors.password) }"
                 :placeholder="
                   t('auth.modal.passwordRangePlaceholder', {
@@ -142,10 +141,13 @@
               <button
                 type="button"
                 :disabled="registrationActionDisabled"
-                class="absolute inset-y-0 right-0 flex items-center pr-2.5 text-gray-400 transition-colors hover:text-gray-700 dark:hover:text-dark-200"
+                class="absolute inset-y-0 right-0 flex w-11 items-center justify-center text-gray-400 transition-colors hover:text-gray-700 dark:hover:text-dark-200"
+                :aria-label="t('auth.modal.showPassword')"
+                aria-controls="vsve-reg-password"
+                :aria-pressed="showPassword"
                 @click="showPassword = !showPassword"
               >
-                <Icon :name="showPassword ? 'eyeOff' : 'eye'" size="sm" />
+                <Icon :name="showPassword ? 'eyeOff' : 'eye'" size="sm" aria-hidden="true" />
               </button>
             </div>
             <p v-if="errors.password" class="mt-1 text-[11px] text-red-600 dark:text-red-400">
@@ -166,17 +168,20 @@
                 required
                 autocomplete="new-password"
                 :disabled="registrationActionDisabled"
-                class="input h-[38px] pr-9 text-sm"
+                class="input h-11 pr-12 text-sm"
                 :class="{ 'input-error': Boolean(errors.confirmPassword) }"
                 :placeholder="t('auth.modal.confirmPasswordPlaceholder')"
               />
               <button
                 type="button"
                 :disabled="registrationActionDisabled"
-                class="absolute inset-y-0 right-0 flex items-center pr-2.5 text-gray-400 transition-colors hover:text-gray-700 dark:hover:text-dark-200"
+                class="absolute inset-y-0 right-0 flex w-11 items-center justify-center text-gray-400 transition-colors hover:text-gray-700 dark:hover:text-dark-200"
+                :aria-label="t('auth.modal.showConfirmationPassword')"
+                aria-controls="vsve-reg-confirm-password"
+                :aria-pressed="showConfirmPassword"
                 @click="showConfirmPassword = !showConfirmPassword"
               >
-                <Icon :name="showConfirmPassword ? 'eyeOff' : 'eye'" size="sm" />
+                <Icon :name="showConfirmPassword ? 'eyeOff' : 'eye'" size="sm" aria-hidden="true" />
               </button>
             </div>
             <p v-if="errors.confirmPassword" class="mt-1 text-[11px] text-red-600 dark:text-red-400">
@@ -682,6 +687,7 @@ const promoValidation = reactive({
   message: '',
 })
 let promoValidateTimeout: ReturnType<typeof setTimeout> | null = null
+let promoValidateSeq = 0
 
 const invitationValidation = reactive({
   valid: false,
@@ -689,24 +695,33 @@ const invitationValidation = reactive({
   message: '',
 })
 let invitationValidateTimeout: ReturnType<typeof setTimeout> | null = null
+let invitationValidateSeq = 0
 
 function handlePromoCodeInput(): void {
+  if (promoValidateTimeout) {
+    clearTimeout(promoValidateTimeout)
+    promoValidateTimeout = null
+  }
+  promoValidateSeq++
   const code = formData.promo_code.trim()
   promoValidation.valid = false
   promoValidation.invalid = false
   promoValidation.bonusAmount = null
   promoValidation.message = ''
   if (!code) return
-  if (promoValidateTimeout) clearTimeout(promoValidateTimeout)
   promoValidateTimeout = setTimeout(() => {
+    promoValidateTimeout = null
     void validatePromoCodeNow(code)
   }, 450)
 }
 
 async function validatePromoCodeNow(code: string): Promise<void> {
-  if (!code.trim()) return
+  const trimmed = code.trim()
+  if (!trimmed) return
+  const seq = ++promoValidateSeq
   try {
-    const result = await validatePromoCode(code)
+    const result = await validatePromoCode(trimmed)
+    if (seq !== promoValidateSeq || formData.promo_code.trim() !== trimmed) return
     if (result.valid) {
       promoValidation.valid = true
       promoValidation.invalid = false
@@ -717,6 +732,7 @@ async function validatePromoCodeNow(code: string): Promise<void> {
       promoValidation.message = t('auth.promoCodeInvalid')
     }
   } catch {
+    if (seq !== promoValidateSeq || formData.promo_code.trim() !== trimmed) return
     promoValidation.valid = false
     promoValidation.invalid = true
     promoValidation.message = t('auth.promoCodeInvalid')
@@ -724,21 +740,30 @@ async function validatePromoCodeNow(code: string): Promise<void> {
 }
 
 function handleInvitationCodeInput(): void {
+  if (invitationValidateTimeout) {
+    clearTimeout(invitationValidateTimeout)
+    invitationValidateTimeout = null
+  }
+  invitationValidateSeq++
   const code = formData.invitation_code.trim()
   invitationValidation.valid = false
   invitationValidation.invalid = false
   invitationValidation.message = ''
   errors.invitationCode = ''
   if (!code) return
-  if (invitationValidateTimeout) clearTimeout(invitationValidateTimeout)
   invitationValidateTimeout = setTimeout(() => {
+    invitationValidateTimeout = null
     void validateInvitationCodeNow(code)
   }, 450)
 }
 
 async function validateInvitationCodeNow(code: string): Promise<void> {
+  const trimmed = code.trim()
+  if (!trimmed) return
+  const seq = ++invitationValidateSeq
   try {
-    const result = await validateInvitationCode(code)
+    const result = await validateInvitationCode(trimmed)
+    if (seq !== invitationValidateSeq || formData.invitation_code.trim() !== trimmed) return
     if (result.valid) {
       invitationValidation.valid = true
       invitationValidation.invalid = false
@@ -748,6 +773,7 @@ async function validateInvitationCodeNow(code: string): Promise<void> {
       invitationValidation.message = t('auth.invitationCodeInvalid')
     }
   } catch {
+    if (seq !== invitationValidateSeq || formData.invitation_code.trim() !== trimmed) return
     invitationValidation.valid = false
     invitationValidation.invalid = true
     invitationValidation.message = t('auth.invitationCodeInvalid')
@@ -776,8 +802,16 @@ onUnmounted(() => {
     clearInterval(countdownTimer)
     countdownTimer = null
   }
-  if (promoValidateTimeout) clearTimeout(promoValidateTimeout)
-  if (invitationValidateTimeout) clearTimeout(invitationValidateTimeout)
+  if (promoValidateTimeout) {
+    clearTimeout(promoValidateTimeout)
+    promoValidateTimeout = null
+  }
+  if (invitationValidateTimeout) {
+    clearTimeout(invitationValidateTimeout)
+    invitationValidateTimeout = null
+  }
+  promoValidateSeq++
+  invitationValidateSeq++
 })
 
 function startCountdown(seconds: number): void {

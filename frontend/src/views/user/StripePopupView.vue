@@ -56,9 +56,10 @@
 import { computed, ref, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
+import { usePaymentStore } from '@/stores/payment'
+import { isPaymentConfirmed, paymentTerminalErrors } from '@/components/payment/orderStatus'
 import { extractI18nErrorMessage } from '@/utils/apiError'
 import { isMobileDevice } from '@/utils/device'
-import { buildApiUrl } from '@/api/client'
 
 interface StripeWithWechatPay {
   confirmWechatPayPayment(clientSecret: string, options: Record<string, unknown>): Promise<{ error?: { message?: string }; paymentIntent?: { status: string } }>
@@ -72,10 +73,19 @@ const DEFAULT_METHOD_COLOR = '#635bff'
 
 const { t } = useI18n()
 const route = useRoute()
+const paymentStore = usePaymentStore()
 
-const orderId = String(route.query.order_id || '')
-const method = String(route.query.method || 'alipay')
-const amount = String(route.query.amount || '')
+function readQueryString(key: string): string {
+  const value = route.query[key]
+  if (Array.isArray(value)) return typeof value[0] === 'string' ? value[0] : ''
+  return typeof value === 'string' ? value : ''
+}
+
+const parsedOrderId = Number(readQueryString('order_id'))
+const validOrderId = Number.isSafeInteger(parsedOrderId) && parsedOrderId > 0 ? parsedOrderId : 0
+const orderId = validOrderId > 0 ? String(validOrderId) : ''
+const method = readQueryString('method') || 'alipay'
+const amount = readQueryString('amount')
 
 const methodColor = computed(() => METHOD_COLORS[method] || DEFAULT_METHOD_COLOR)
 
@@ -83,22 +93,52 @@ const error = ref('')
 const success = ref(false)
 const hint = ref(t('payment.stripePopup.redirecting'))
 
+let disposed = false
 let pollTimer: ReturnType<typeof setInterval> | null = null
 let initTimeoutTimer: ReturnType<typeof setTimeout> | null = null
+let closeTimer: ReturnType<typeof setTimeout> | null = null
 let messageHandler: ((event: MessageEvent) => void) | null = null
 
 function closeWindow() { window.close() }
 
+function clearPollTimer() {
+  if (pollTimer !== null) {
+    clearInterval(pollTimer)
+    pollTimer = null
+  }
+}
+
 function clearInitTimeout() {
-  if (initTimeoutTimer) {
+  if (initTimeoutTimer !== null) {
     clearTimeout(initTimeoutTimer)
     initTimeoutTimer = null
   }
 }
 
+function clearCloseTimer() {
+  if (closeTimer !== null) {
+    clearTimeout(closeTimer)
+    closeTimer = null
+  }
+}
+
+function scheduleClose() {
+  if (disposed) return
+  clearCloseTimer()
+  closeTimer = setTimeout(() => {
+    closeTimer = null
+    if (!disposed) closeWindow()
+  }, 2000)
+}
+
 onMounted(() => {
+  if (!validOrderId) {
+    error.value = t('payment.stripeMissingParams')
+    return
+  }
+
   messageHandler = (event: MessageEvent) => {
-    if (event.origin !== window.location.origin) return
+    if (disposed || event.origin !== window.location.origin) return
     if (event.data?.type !== 'STRIPE_POPUP_INIT') return
     // INIT 已到达，取消兜底超时，避免长时间的扫码支付被误判为超时。
     clearInitTimeout()
@@ -106,7 +146,9 @@ onMounted(() => {
       window.removeEventListener('message', messageHandler)
       messageHandler = null
     }
-    initStripe(event.data.clientSecret, event.data.publishableKey)
+    const clientSecret = typeof event.data.clientSecret === 'string' ? event.data.clientSecret : ''
+    const publishableKey = typeof event.data.publishableKey === 'string' ? event.data.publishableKey : ''
+    void initStripe(clientSecret, publishableKey)
   }
   window.addEventListener('message', messageHandler)
 
@@ -116,15 +158,18 @@ onMounted(() => {
 
   // 仅兜底“父窗口始终未发 STRIPE_POPUP_INIT”的场景。
   initTimeoutTimer = setTimeout(() => {
-    if (!error.value && !success.value) {
+    initTimeoutTimer = null
+    if (!disposed && !error.value && !success.value) {
       error.value = t('payment.stripePopup.timeout')
     }
   }, 15000)
 })
 
 onUnmounted(() => {
-  if (pollTimer) { clearInterval(pollTimer); pollTimer = null }
+  disposed = true
+  clearPollTimer()
   clearInitTimeout()
+  clearCloseTimer()
   if (messageHandler) {
     window.removeEventListener('message', messageHandler)
     messageHandler = null
@@ -132,20 +177,24 @@ onUnmounted(() => {
 })
 
 async function initStripe(clientSecret: string, publishableKey: string) {
-  if (!clientSecret || !publishableKey) {
+  if (disposed) return
+  if (!validOrderId || !clientSecret || !publishableKey) {
     error.value = t('payment.stripeMissingParams')
     return
   }
   try {
     const { loadStripe } = await import('@stripe/stripe-js/pure')
+    if (disposed) return
     const stripe = await loadStripe(publishableKey)
+    if (disposed) return
     if (!stripe) { error.value = t('payment.stripeLoadFailed'); return }
 
-    const returnUrl = window.location.origin + '/payment/result?order_id=' + orderId + '&status=success'
+    const returnUrl = `${window.location.origin}/payment/result?order_id=${encodeURIComponent(String(validOrderId))}&status=success`
 
     if (method === 'alipay') {
       // Alipay: redirect this popup to Alipay payment page
       const { error: err } = await stripe.confirmAlipayPayment(clientSecret, { return_url: returnUrl })
+      if (disposed) return
       if (err) error.value = err.message || t('payment.result.failed')
     } else if (method === 'wechat_pay') {
       // WeChat: Stripe shows its built-in QR dialog, user scans, promise resolves
@@ -153,44 +202,47 @@ async function initStripe(clientSecret: string, publishableKey: string) {
       const result = await (stripe as unknown as StripeWithWechatPay).confirmWechatPayPayment(clientSecret, {
         payment_method_options: { wechat_pay: { client: isMobileDevice() ? 'mobile_web' : 'web' } },
       })
+      if (disposed) return
       if (result.error) {
         error.value = result.error.message || t('payment.result.failed')
       } else if (result.paymentIntent?.status === 'succeeded') {
         success.value = true
-        setTimeout(closeWindow, 2000)
+        scheduleClose()
       } else {
         // Payment not completed (user closed QR dialog)
         startPolling()
       }
     }
   } catch (err: unknown) {
-    error.value = extractI18nErrorMessage(err, t, 'payment.errors', t('payment.stripeLoadFailed'))
+    if (!disposed) {
+      error.value = extractI18nErrorMessage(err, t, 'payment.errors', t('payment.stripeLoadFailed'))
+    }
   }
 }
 
 function startPolling() {
+  if (disposed || !validOrderId || pollTimer !== null) return
   let inFlight = false
   pollTimer = setInterval(async () => {
     // 防重入：接口响应慢于轮询间隔时避免并发重叠请求。
-    if (inFlight) return
+    if (disposed || inFlight || pollTimer === null) return
     inFlight = true
     try {
-      // access token 存储在 localStorage 的 'auth_token' 键下（见 api/client.ts），
-      // 之前误读 'token' 导致轮询请求不带认证、永远 401，支付成功无法被检测到。
-      const token = localStorage.getItem('auth_token') || ''
-      const res = await fetch(buildApiUrl(`/payment/orders/${orderId}`), {
-        headers: token ? { Authorization: 'Bearer ' + token } : {},
-        credentials: 'include',
-      })
-      if (!res.ok) return
-      const data = await res.json()
-      const status = data?.data?.status
-      if (status === 'COMPLETED' || status === 'PAID') {
-        if (pollTimer) { clearInterval(pollTimer); pollTimer = null }
+      const order = await paymentStore.pollOrderStatus(validOrderId)
+      if (disposed || pollTimer === null || !order) return
+      const status = String(order.status || '').trim().toUpperCase()
+      if (isPaymentConfirmed(status)) {
+        clearPollTimer()
         success.value = true
-        setTimeout(closeWindow, 2000)
+        scheduleClose()
+        return
       }
-    } catch { /* ignore */ } finally {
+      const terminalKey = paymentTerminalErrors.get(status)
+      if (terminalKey) {
+        clearPollTimer()
+        error.value = t(terminalKey)
+      }
+    } catch { /* ignore transient network error */ } finally {
       inFlight = false
     }
   }, 3000)

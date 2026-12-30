@@ -366,3 +366,25 @@ func TestUserUsageSnapshotRejectsInvalidIncludeFlags(t *testing.T) {
 		require.Equal(t, http.StatusBadRequest, rec.Code, query)
 	}
 }
+
+func TestUserUsageExactWindow(t *testing.T) {
+	repo := &userUsageRepoCapture{}
+	router := newUserUsageRequestTypeTestRouter(repo)
+	for _, endpoint := range []string{"/usage", "/usage/stats"} {
+		rec := httptest.NewRecorder()
+		query := "?timezone=UTC&nocache=1&start_date=2026-09-12&end_date=2026-09-13&start_time=2026-09-12T12:00:00.345Z&end_time=2026-09-13T12:00:00.345Z"
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, endpoint+query, nil))
+		require.Equal(t, http.StatusOK, rec.Code)
+		for _, bad := range []string{"?start_time=bad", "?end_time=2026-09-13T12:00:00Z", "?start_time=2026-09-13T12:00:00Z&end_time=2026-09-12T12:00:00Z"} {
+			rec = httptest.NewRecorder()
+			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, endpoint+bad, nil))
+			require.Equal(t, http.StatusBadRequest, rec.Code)
+		}
+	}
+	for _, filter := range []usagestats.UsageLogFilters{repo.listFilters, repo.statsFilters} {
+		require.NotNil(t, filter.StartTime)
+		require.NotNil(t, filter.EndTime)
+		require.Equal(t, "2026-09-12T12:00:00.345Z", filter.StartTime.UTC().Format(time.RFC3339Nano))
+		require.Equal(t, 24*time.Hour, filter.EndTime.Sub(*filter.StartTime))
+	}
+}

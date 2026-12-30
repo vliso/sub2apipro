@@ -1,13 +1,14 @@
 <template>
   <div class="space-y-2.5 border-t border-[var(--vsve-kumo-hairline)] pt-4" data-tour="key-form-group">
-    <div class="flex items-center justify-between gap-2">
+    <div class="flex flex-wrap items-center justify-between gap-2">
       <span class="text-xs font-semibold text-gray-900 dark:text-white">
         {{ t('keys.routingAndGroup') }}
       </span>
       <span
         v-if="selectedGroupMeta"
-        class="inline-flex max-w-[220px] items-center gap-1 truncate rounded-full border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)] px-2 py-0.5 text-[11px] font-medium text-gray-700 dark:text-dark-200"
+        class="inline-flex max-w-[min(220px,100%)] items-center gap-1 truncate rounded-full border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)] px-2 py-0.5 text-[11px] font-medium text-gray-700 dark:text-dark-200"
       >
+        <PlatformIcon :platform="selectedGroupMeta.platform" size="sm" branded />
         <span class="truncate">{{ selectedGroupMeta.name }}</span>
         <span class="vsve-mono-num font-mono text-gray-500 dark:text-dark-400">
           {{ formatRateBadge(selectedGroupMeta) }}
@@ -24,15 +25,17 @@
       <button
         v-for="tab in providerTabs"
         :key="tab.value"
+        :aria-pressed="activeProviderFilter === tab.value"
         type="button"
         :class="[
-          'rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors',
+          'inline-flex items-center gap-1.5 rounded-full border [@media(pointer:coarse)]:min-h-11 px-2.5 py-0.5 text-[11px] font-medium transition-colors',
           activeProviderFilter === tab.value
-            ? 'border-gray-950 bg-gray-950 text-white dark:border-white dark:bg-white dark:text-gray-950'
+            ? 'border-gray-950 bg-[var(--vsve-kumo-elevated)] text-gray-950 dark:border-white dark:text-white'
             : 'border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] text-gray-600 hover:border-gray-400 dark:text-dark-300'
         ]"
         @click="activeProviderFilter = tab.value"
       >
+        <PlatformIcon v-if="tab.value === 'anthropic' || tab.value === 'openai'" :platform="tab.value" size="sm" branded />
         {{ tab.label }}
         <span class="ml-0.5 opacity-70">{{ tab.count }}</span>
       </button>
@@ -65,11 +68,11 @@
             class="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)]"
             aria-hidden="true"
           >
-            <PlatformIcon :platform="group.platform" size="sm" />
+            <PlatformIcon :platform="group.platform" size="list" branded />
           </span>
           <div class="min-w-0">
             <div class="flex flex-wrap items-center gap-1">
-              <span class="truncate text-xs font-semibold text-gray-950 dark:text-white">
+              <span class="min-w-0 text-xs font-semibold text-gray-950 [overflow-wrap:anywhere] dark:text-white">
                 {{ group.name }}
               </span>
               <span

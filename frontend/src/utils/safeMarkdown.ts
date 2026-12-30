@@ -4,6 +4,9 @@ import DOMPurify from 'dompurify'
 const SAFE_URI_REGEXP =
   /^(?:(?:https?|mailto|tel):|data:image\/(?:png|jpe?g|gif|webp|avif);base64,|#|(?!\/\/)\/)/i
 
+const SAFE_IMG_SRC_REGEXP =
+  /^(?:https?:\/\/|data:image\/(?:png|jpe?g|gif|webp|avif);base64,|\/(?![/\\]))/i
+
 const FORBID_TAGS = [
   'style',
   'form',
@@ -23,10 +26,8 @@ export interface SafeMarkdownOptions {
   breaks?: boolean
 }
 
-export function renderSafeMarkdown(md: string, options?: SafeMarkdownOptions): string {
-  if (!md) return ''
-  const parser = options?.breaks ? breaksMarked : defaultMarked
-  const dirty = parser.parse(md) as string
+export function sanitizeSafeHtml(dirty: string): string {
+  if (!dirty) return ''
 
   if (typeof document === 'undefined') {
     // Non-DOM fallback: omit target/rel from ADD_ATTR so DOMPurify strips untrusted link targets.
@@ -56,9 +57,21 @@ export function renderSafeMarkdown(md: string, options?: SafeMarkdownOptions): s
     }
   })
   fragment.querySelectorAll('img[src]').forEach((img) => {
+    const src = (img.getAttribute('src') || '').trim()
+    if (!SAFE_IMG_SRC_REGEXP.test(src)) {
+      img.removeAttribute('src')
+      return
+    }
     img.setAttribute('referrerpolicy', 'no-referrer')
   })
   const container = document.createElement('div')
   container.appendChild(fragment)
   return container.innerHTML
+}
+
+export function renderSafeMarkdown(md: string, options?: SafeMarkdownOptions): string {
+  if (!md) return ''
+  const parser = options?.breaks ? breaksMarked : defaultMarked
+  const dirty = parser.parse(md) as string
+  return sanitizeSafeHtml(dirty)
 }

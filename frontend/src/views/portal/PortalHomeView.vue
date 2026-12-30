@@ -2,14 +2,14 @@
   <!-- Admin Custom HTML / URL Home Override Compatibility -->
   <div v-if="hasHomeContent" class="min-h-screen">
     <iframe
-      v-if="isHomeContentUrl"
-      :src="homeContent.trim()"
-      sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+      v-if="isHomeContentUrl && safeHomeIframeUrl"
+      :src="safeHomeIframeUrl"
+      sandbox="allow-scripts allow-forms allow-popups"
       referrerpolicy="no-referrer"
       class="h-screen w-full border-0"
       allowfullscreen
     />
-    <div v-else v-html="sanitizedHomeContent" />
+    <div v-else-if="!isHomeContentUrl" v-html="sanitizedHomeContent" />
   </div>
 
   <!-- Standard VSVE Minimalist Architectural Home Page -->
@@ -357,13 +357,12 @@
           class="group flex cursor-pointer flex-col justify-between rounded-xl border border-gray-200/90 bg-white p-4 transition-all duration-200 hover:-translate-y-0.5 hover:border-gray-300 hover:shadow-md hover:shadow-gray-950/[0.04] dark:border-dark-800 dark:bg-dark-900 dark:hover:border-dark-600"
           @click="handleOpenModelDetail(entry.name)"
         >
-          <!-- Header: Brand-Tinted Icon Well + Model Name + Discount / Multiplier Badge -->
+          <!-- Header: Product mark + Model Name + Discount / Multiplier Badge -->
           <div class="flex items-start gap-3">
             <div
-              class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition-transform duration-200 group-hover:scale-105"
-              :class="getVendorWellClass(entry.vendor)"
+              class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)]"
             >
-              <ModelVendorIcon :vendor="entry.vendor" size="md" />
+              <ModelVendorIcon :model="entry.name" :vendor="entry.vendor" size="lg" />
             </div>
 
             <div class="min-w-0 flex-1">
@@ -560,9 +559,10 @@
 <script setup lang="ts">
 import PortalCode from '@/components/portal/PortalCode.vue'
 import { computed, onMounted, ref } from 'vue'
-import DOMPurify from 'dompurify'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+import { sanitizeSafeHtml } from '@/utils/safeMarkdown'
+import { sanitizeUrl } from '@/utils/url'
 import PortalLayout from '@/components/layout/PortalLayout.vue'
 import VsveTrueFocus from '@/components/portal/VsveTrueFocus.vue'
 import VsveTechText from '@/components/portal/VsveTechText.vue'
@@ -574,7 +574,6 @@ import {
   buildAggregatedCatalog,
   formatRateMultiplier,
   formatUsdPrice as formatCatalogPrice,
-  getVendorWellClass,
   type ModelVendorId,
 } from '@/components/modelPlaza/catalogUtils'
 import { buildGatewayUrl } from '@/api/url'
@@ -612,8 +611,11 @@ const isAuthenticated = computed(() => authStore.isAuthenticated)
 const homeContent = computed(() => appStore.cachedPublicSettings?.home_content || '')
 const hasHomeContent = computed(() => Boolean(homeContent.value.trim()))
 const isHomeContentUrl = computed(() => /^https?:\/\//i.test(homeContent.value.trim()))
+const safeHomeIframeUrl = computed(() =>
+  isHomeContentUrl.value ? sanitizeUrl(homeContent.value) : ''
+)
 const sanitizedHomeContent = computed(() =>
-  hasHomeContent.value && !isHomeContentUrl.value ? DOMPurify.sanitize(homeContent.value) : ''
+  hasHomeContent.value && !isHomeContentUrl.value ? sanitizeSafeHtml(homeContent.value) : ''
 )
 
 const modelPlazaEnabled = computed(
