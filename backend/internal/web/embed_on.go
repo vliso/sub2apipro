@@ -85,6 +85,8 @@ func NewFrontendServer(settingsProvider PublicSettingsProvider) (*FrontendServer
 func (s *FrontendServer) InvalidateCache() {
 	if s != nil && s.cache != nil {
 		s.cache.Invalidate()
+		// Requests after a save must not join the previous settings load.
+		s.indexSF.Forget("index-html")
 	}
 }
 
@@ -289,9 +291,10 @@ func safeImageURL(value string) string {
 // This ensures the browser tab shows the correct title before JS executes.
 func injectSiteTitle(html, settingsJSON []byte) []byte {
 	var cfg struct {
-		SiteName string `json:"site_name"`
+		SiteName     string `json:"site_name"`
+		SiteSubtitle string `json:"site_subtitle"`
 	}
-	if err := json.Unmarshal(settingsJSON, &cfg); err != nil || cfg.SiteName == "" {
+	if err := json.Unmarshal(settingsJSON, &cfg); err != nil || strings.TrimSpace(cfg.SiteName) == "" {
 		return html
 	}
 
@@ -302,7 +305,11 @@ func injectSiteTitle(html, settingsJSON []byte) []byte {
 		return html
 	}
 
-	newTitle := []byte("<title>" + htmlpkg.EscapeString(cfg.SiteName) + " - AI API Gateway</title>")
+	title := strings.TrimSpace(cfg.SiteName)
+	if subtitle := strings.TrimSpace(cfg.SiteSubtitle); subtitle != "" {
+		title += " - " + subtitle
+	}
+	newTitle := []byte("<title>" + htmlpkg.EscapeString(title) + "</title>")
 	var buf bytes.Buffer
 	buf.Write(html[:titleStart])
 	buf.Write(newTitle)

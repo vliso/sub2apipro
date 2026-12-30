@@ -12768,9 +12768,11 @@ async function saveSettings(confirmed: boolean | Event = false) {
     // Refresh cached settings so sidebar/header/currency update immediately
     clearUserDisplayCurrencyOverride();
     syncServerSiteCurrency(form.site_currency, form.site_currency_rate);
-    await appStore.fetchPublicSettings(true);
+    const refreshed = await appStore.fetchPublicSettings("after-save");
     await adminSettingsStore.fetch(true);
-    if (wsOk) {
+    if (refreshed === null) {
+      appStore.showWarning(t("admin.settings.publicRefreshFailed"));
+    } else if (wsOk) {
       appStore.showSuccess(t("admin.settings.settingsSaved"));
     }
   } catch (error: unknown) {

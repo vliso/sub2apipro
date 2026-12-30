@@ -752,7 +752,7 @@ export default {
         siteFaviconHint: 'Browser tab .ico or square PNG URL (defaults to /favicon.ico)',
         siteSubtitle: 'Site Subtitle',
         siteSubtitlePlaceholder: 'Unified AI Model API Gateway',
-        siteSubtitleHint: 'Displayed on login and register pages',
+        siteSubtitleHint: 'Shown on sign-in, registration and in the footer. The default home title adds this after the site name. Leave blank to use the site name alone.',
         apiBaseUrl: 'API Base URL',
         apiBaseUrlPlaceholder: 'https://api.example.com',
         apiBaseUrlHint:
@@ -1423,6 +1423,7 @@ export default {
       saveSettings: 'Save Settings',
       saving: 'Saving...',
       settingsSaved: 'Settings saved successfully',
+      publicRefreshFailed: 'Settings saved. Public information could not be refreshed. Reload the page later.',
       smtpConnectionSuccess: 'SMTP connection successful',
       testEmailSent: 'Test email sent successfully',
       failedToLoad: 'Failed to load settings',

@@ -43,6 +43,31 @@ func TestOptimizationDefaultsAndValidation(t *testing.T) {
 	}
 }
 
+func TestOptimizationHomeTitlePriority(t *testing.T) {
+	s := testSite()
+	s.Name = " Public "
+	s.Subtitle = " Portal "
+	s.SEO.Template = "{site} / {page}"
+	for _, tc := range []struct {
+		name, override, home, subtitle, want string
+	}{
+		{"explicit page", " Landing ", "Default", "Portal", "Landing"},
+		{"SEO home", " ", " Home ", "Portal", "Home"},
+		{"name and subtitle", "", " ", " Portal ", "Public - Portal"},
+		{"no separator for blank subtitle", "", "", "  ", "Public"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s.Subtitle = tc.subtitle
+			s.SEO.Title = tc.home
+			s.SEO.Pages["/"] = SEOPage{Title: tc.override}
+			pages := s.Pages()
+			require.Equal(t, tc.want, pages["/"].Title)
+			require.Equal(t, tc.want, pages["/"].ShareTitle)
+			require.Equal(t, "Public / 接口文档", pages["/docs"].Title)
+		})
+	}
+}
+
 func TestOptimizationPagesAndPermissions(t *testing.T) {
 	s := testSite()
 	s.SEO.Title = "Home"

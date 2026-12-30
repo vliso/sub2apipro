@@ -19,9 +19,12 @@
           :key="item.key"
           class="flex items-center justify-between gap-4 py-4"
         >
-          <div>
+          <div class="min-w-0">
             <h3 class="font-medium">{{ item.name }}</h3>
             <p class="opt-hint">{{ item.hint }}</p>
+            <p v-if="item.key === 'sitemap' && rules.sitemap" class="opt-hint break-all">
+              {{ sitemapStatus }}
+            </p>
           </div>
           <Toggle
             v-model="rules[item.key]"
@@ -128,9 +131,15 @@ import Select from '@/components/common/Select.vue'
 import { publicPaths, type Optimization, type PagePath } from '@/types/optimization'
 import { pageLabels } from './contentPreview'
 import type { Text } from './config'
-const props = defineProps<{ l: Text; privatePlaza: boolean; backendOnly: boolean }>()
+const props = defineProps<{ l: Text; privatePlaza: boolean; backendOnly: boolean; origin: string }>()
 const model = defineModel<Optimization>({ required: true })
 const rules = computed(() => model.value.indexing)
+const sitemapStatus = computed(() => {
+  if (props.backendOnly) return props.l('仅后台模式下不发布网站地图。', 'Backend-only mode prevents sitemap publication.')
+  if (!rules.value.index) return props.l('请先允许公开页面被索引。', 'Enable public page indexing first.')
+  if (!props.origin) return props.l('请先配置规范域名或前端地址。', 'Set a canonical domain or frontend URL first.')
+  return props.l('保存后的网站地图地址', 'Sitemap address after saving') + ' · ' + props.origin + '/sitemap.xml'
+})
 const labels = computed(() => pageLabels[props.l('zh', 'en') as 'zh' | 'en'])
 const switches = computed(() => {
   const l = props.l

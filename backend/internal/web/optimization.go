@@ -116,7 +116,32 @@ func renderRoute(entry *CachedHTML, r *http.Request) ([]byte, int) {
 	if path == "/" {
 		codes = entry.verification
 	}
-	return renderHead(entry.Content, p, codes), status
+	content := renderHead(entry.Content, p, codes)
+	if status == http.StatusOK && strings.HasPrefix(p.Robots, "index,") {
+		content = renderPublicSummary(content, path, p, entry.pages)
+	}
+	return content, status
+}
+
+// Include a readable summary for clients without JavaScript. Use the same
+// public page map as the head and never link to private or excluded routes.
+func renderPublicSummary(content []byte, path string, page optimization.PublishedPage, pages optimization.Pages) []byte {
+	var body strings.Builder
+	_, _ = body.WriteString("<noscript><main><h1>" + html.EscapeString(page.Title) + "</h1>")
+	if page.Description != "" {
+		_, _ = body.WriteString("<p>" + html.EscapeString(page.Description) + "</p>")
+	}
+	if strings.HasSuffix(page.Robots, ", follow") {
+		for _, route := range []string{"/", "/pricing", "/quickstart", "/docs", "/status"} {
+			target, ok := pages[route]
+			if !ok || route == path || !strings.HasPrefix(target.Robots, "index,") {
+				continue
+			}
+			_, _ = body.WriteString(`<p><a href="` + route + `">` + html.EscapeString(target.Title) + "</a></p>")
+		}
+	}
+	_, _ = body.WriteString("</main></noscript></body>")
+	return bytes.Replace(content, []byte("</body>"), []byte(body.String()), 1)
 }
 
 // Keep in sync with the static routes and aliases in frontend/src/router/index.ts.

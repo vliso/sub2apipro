@@ -429,6 +429,7 @@ export function deriveWeChatConnectStoredMode(
  */
 export interface SystemSettings {
   website_optimization?: import('@/types/optimization').Optimization
+  readonly optimization_fallback_origin?: string
   // Registration settings
   registration_enabled: boolean;
   email_verify_enabled: boolean;

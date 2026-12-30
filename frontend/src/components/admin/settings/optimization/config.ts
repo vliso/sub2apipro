@@ -10,6 +10,7 @@ export function siteDefaults(site: SiteDefaults): SiteDefaults {
     site_name,
     site_subtitle,
     frontend_url,
+    optimization_fallback_origin: site.optimization_fallback_origin,
     api_base_url,
     backend_mode_enabled: site.backend_mode_enabled,
     model_plaza_enabled: site.model_plaza_enabled,

@@ -54,6 +54,8 @@ func TestOptimizationHTMLRoutes(t *testing.T) {
 	require.Contains(t, home.Body.String(), `name="360-site-verification" content="valid"`)
 	require.NotContains(t, home.Body.String(), "<script>alert")
 	require.NotContains(t, home.Body.String(), "Agency</script>")
+	require.Contains(t, home.Body.String(), "<noscript><main><h1>Home &lt;&amp;&gt;</h1>")
+	require.NotContains(t, home.Body.String(), `href="/pricing"`)
 	etag := home.Header().Get("ETag")
 	docs := get("/docs", etag, "", 200)
 	require.NotEqual(t, etag, docs.Header().Get("ETag"))
@@ -62,12 +64,18 @@ func TestOptimizationHTMLRoutes(t *testing.T) {
 	get("/", etag, "", 304)
 	get("/", etag, "test2", 200)
 	for _, path := range []string{"/admin/settings", "/dashboard", "/?auth=login", "/docs?embedded=1", "/pricing", "/legal/terms", "/custom/123"} {
-		require.Contains(t, get(path, "", "", 200).Body.String(), `name="robots" content="noindex, nofollow"`, path)
+		body := get(path, "", "", 200).Body.String()
+		require.Contains(t, body, `name="robots" content="noindex, nofollow"`, path)
+		require.NotContains(t, body, "<noscript><main>", path)
 	}
 	require.Contains(t, get("/unknown-page", "", "", 404).Body.String(), "noindex")
 	provider.site.SEO.Title = "Changed"
+	provider.site.Indexing.Pages["/"] = optimization.Rule{Index: true, Follow: false}
 	s.InvalidateCache()
-	require.Contains(t, get("/", etag, "", 200).Body.String(), "<title>Changed</title>")
+	updated := get("/", etag, "", 200).Body.String()
+	require.Contains(t, updated, "<title>Changed</title>")
+	require.Contains(t, updated, "<noscript><main><h1>Changed</h1>")
+	require.NotContains(t, updated, `href="/docs"`)
 }
 func TestOptimizationInvalidationDuringRender(t *testing.T) {
 	c := NewHTMLCache()

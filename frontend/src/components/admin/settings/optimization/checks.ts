@@ -1,5 +1,5 @@
-import { publicPaths, type Optimization, type SiteDefaults } from '@/types/optimization'
-import { contentPreview } from './contentPreview'
+import { publicPaths, type Optimization, type PagePath, type SiteDefaults } from '@/types/optimization'
+import { contentPreview, publicOrigin } from './contentPreview'
 import type { Section, Text } from './config'
 
 export interface Issue {
@@ -15,27 +15,99 @@ export interface PublicFile {
   section: Section
   id: string
   enabled: boolean
+  blocked?: 'backend' | 'index' | 'origin'
   content?: string
   error?: string
 }
+function sitemapBlock(c: Optimization, site: SiteDefaults): PublicFile['blocked'] {
+  if (!c.indexing.sitemap) return
+  if (site.backend_mode_enabled) return 'backend'
+  if (!c.indexing.index) return 'index'
+  if (!publicOrigin(c, site)) return 'origin'
+}
+
 export function filesFor(c: Optimization, site: SiteDefaults): PublicFile[] {
   const open = !site.backend_mode_enabled
+  const blocked = sitemapBlock(c, site)
   return [
     { name: 'robots.txt', id: 'opt-robots', section: 'indexing', enabled: c.indexing.robots },
     {
       name: 'sitemap.xml',
       id: 'opt-sitemap',
       section: 'indexing',
-      enabled: open && c.indexing.index && c.indexing.sitemap
+      enabled: c.indexing.sitemap && !blocked,
+      blocked
     },
-    { name: 'llms.txt', id: 'opt-llms', section: 'geo', enabled: open && c.geo.llms },
-    { name: 'llms-full.txt', id: 'opt-full', section: 'geo', enabled: open && c.geo.full }
+    {
+      name: 'llms.txt', id: 'opt-llms', section: 'geo',
+      enabled: open && c.geo.llms,
+      blocked: !open && c.geo.llms ? 'backend' : undefined
+    },
+    {
+      name: 'llms-full.txt', id: 'opt-full', section: 'geo',
+      enabled: open && c.geo.full,
+      blocked: !open && c.geo.full ? 'backend' : undefined
+    }
   ]
+}
+
+export function blockedReason(reason: PublicFile['blocked'], l: Text) {
+  if (reason === 'backend') return l('仅后台模式下不发布此文件。', 'Backend-only mode prevents publication.')
+  if (reason === 'index') return l('请先允许公开页面被索引。', 'Enable public page indexing first.')
+  if (reason === 'origin') return l('请先配置规范域名或前端地址。', 'Set a canonical domain or frontend URL first.')
+  return ''
+}
+
+// Keep URL eligibility in sync with optimization.Site.Sitemap in the Go server.
+function expectedLocations(c: Optimization, site: SiteDefaults, origin: string) {
+  const locations = new Set<string>()
+  const included = (path: PagePath) =>
+    (path !== '/pricing' || (site.model_plaza_enabled && !site.model_plaza_require_auth)) &&
+    c.indexing.pages[path].index && c.indexing.pages[path].sitemap
+  for (const path of publicPaths.filter(included)) {
+    const href = c.seo.pages[path].canonical.trim() || origin + path
+    try {
+      const url = new URL(href)
+      if (url.origin !== origin || url.username || url.password) continue
+      const target = publicPaths.find((p) => p === url.pathname)
+      if (!target || included(target)) locations.add(url.href)
+    } catch {
+      // Incomplete canonical overrides are ignored by the publisher.
+    }
+  }
+  return locations
+}
+
+function validateSitemap(body: string, c: Optimization, site: SiteDefaults, origin: string, l: Text) {
+  const xml = new DOMParser().parseFromString(body, 'application/xml')
+  const root = xml.documentElement
+  if (root.localName !== 'urlset' || xml.querySelector('parsererror')) {
+    throw new Error(l('网站地图 XML 格式异常。', 'Invalid sitemap XML.'))
+  }
+  const entries = Array.from(root.children).filter((node) => node.localName === 'url')
+  if (!entries.length) {
+    throw new Error(l('网站地图为空，请检查页面收录规则与规范网址。', 'The sitemap is empty. Check page indexing and canonical URLs.'))
+  }
+  const expected = expectedLocations(c, site, origin)
+  for (const entry of entries) {
+    const values = Array.from(entry.children).filter((node) => node.localName === 'loc')
+    const loc = values.length === 1 && !values[0].children.length ? values[0].textContent?.trim() : ''
+    let url: URL
+    try {
+      url = new URL(loc || '')
+    } catch {
+      throw new Error(l('网站地图包含缺失或无效的网址。', 'Missing or invalid sitemap URL.'))
+    }
+    if (url.origin !== origin || !expected.delete(url.href)) {
+      throw new Error(l('网站地图包含重复或与已保存设置不符的网址。', 'Duplicate or unexpected sitemap URL.'))
+    }
+  }
+  if (expected.size) throw new Error(l('网站地图缺少已启用的页面', 'Missing sitemap pages') + ' · ' + expected.size)
 }
 async function read(path: string, signal: AbortSignal) {
   const r = await fetch(path, { cache: 'no-store', credentials: 'omit', redirect: 'error', signal })
   if (!r.ok) throw new Error('HTTP ' + r.status)
-  return { mime: r.headers.get('content-type')?.split(';')[0].trim(), body: await r.text() }
+  return { mime: r.headers.get('content-type')?.split(';')[0].trim().toLowerCase(), body: await r.text() }
 }
 export async function inspect(c: Optimization, site: SiteDefaults, l: Text, signal: AbortSignal) {
   const files = filesFor(c, site)
@@ -53,14 +125,16 @@ export async function inspect(c: Optimization, site: SiteDefaults, l: Text, sign
     })
   }
   if (!site.backend_mode_enabled) {
-    check(
-      !!preview.origin,
-      l('规范域名', 'Canonical origin'),
-      'seo',
-      'opt-canonical',
-      l('请配置规范域名或前端地址。', 'Set a canonical domain or frontend URL.'),
-      true
-    )
+    if (!files.some((file) => file.blocked === 'origin')) {
+      check(
+        !!preview.origin,
+        l('规范域名', 'Canonical origin'),
+        'seo',
+        'opt-canonical',
+        l('请配置规范域名或前端地址。', 'Set a canonical domain or frontend URL.'),
+        true
+      )
+    }
     check(
       !!preview.description,
       l('网站描述', 'Description'),
@@ -116,17 +190,18 @@ export async function inspect(c: Optimization, site: SiteDefaults, l: Text, sign
     .map(async (f) => {
       try {
         const { mime, body } = await read('/' + f.name, signal)
-        let valid =
-          mime === 'text/plain' &&
-          (f.name === 'robots.txt' ? /^User-agent:\s*\*/im.test(body) : /^#\s+\S/.test(body))
-        if (f.name === 'sitemap.xml') {
-          const xml = new DOMParser().parseFromString(body, 'application/xml')
-          valid =
-            (mime === 'application/xml' || mime === 'text/xml') &&
-            xml.documentElement.localName === 'urlset' &&
-            !xml.querySelector('parsererror')
-        }
+        const valid = f.name === 'sitemap.xml'
+          ? mime === 'application/xml' || mime === 'text/xml'
+          : mime === 'text/plain' &&
+            (f.name === 'robots.txt' ? /^User-agent:\s*\*/im.test(body) : /^#\s+\S/.test(body))
         if (!valid) throw new Error(l('内容格式异常', 'Unexpected format') + ' · ' + (mime || '—'))
+        if (f.name === 'sitemap.xml') validateSitemap(body, c, site, preview.origin, l)
+        if (f.name === 'robots.txt' && files.some((file) => file.name === 'sitemap.xml' && file.enabled)) {
+          const declared = body.match(/^Sitemap:[ \t]*(\S+)/im)?.[1]
+          if (declared !== preview.origin + '/sitemap.xml') {
+            throw new Error(l('robots.txt 缺少正确的网站地图地址。', 'Missing or incorrect sitemap address in robots.txt.'))
+          }
+        }
         f.content = body
       } catch (e) {
         f.error = e instanceof Error ? e.message : String(e)
@@ -237,5 +312,9 @@ export async function inspect(c: Optimization, site: SiteDefaults, l: Text, sign
     )
   await Promise.all(requests)
   for (const f of files.filter((f) => f.enabled)) check(!f.error, f.name, f.section, f.id, f.error)
+  for (const f of files.filter((f) => f.blocked)) {
+    const target = f.blocked === 'origin' ? 'opt-canonical' : f.blocked === 'index' ? 'opt-index' : f.id
+    check(false, f.name, f.blocked === 'origin' ? 'seo' : f.section, f.id, blockedReason(f.blocked, l), true, target)
+  }
   return { files, issues, output }
 }

@@ -327,13 +327,14 @@ export const useAppStore = defineStore('app', () => {
   }
 
   /**
-   * Fetch public settings (uses cache unless force=true)
-   * @param force - Force refresh from API
+   * Ordinary refreshes share an in-flight read. After saving, start a read
+   * initiated after the write so callers cannot receive the prior snapshot.
    */
-  function fetchPublicSettings(force = false): Promise<PublicSettings | null> {
-    // An active request always wins over cache/force semantics so every caller observes
-    // the same refresh result and no older request can overwrite a newer one.
+  function fetchPublicSettings(force: boolean | 'after-save' = false): Promise<PublicSettings | null> {
     if (publicSettingsRequest) {
+      if (force === 'after-save') {
+        return publicSettingsRequest.then(() => fetchPublicSettings(true))
+      }
       return publicSettingsRequest
     }
 

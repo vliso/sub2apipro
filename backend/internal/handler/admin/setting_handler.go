@@ -273,6 +273,7 @@ func (h *SettingHandler) GetSettings(c *gin.Context) {
 		CaptchaOnRegister:                                      settings.CaptchaOnRegister,
 		CaptchaOnResetPassword:                                 settings.CaptchaOnResetPassword,
 		WebsiteOptimization:                                    settings.WebsiteOptimization,
+		OptimizationFallbackOrigin:                             h.settingService.OptimizationFallbackOrigin(),
 		SiteSubtitle:                                           settings.SiteSubtitle,
 		APIBaseURL:                                             settings.APIBaseURL,
 		ContactInfo:                                            settings.ContactInfo,

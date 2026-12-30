@@ -2,6 +2,7 @@ import { defineConfig, loadEnv, Plugin } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import checker from 'vite-plugin-checker'
 import { resolve } from 'path'
+import { defaultHomeTitle } from './src/utils/optimizationHead'
 
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (character) => ({
@@ -28,16 +29,19 @@ function isSafeImageUrl(value: string): boolean {
 
 function injectBranding(
   html: string,
-  config: { site_name?: string; site_favicon?: string; site_logo?: string }
+  config: {
+    site_name?: string
+    site_subtitle?: string
+    site_favicon?: string
+    site_logo?: string
+    optimization_pages?: Record<string, { title?: string }>
+  },
+  path: string
 ): string {
   let brandedHtml = html
-  const siteName = config.site_name?.trim()
-  if (siteName) {
-    brandedHtml = brandedHtml.replace(
-      /<title>[^<]*<\/title>/i,
-      `<title>${escapeHtml(siteName)} - AI API Gateway</title>`,
-    )
-  }
+  const title = config.optimization_pages?.[path]?.title?.trim() ||
+    defaultHomeTitle(config.site_name, config.site_subtitle)
+  brandedHtml = brandedHtml.replace(/<title>[^<]*<\/title>/i, () => `<title>${escapeHtml(title)}</title>`)
 
   const faviconCandidate = config.site_favicon?.trim() || config.site_logo?.trim()
   if (faviconCandidate && isSafeImageUrl(faviconCandidate)) {
@@ -59,7 +63,7 @@ function injectPublicSettings(backendUrl: string): Plugin {
     apply: 'serve',
     transformIndexHtml: {
       order: 'pre',
-      async handler(html) {
+      async handler(html, context) {
         try {
           const response = await fetch(`${backendUrl}/api/v1/settings/public`, {
             signal: AbortSignal.timeout(2000)
@@ -67,8 +71,11 @@ function injectPublicSettings(backendUrl: string): Plugin {
           if (response.ok) {
             const data = await response.json()
             if (data.code === 0 && data.data) {
-              const script = `<script>window.__APP_CONFIG__=${JSON.stringify(data.data)};</script>`
-              return injectBranding(html, data.data).replace('</head>', `${script}\n</head>`)
+              const json = JSON.stringify(data.data).replace(/</g, '\\u003c')
+              const script = `<script>window.__APP_CONFIG__=${json};</script>`
+              const path = (context.originalUrl || context.path).split('?')[0].replace(/\/+$/, '') || '/'
+              return injectBranding(html, data.data, path === '/index.html' ? '/' : path)
+                .replace('</head>', () => `${script}\n</head>`)
             }
           }
         } catch (e) {

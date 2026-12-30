@@ -16,6 +16,27 @@
             )
           }}
         </p>
+        <div
+          v-if="!site.backend_mode_enabled && ['overview', 'seo', 'indexing'].includes(section) && (!draftOrigin || draftOrigin !== savedOrigin)"
+          class="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs leading-5 text-gray-600 dark:text-dark-300"
+          aria-live="polite"
+        >
+          <span v-if="draftOrigin" class="min-w-0 break-all">
+            {{ l('保存后使用的公开域名', 'Public origin after saving') }} · {{ draftOrigin }}
+          </span>
+          <template v-else>
+            <span>{{ l('网站地图需要规范域名或前端地址。', 'A sitemap requires a canonical domain or frontend URL.') }}</span>
+            <button
+              v-if="currentOrigin && !model.seo.canonical.trim() && !site.frontend_url?.trim()"
+              type="button"
+              class="opt-action min-h-9 max-w-full flex-wrap break-all text-left"
+              @click="useCurrentOrigin"
+            >
+              {{ l('使用当前域名', 'Use current origin') }} · {{ currentOrigin }}
+            </button>
+            <span>{{ l('请确认这是公开站点地址，保存后生效。', 'Confirm this is the public site address before saving.') }}</span>
+          </template>
+        </div>
       </header>
       <div class="px-4 pb-4 lg:hidden">
         <Select
@@ -54,6 +75,8 @@
       :files="files"
       :busy="busy"
       :checked="checked"
+      :origin="savedOrigin"
+      :current-origin="currentOrigin"
       @refresh="refresh"
       @jump="jump"
     />
@@ -66,6 +89,7 @@
       :l="l"
       :private-plaza="!site.model_plaza_enabled || !!site.model_plaza_require_auth"
       :backend-only="!!site.backend_mode_enabled"
+      :origin="draftOrigin"
     />
     <SiteVerification v-else v-model="model" :l="l" :output="output" />
   </div>
@@ -78,6 +102,7 @@ import Icon from '@/components/icons/Icon.vue'
 import Select from '@/components/common/Select.vue'
 import { sections, type Section } from './config'
 import { inspect, filesFor, type Issue, type PublicFile } from './checks'
+import { getOrigin, publicOrigin } from './contentPreview'
 import OptimizationOverview from './OptimizationOverview.vue'
 import SeoSettings from './SeoSettings.vue'
 import GeoSettings from './GeoSettings.vue'
@@ -92,6 +117,12 @@ const props = defineProps<{
 }>()
 const model = defineModel<Optimization>({ required: true })
 const section = defineModel<Section>('section', { required: true })
+const currentOrigin = getOrigin(window.location.origin)
+const savedOrigin = computed(() => publicOrigin(props.saved, props.savedSite))
+const draftOrigin = computed(() => publicOrigin(model.value, props.site))
+function useCurrentOrigin() {
+  model.value = { ...model.value, seo: { ...model.value.seo, canonical: currentOrigin } }
+}
 const { locale } = useI18n()
 function l(zh: string, en: string) {
   return locale.value.startsWith('zh') ? zh : en
@@ -134,7 +165,7 @@ async function refresh() {
   }
 }
 watch(
-  [() => props.saved, locale],
+  [() => props.saved, () => props.savedSite, locale],
   () => {
     checked.value = ''
     output.value = {}

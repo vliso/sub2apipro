@@ -40,10 +40,24 @@ describe('website optimization content panels', () => {
       expect(getOrigin(url)).toBe('')
   })
 
+  it('uses page override, SEO, site name and subtitle in the same order as published pages', () => {
+    const cfg = normalize()
+    const current = { ...site, site_name: ' VSVE ', site_subtitle: '  ' }
+    expect(contentPreview(cfg, current, '/').title).toBe('VSVE')
+    current.site_subtitle = ' Portal '
+    expect(contentPreview(cfg, current, '/').title).toBe('VSVE - Portal')
+    cfg.seo.title = ' Custom home '
+    cfg.seo.pages['/'].title = '  '
+    expect(contentPreview(cfg, current, '/').title).toBe('Custom home')
+    cfg.seo.pages['/'].title = ' Landing '
+    expect(contentPreview(cfg, current, '/').socialTitle).toBe('Landing')
+  })
+
   it('updates SEO draft and preview, restores defaults and deduplicates tags', async () => {
     const { wrapper, settings } = render(SeoSettings)
     expect(wrapper.text()).toContain('搜索结果预览')
-    expect(wrapper.text()).toContain('VSVE - AI API Gateway')
+    expect(wrapper.text()).toContain('VSVE - Site intro')
+    expect(wrapper.get('#opt-title input').attributes('placeholder')).toBe('VSVE - Site intro')
     await wrapper.get('#opt-title input').setValue('New title')
     await wrapper.get('#opt-description textarea').setValue('New intro')
     expect(settings.seo.title).toBe('New title')
@@ -51,6 +65,7 @@ describe('website optimization content panels', () => {
     expect(wrapper.get('aside').text()).toContain('New intro')
     await wrapper.get('#opt-title button').trigger('click')
     expect(settings.seo.title).toBe('')
+    expect(wrapper.get('aside').text()).toContain('VSVE - Site intro')
     const tags = wrapper.get('input[placeholder="用逗号或回车分隔"]')
     await tags.setValue('GEO，SEO,GEO')
     await tags.trigger('keydown', { key: 'Enter' })

@@ -11,9 +11,6 @@ vi.mock('@/stores/app', () => ({
 }))
 vi.mock('@/stores/adminSettings', () => ({ useAdminSettingsStore: () => ({ customMenuItems: [] }) }))
 vi.mock('@/stores/adminCompliance', () => ({ useAdminComplianceStore: () => ({}) }))
-vi.mock('@/composables/useNavigationLoading', () => ({
-  useNavigationLoadingState: () => ({ startNavigation: vi.fn(), endNavigation: vi.fn() })
-}))
 vi.mock('@/composables/useRoutePrefetch', () => ({ useRoutePrefetch: () => ({ triggerPrefetch: vi.fn() }) }))
 vi.mock('@/router/title', () => ({ resolveRouteDocumentTitle: () => 'Payment result' }))
 

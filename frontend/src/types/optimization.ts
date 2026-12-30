@@ -54,6 +54,7 @@ export interface SiteDefaults {
   site_name: string
   site_subtitle: string
   frontend_url: string
+  readonly optimization_fallback_origin?: string
   api_base_url: string
   backend_mode_enabled?: boolean
   model_plaza_enabled?: boolean

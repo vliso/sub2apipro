@@ -50,9 +50,6 @@ async function bootstrap() {
   appStore.initFromInjectedConfig()
   initModelBrands()
 
-  if (appStore.siteName) {
-    document.title = `${appStore.siteName} - AI API Gateway`
-  }
   updateFavicon(appStore.siteFavicon || appStore.siteLogo || '/favicon.ico')
 
   await initI18n()
@@ -64,13 +61,6 @@ async function bootstrap() {
   app.mount('#app')
   void refreshDisplayRates()
   window.setInterval(refreshDisplayRates, 6 * 60 * 60 * 1000)
-  const loader = document.getElementById('vsve-boot-loader')
-  if (loader) {
-    requestAnimationFrame(() => {
-      loader.classList.add('ready')
-      window.setTimeout(() => loader.remove(), 200)
-    })
-  }
 }
 
 bootstrap()

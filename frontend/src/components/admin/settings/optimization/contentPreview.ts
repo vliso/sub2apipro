@@ -1,4 +1,5 @@
 import type { Optimization, PagePath, SiteDefaults } from '@/types/optimization'
+import { defaultHomeTitle } from '@/utils/optimizationHead'
 
 const serverLabels: Record<PagePath, string> = {
   '/': '首页',
@@ -28,15 +29,20 @@ export function getOrigin(value: string) {
   return ''
 }
 
+export function publicOrigin(settings: Optimization, site: SiteDefaults) {
+  return getOrigin(settings.seo.canonical.trim() || site.frontend_url?.trim() || site.optimization_fallback_origin || '')
+}
+
 export function contentPreview(settings: Optimization, site: SiteDefaults, path: PagePath) {
   const { seo, social } = settings
   const name = site.site_name?.trim() || 'VSVE'
-  const origin = getOrigin(seo.canonical.trim() || site.frontend_url)
+  const inheritedHomeTitle = defaultHomeTitle(name, site.site_subtitle)
+  const origin = publicOrigin(settings, site)
   const page = seo.pages[path]
   const share = social.pages[path]
   const defaultTitle =
     path === '/'
-      ? seo.title.trim() || name + ' - AI API Gateway'
+      ? seo.title.trim() || inheritedHomeTitle
       : (seo.template.trim() || '{page} - {site}').replace(/\{(site|page)\}/g, (_, key) =>
           key === 'site' ? name : serverLabels[path]
         )
@@ -49,6 +55,7 @@ export function contentPreview(settings: Optimization, site: SiteDefaults, path:
   const shareDescription = social.description.trim() || description
   return {
     name,
+    inheritedHomeTitle,
     origin,
     defaultTitle,
     defaultDescription,

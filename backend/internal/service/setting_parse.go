@@ -401,7 +401,7 @@ func (s *SettingService) parseSettings(settings map[string]string) *SystemSettin
 		CaptchaOnRegister:                      parseBoolOrDefault(settings, SettingKeyCaptchaOnRegister, true),
 		CaptchaOnResetPassword:                 parseBoolOrDefault(settings, SettingKeyCaptchaOnResetPassword, true),
 		WebsiteOptimization:                    optimization.Parse(settings[SettingKeyWebsiteOptimization]),
-		SiteSubtitle:                           s.getStringOrDefault(settings, SettingKeySiteSubtitle, "Subscription to API Conversion Platform"),
+		SiteSubtitle:                           siteSubtitle(settings),
 		APIBaseURL:                             settings[SettingKeyAPIBaseURL],
 		ContactInfo:                            settings[SettingKeyContactInfo],
 		DocURL:                                 settings[SettingKeyDocURL],

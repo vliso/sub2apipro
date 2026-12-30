@@ -357,6 +357,27 @@ describe('useAppStore', () => {
       expect(store.cachedPublicSettings?.payment_enabled).toBe(true)
     })
 
+    it.each([false, true])('保存后等待旧请求结束并重新读取，旧请求失败=%s', async (failed) => {
+      const prior = createDeferred<PublicSettings>()
+      const updated = createPublicSettings({ site_name: 'New', site_subtitle: 'Published' })
+      vi.mocked(getPublicSettings).mockReturnValueOnce(prior.promise).mockResolvedValueOnce(updated)
+      const store = useAppStore()
+      const log = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+      const oldRead = store.fetchPublicSettings()
+      const refresh = store.fetchPublicSettings('after-save')
+      expect(getPublicSettings).toHaveBeenCalledTimes(1)
+      if (failed) prior.reject(new Error('offline'))
+      else prior.resolve(createPublicSettings({ site_name: 'Old' }))
+      await oldRead
+      await expect(refresh).resolves.toEqual(updated)
+      expect(getPublicSettings).toHaveBeenCalledTimes(2)
+      expect(store.siteName).toBe('New')
+      expect(window.__APP_CONFIG__?.site_subtitle).toBe('Published')
+      await expect(store.fetchPublicSettings()).resolves.toEqual(updated)
+      expect(getPublicSettings).toHaveBeenCalledTimes(2)
+      log.mockRestore()
+    })
+
     it('force 在无活动请求时绕过缓存，刷新期间的普通调用等待刷新结果', async () => {
       const initial = createPublicSettings({ site_name: 'Initial Site' })
       vi.mocked(getPublicSettings).mockResolvedValueOnce(initial)

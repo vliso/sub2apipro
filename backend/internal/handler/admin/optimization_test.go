@@ -3,13 +3,47 @@
 package admin
 
 import (
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
+	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/optimization"
 	"github.com/Wei-Shaw/sub2api/internal/service"
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
+
+func TestWebsiteOptimizationFallbackOriginReadOnly(t *testing.T) {
+	h, repo := newStepUpSwitchTestHandler(t, map[string]string{service.SettingKeySiteName: "Original"})
+	cfg := &config.Config{Default: config.DefaultConfig{UserConcurrency: 5}}
+	cfg.Server.FrontendURL = "https://portal.example:8443/site?source=internal"
+	h.settingService = service.NewSettingService(repo, cfg)
+	assertOrigin := func(w *httptest.ResponseRecorder) {
+		t.Helper()
+		require.Equal(t, http.StatusOK, w.Code)
+		var response struct {
+			Data struct {
+				Origin      string `json:"optimization_fallback_origin"`
+				FrontendURL string `json:"frontend_url"`
+			} `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
+		require.Equal(t, "https://portal.example:8443", response.Data.Origin)
+		require.Empty(t, response.Data.FrontendURL)
+	}
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodGet, "https://admin.example/api/v1/admin/settings", nil)
+	h.GetSettings(c)
+	assertOrigin(w)
+	assertOrigin(doUpdateSettings(t, h, map[string]any{
+		"site_name": "Renamed", "optimization_fallback_origin": "https://other.example",
+	}, nil))
+	require.Empty(t, repo.values[service.SettingKeyFrontendURL])
+	require.NotContains(t, repo.values, "optimization_fallback_origin")
+}
 
 func TestWebsiteOptimizationAdminRoundTrip(t *testing.T) {
 	h, repo := newStepUpSwitchTestHandler(t, map[string]string{service.SettingKeySiteName: "Original"})

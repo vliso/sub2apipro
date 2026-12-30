@@ -31,7 +31,7 @@ func TestWebsiteOptimizationPublicBoundary(t *testing.T) {
 	require.NotContains(t, pages, "/pricing")
 	raw, err := json.Marshal(payload)
 	require.NoError(t, err)
-	for _, str := range []string{"not for html", "private-code", "private pricing", "website_optimization"} {
+	for _, str := range []string{"not for html", "private-code", "private pricing", "website_optimization", "optimization_fallback_origin"} {
 		require.NotContains(t, string(raw), str)
 	}
 	repo.values[SettingKeyModelPlazaRequireAuth] = "false"
@@ -42,4 +42,32 @@ func TestWebsiteOptimizationPublicBoundary(t *testing.T) {
 	site, err = svc.OptimizationSite(ctx)
 	require.NoError(t, err)
 	require.Empty(t, site.Pages())
+}
+
+func TestWebsiteOptimizationOriginPrecedence(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Server.FrontendURL = "https://fallback.example/portal?source=internal"
+	svc := NewSettingService(nil, cfg)
+	settings := map[string]string{}
+	require.Equal(t, "https://fallback.example", svc.optimizationSite(settings).Origin())
+	settings[SettingKeyFrontendURL] = "https://frontend.example/app"
+	require.Equal(t, "https://frontend.example", svc.optimizationSite(settings).Origin())
+	settings[SettingKeyWebsiteOptimization] = `{"seo":{"canonical":"https://canonical.example"}}`
+	require.Equal(t, "https://canonical.example", svc.optimizationSite(settings).Origin())
+	cfg.Server.FrontendURL = "https://user:password@fallback.example"
+	require.Empty(t, svc.OptimizationFallbackOrigin())
+}
+
+func TestWebsiteOptimizationClearedSubtitle(t *testing.T) {
+	repo := &settingPublicRepoStub{values: map[string]string{SettingKeySiteName: "Portal"}}
+	svc := NewSettingService(repo, &config.Config{})
+	require.Equal(t, "Subscription to API Conversion Platform", svc.parseSettings(repo.values).SiteSubtitle)
+	repo.values[SettingKeySiteSubtitle] = ""
+	require.Empty(t, svc.parseSettings(repo.values).SiteSubtitle)
+	result, err := svc.GetPublicSettingsForInjection(context.Background())
+	require.NoError(t, err)
+	payload := result.(*PublicSettingsInjectionPayload)
+	require.Empty(t, payload.SiteSubtitle)
+	pages, _ := payload.OptimizationHead()
+	require.Equal(t, "Portal", pages["/"].Title)
 }

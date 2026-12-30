@@ -69,13 +69,11 @@
   - PostgreSQL 恢复强制 `--single-transaction -v ON_ERROR_STOP=1`，SQL 报错即完整回滚；备份与恢复互斥，重启自动清理本地临时文件与孤立归档；前端 `frontend/src/api/client.ts` 支持解析 Blob 响应中的 JSON 错误信封以识别 `STEP_UP_REQUIRED`
 - **公告管理校验**：`backend/ent/schema/announcement.go` 与 `backend/internal/service/announcement_service.go` 按 UTF-8 字符数 `MaxRuneLen(200)` 校验标题，`frontend/src/views/admin/AnnouncementsView.vue` 内联展示校验与接口错误
 
-### 3. 动效、加载页与错误状态页（全部纯本地实现，零外部依赖）
+### 3. 动效、首屏与错误状态页（全部纯本地实现，零外部依赖）
 - **设计令牌、全局海绵宝宝指针与 Apple HIG 动效系统**：`frontend/src/styles/tokens.css`（定义 15 态 `--vsve-cursor-*` PNG 指针令牌，资源位于 `frontend/public/cursors/spongebob/*.png`，`.vsve-target-cursor` 仅在细指针设备悬停交互控件时渲染四角锁定准星，设为 `z-index: 2147483647` 高于所有浮层与引导气泡）、`frontend/src/style.css`（零权重 `:where(...)` 全局指针映射，不覆盖 Tailwind `cursor-*` 工具类）、`frontend/src/components/common/VsveTargetCursor.vue`、`frontend/src/composables/useJellyScroll.ts`
 - **Meta Balls 液态融球**：`frontend/src/components/common/VsveMetaBalls.vue`（原生 WebGL + SVG 降级）
-- **弱网加载**：
-  - 首屏零 JS 过渡：`frontend/index.html` 内置 `#vsve-boot-loader`（位于应用根节点外，Vue 挂载后在 `requestAnimationFrame` 中淡出；注意所有内联 `<style>` / `<script>` 必须保留 `nonce="__CSP_NONCE_VALUE__"`）
-  - 路由切换弱网遮罩：`frontend/src/components/common/VsveRouteLoader.vue`（挂载于 `App.vue`，超过 260ms 显示、超过 3.2s 切换弱网提示）
-  - 实时预览页：`frontend/src/views/LoadingPreviewView.vue`（`/loading`）
+- **启动与导航**：首屏保留明暗主题底色，切页保留当前内容，移除全局启动动画、路由遮罩和顶部进度条。旧 `/loading` 跳转首页。保留局部请求、提交、失败重试等反馈，内联脚本和样式保留 CSP nonce。
+- **网站优化**：生产入口由 Go 嵌入服务按访问路径写入初始 HTML，`App.vue` 在前端导航和设置刷新时同步元信息。首页标题按页面覆盖、SEO 首页标题、站名与副标题的顺序选取。公开页的无脚本摘要取自同一份公开元数据。仅发布静态 dist 不会生成这些动态响应，反向代理应将 HTML 和公开文件路径交给应用。[配置与验收](docs/ONLINE_FEEDBACK_REVIEW_CN.md#网站优化与首屏验收)
 - **专属无卡片毛玻璃错误页**：`frontend/src/views/ErrorStatusView.vue` + `NotFoundView.vue`（路由 `/error/:code(403|404|500|503)` 与 `/:pathMatch(.*)*`，均设为 `requiresAuth: false`）
 - **悬浮返回顶部**：`frontend/src/components/common/VsveBackToTop.vue`（同时挂载在 `PortalLayout.vue` 与 `AppLayout.vue`，自动避让设置页底部保存栏与客服按钮）
 

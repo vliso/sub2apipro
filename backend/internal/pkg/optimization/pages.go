@@ -75,9 +75,15 @@ func (s Site) Pages() Pages {
 		seo := s.SEO.Pages[path]
 		share := s.Social.Pages[path]
 		rule := s.Indexing.Pages[path]
-		title := strings.NewReplacer("{page}", pageNames[path], "{site}", site).Replace(first(s.SEO.Template, "{page} - {site}"))
+		var title string
 		if path == "/" {
-			title = first(s.SEO.Title, site+" - AI API Gateway")
+			title = site
+			if subtitle := strings.TrimSpace(s.Subtitle); subtitle != "" {
+				title += " - " + subtitle
+			}
+			title = first(s.SEO.Title, title)
+		} else {
+			title = strings.NewReplacer("{page}", pageNames[path], "{site}", site).Replace(first(s.SEO.Template, "{page} - {site}"))
 		}
 		seo.Title = first(seo.Title, title)
 		seo.Description = first(seo.Description, s.SEO.Description, s.Subtitle)

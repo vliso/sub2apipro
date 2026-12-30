@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
-import { normalize, impacts, parseVerification, validateConfig } from '../config'
-import { inspect } from '../checks'
+import { normalize, impacts, parseVerification, siteDefaults, validateConfig } from '../config'
+import { filesFor, inspect } from '../checks'
+import { publicOrigin } from '../contentPreview'
 import WebsiteOptimization from '../WebsiteOptimization.vue'
 import { createPinia } from 'pinia'
 const site = {
@@ -13,13 +14,17 @@ const site = {
   model_plaza_enabled: true
 }
 const l = (_zh: string, en: string) => en
-const stub = (home: string) => {
+const sitemap = (...paths: string[]) =>
+  '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' +
+  paths.map((path) => '<url><loc>' + site.frontend_url + path + '</loc></url>').join('') +
+  '</urlset>'
+const stub = (home: string, xml = sitemap('/', '/pricing', '/quickstart', '/docs', '/status'), robotsURL = site.frontend_url) => {
   const fetcher = vi.fn(async (request: string) => {
     const [type, body] = (
       {
-        '/robots.txt': ['text/plain', 'User-agent: *'],
+        '/robots.txt': ['text/plain', 'User-agent: *\nSitemap: ' + robotsURL + '/sitemap.xml'],
         '/llms.txt': ['text/plain', '# VSVE'],
-        '/sitemap.xml': ['application/xml', '<urlset/>'],
+        '/sitemap.xml': ['application/xml', xml],
         '/': ['text/html', home]
       } as Record<string, string[]>
     )[request] ?? ['text/html', '<html/>']
@@ -30,6 +35,83 @@ const stub = (home: string) => {
 }
 afterEach(() => vi.unstubAllGlobals())
 describe('website optimization', () => {
+  it('keeps the server fallback separate from editable addresses', () => {
+    const c = normalize()
+    const defaults = siteDefaults({ ...site, frontend_url: '', optimization_fallback_origin: 'https://fallback.test' })
+    expect(publicOrigin(c, defaults)).toBe('https://fallback.test')
+    expect(defaults.frontend_url).toBe('')
+    defaults.frontend_url = 'https://frontend.test/portal'
+    expect(publicOrigin(c, defaults)).toBe('https://frontend.test')
+    c.seo.canonical = 'https://canonical.test'
+    expect(publicOrigin(c, defaults)).toBe('https://canonical.test')
+  })
+
+  it('distinguishes missing origin, disabled indexing and backend-only mode from disabled files', async () => {
+    const c = normalize()
+    const noOrigin = { ...site, frontend_url: '' }
+    const fn = stub('<head/>')
+    const { files } = await inspect(c, noOrigin, l, new AbortController().signal)
+    expect(files.find((f) => f.name === 'sitemap.xml')?.blocked).toBe('origin')
+    expect(fn).not.toHaveBeenCalledWith('/sitemap.xml', expect.anything())
+    c.indexing.index = false
+    expect(filesFor(c, site)[1].blocked).toBe('index')
+    c.indexing.sitemap = false
+    expect(filesFor(c, site)[1]).toMatchObject({ enabled: false, blocked: undefined })
+    const backend = filesFor(c, { ...site, backend_mode_enabled: true })
+    expect(backend[0].enabled).toBe(true)
+    expect(backend[2].blocked).toBe('backend')
+    expect(backend[3].blocked).toBeUndefined()
+  })
+
+  it.each([
+    ['<urlset/>', 'empty'],
+    ['<urlset><url><loc>/docs</loc></url></urlset>', 'invalid'],
+    ['<urlset><url><loc>https://other.test/</loc></url></urlset>', 'unexpected'],
+    [sitemap('/', '/'), 'Duplicate'],
+    [sitemap('/', '/pricing'), 'Missing sitemap pages'],
+    ['<urlset>', 'XML']
+  ])('reports invalid or stale published sitemap %s', async (xml, message) => {
+    stub('<head/>', xml)
+    const { files } = await inspect(normalize(), site, l, new AbortController().signal)
+    expect(files.find((f) => f.name === 'sitemap.xml')?.error).toContain(message)
+  })
+
+  it('checks published locations for hidden pages, canonical overrides and stale robots links', async () => {
+    const c = normalize()
+    c.indexing.pages['/status'].index = false
+    c.indexing.pages['/quickstart'].sitemap = false
+    c.seo.pages['/docs'].canonical = site.frontend_url + '/api-guide'
+    stub('<head/>', sitemap('/', '/api-guide'), 'https://old.test')
+    const { files } = await inspect(c, { ...site, model_plaza_require_auth: true }, l, new AbortController().signal)
+    expect(files.find((f) => f.name === 'sitemap.xml')?.content).toContain('/api-guide')
+    expect(files.find((f) => f.name === 'robots.txt')?.error).toContain('sitemap address')
+  })
+
+  it('checks only the current instance and links to the saved origin without publishing a draft', async () => {
+    const fn = stub('<head/>')
+    const draft = normalize()
+    draft.seo.canonical = 'https://draft.test'
+    const wrap = mount(WebsiteOptimization, {
+      props: { modelValue: draft, section: 'overview', saved: normalize(), site, savedSite: site, dirty: true },
+      global: { plugins: [createPinia(), createI18n({ legacy: false, locale: 'zh', messages: { zh: {} } })] }
+    })
+    await flushPromises()
+    expect(wrap.get('a[href="https://example.test/sitemap.xml"]').text()).toContain('访问')
+    expect(wrap.text()).toContain('仅检查当前站点')
+    expect(wrap.text()).toContain('本站正常')
+    expect(fn.mock.calls.every(([path]) => path.startsWith('/'))).toBe(true)
+    const missing = { ...site, frontend_url: '' }
+    await wrap.setProps({ modelValue: normalize(), site: missing, savedSite: missing })
+    await flushPromises()
+    const use = wrap.findAll('button').find((button) => button.text().includes('使用当前域名'))
+    expect(use).toBeDefined()
+    await use!.trigger('click')
+    expect(wrap.emitted('update:modelValue')?.[0][0]).toMatchObject({ seo: { canonical: location.origin } })
+    expect(wrap.props('saved').seo.canonical).toBe('')
+    expect(wrap.find('a[href$="/sitemap.xml"]').exists()).toBe(false)
+    wrap.unmount()
+  })
+
   it.each(['https://example.org?', 'https://example.org?x=1'])('rejects a query in origin %s', url => {
     const draft = normalize()
     draft.seo.canonical = url
@@ -110,7 +192,7 @@ describe('website optimization', () => {
     expect(issues.find((i) => i.id === 'opt-schema')?.status).toBe(expected)
   })
   it('keeps six destinations, groups checks and navigates to a field', async () => {
-    stub('<head><title>VSVE - AI API Gateway</title></head>')
+    stub('<head><title>VSVE - Portal</title></head>')
     const wrap = mount(WebsiteOptimization, {
       props: {
         modelValue: normalize(),

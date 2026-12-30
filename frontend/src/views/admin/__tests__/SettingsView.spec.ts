@@ -7,6 +7,7 @@ import enSettings from "@/i18n/locales/en/admin/settings";
 import zhCommon from "@/i18n/locales/zh/common";
 import zhSettings from "@/i18n/locales/zh/admin/settings";
 import TotpStepUpDialog from "@/components/auth/TotpStepUpDialog.vue";
+import { normalize } from "@/components/admin/settings/optimization/config";
 import SettingsView from "../SettingsView.vue";
 
 const {
@@ -36,6 +37,7 @@ const {
   fetchPublicSettings,
   adminSettingsFetch,
   showError,
+  showWarning,
   showSuccess,
 } = vi.hoisted(() => ({
   getSettings: vi.fn(),
@@ -77,6 +79,7 @@ const {
   fetchPublicSettings: vi.fn(),
   adminSettingsFetch: vi.fn(),
   showError: vi.fn(),
+  showWarning: vi.fn(),
   showSuccess: vi.fn(),
 }));
 
@@ -125,7 +128,7 @@ vi.mock("@/stores", () => ({
   useAppStore: () => ({
     showError,
     showSuccess,
-    showWarning: vi.fn(),
+    showWarning,
     showInfo: vi.fn(),
     fetchPublicSettings,
   }),
@@ -559,6 +562,11 @@ function mountView() {
         Toggle: ToggleStub,
         Icon: true,
         ConfirmDialog: true,
+        WebsiteOptimization: {
+          name: "WebsiteOptimization",
+          props: ["modelValue", "savedSite", "saved", "dirty"],
+          template: "<div />",
+        },
         PaymentProviderList: true,
         PaymentProviderDialog: true,
         GroupBadge: true,
@@ -810,6 +818,69 @@ describe("admin SettingsView payment visible method controls", () => {
     expect(updateSettings).toHaveBeenCalledWith(
       expect.objectContaining({ compact_home_enabled: true }),
     );
+  });
+
+  it("preserves an empty subtitle and keeps the server origin out of the save payload", async () => {
+    const initial = {
+      ...baseSettingsResponse,
+      site_subtitle: "",
+      frontend_url: "",
+      optimization_fallback_origin: "https://fallback.test",
+      website_optimization: normalize(),
+    };
+    getSettings.mockResolvedValueOnce(initial);
+    updateSettings.mockImplementation(async (payload) => ({ ...initial, ...payload }));
+    const wrapper = mountView();
+    await flushPromises();
+    await wrapper.get("form").trigger("submit.prevent");
+    await flushPromises();
+    expect(updateSettings).toHaveBeenCalledTimes(1);
+    const first = updateSettings.mock.calls[0][0];
+    expect(first).toMatchObject({ site_subtitle: "", frontend_url: "" });
+    expect(first).not.toHaveProperty("optimization_fallback_origin");
+    expect(first).not.toHaveProperty("website_optimization");
+
+    await wrapper.get("#settings-tab-optimization").trigger("click");
+    await flushPromises();
+    const editor = wrapper.getComponent({ name: "WebsiteOptimization" });
+    expect(editor.props("savedSite")).toMatchObject({
+      optimization_fallback_origin: initial.optimization_fallback_origin,
+      frontend_url: "",
+    });
+    const draft = normalize();
+    draft.seo.canonical = "https://portal.test";
+    editor.vm.$emit("update:modelValue", draft);
+    await flushPromises();
+    await wrapper.get("form").trigger("submit.prevent");
+    await flushPromises();
+    expect(updateSettings).toHaveBeenCalledTimes(1);
+    const confirm = wrapper.findAllComponents({ name: "ConfirmDialog" }).find((dialog) => dialog.props("show"));
+    expect(confirm).toBeDefined();
+    confirm!.vm.$emit("confirm");
+    await flushPromises();
+    expect(updateSettings).toHaveBeenCalledTimes(2);
+    expect(updateSettings.mock.calls[1][0]).toMatchObject({
+      website_optimization: { seo: { canonical: "https://portal.test" } },
+      frontend_url: "",
+      site_subtitle: "",
+    });
+    expect(updateSettings.mock.calls[1][0]).not.toHaveProperty("optimization_fallback_origin");
+    expect(editor.props("saved")).toEqual(draft);
+    expect(editor.props("dirty")).toBe(false);
+    wrapper.unmount();
+  });
+
+  it("warns when settings were saved but the new public snapshot could not be loaded", async () => {
+    const wrapper = mountView();
+    await flushPromises();
+    fetchPublicSettings.mockResolvedValueOnce(null);
+    showWarning.mockClear();
+    await wrapper.get("form").trigger("submit.prevent");
+    await flushPromises();
+    expect(fetchPublicSettings).toHaveBeenCalledWith("after-save");
+    expect(showWarning).toHaveBeenCalledWith("admin.settings.publicRefreshFailed");
+    expect(showSuccess).not.toHaveBeenCalledWith("admin.settings.settingsSaved");
+    expect(adminSettingsFetch).toHaveBeenCalledWith(true);
   });
 
   it("renders panel rate limit card and saves settings", async () => {

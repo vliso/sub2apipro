@@ -13,7 +13,7 @@
             :label="localText('home')"
             :limit="256"
             :guide="60"
-            :placeholder="home.name + ' - AI API Gateway'"
+            :placeholder="home.inheritedHomeTitle"
             :inherited="localText('site')"
           />
           <ContentField
@@ -32,7 +32,7 @@
             anchor="opt-canonical"
             :label="localText('domain')"
             :limit="2048"
-            :placeholder="getOrigin(site.frontend_url) || 'https://example.com'"
+              :placeholder="getOrigin(site.frontend_url || site.optimization_fallback_origin || '') || 'https://example.com'"
             :hint="localText('urlHint')"
             :inherited="localText('frontend')"
             url
@@ -149,7 +149,7 @@ const { t: localText } = useI18n({
       home: '首页标题',
       title: '页面标题',
       desc: '页面描述',
-      site: '继承站点名称',
+      site: '继承站点名称和副标题',
       subtitle: '继承站点副标题',
       keywords: '网站关键词（可选）',
       domain: '规范域名',
@@ -176,7 +176,7 @@ const { t: localText } = useI18n({
       home: 'Home title',
       title: 'Page title',
       desc: 'Description',
-      site: 'From site name',
+      site: 'From site name and subtitle',
       subtitle: 'From site subtitle',
       keywords: 'Keywords (optional)',
       domain: 'Canonical domain',

@@ -55,7 +55,7 @@
             class="flex items-center gap-2 border-b border-gray-100 py-4 dark:border-dark-700"
           >
             <Icon name="checkCircle" size="sm" class="text-emerald-600" />{{
-              l('已启用的检查均已通过。', 'All enabled checks passed.')
+              l('本站已启用的检查均已通过。', 'All enabled checks passed on this site.')
             }}
           </div>
           <details v-if="passed.length" class="py-4">
@@ -82,6 +82,10 @@
     <section class="card">
       <header class="opt-head">
         <h2>{{ l('公开文件', 'Public files') }}</h2>
+        <p v-if="differentOrigin" class="break-all">
+          {{ l('仅检查当前站点', 'Checked on this site only') }} · {{ currentOrigin }}<br />
+          {{ l('公开域名需单独访问确认', 'Open the public site separately to verify publication') }} · {{ origin }}
+        </p>
         <p>
           {{
             l('预览和下载使用最近一次检查的响应。', 'Preview and download use the last checked response.')
@@ -98,26 +102,18 @@
                 class="h-1.5 w-1.5 rounded-full"
                 :class="!f.enabled || busy ? 'bg-gray-400' : f.error ? 'bg-red-500' : 'bg-emerald-500'"
               ></span>
-              {{
-                !f.enabled
-                  ? l('未启用', 'Off')
-                  : busy
-                    ? l('检查中', 'Checking')
-                    : f.error
-                      ? l('异常', 'Failed')
-                      : l('已生效', 'Live')
-              }}
+              {{ fileStatus(f) }}
             </span>
             <span v-if="f.content" class="text-xs tabular-nums text-gray-500 dark:text-dark-400">{{
               size(f.content)
             }}</span>
           </div>
-          <div v-if="f.content" class="flex items-center gap-3 sm:gap-4">
-            <button type="button" class="opt-action" @click="selected = f">{{ l('预览', 'Preview') }}</button>
+          <div v-if="f.enabled && (f.content || differentOrigin)" class="flex max-w-full flex-wrap items-center gap-3 sm:gap-4">
+            <button v-if="f.content" type="button" class="opt-action" @click="selected = f">{{ l('预览', 'Preview') }}</button>
             <button type="button" class="opt-action" @click="copyToClipboard(url(f))">
               {{ l('复制链接', 'Copy link') }}
             </button>
-            <button type="button" class="opt-action" @click="download(f)">{{ l('下载', 'Download') }}</button>
+            <button v-if="f.content" type="button" class="opt-action" @click="download(f)">{{ l('下载', 'Download') }}</button>
             <a class="opt-action" :href="url(f)" target="_blank" rel="noopener noreferrer"
               >{{ l('访问', 'Open') }}<Icon name="externalLink" size="xs"
             /></a>
@@ -126,7 +122,7 @@
             v-else-if="!busy || !f.enabled"
             type="button"
             class="opt-action"
-            @click="$emit('jump', f.section, f.id)"
+            @click="editFile(f)"
           >
             {{ l('去设置', 'Edit') }}<Icon name="arrowRight" size="xs" />
           </button>
@@ -135,7 +131,7 @@
     </section>
     <BaseDialog :show="!!selected" :title="selected?.name || ''" width="wide" @close="selected = undefined">
       <template v-if="selected">
-        <p class="mb-3 break-all text-sm text-gray-500 dark:text-dark-400">{{ url(selected) }}</p>
+        <p class="mb-3 break-all text-sm text-gray-500 dark:text-dark-400">{{ currentOrigin }}/{{ selected.name }}</p>
         <pre
           class="max-h-[55vh] overflow-auto whitespace-pre-wrap break-all rounded-lg bg-gray-50 p-4 text-xs leading-6 dark:bg-dark-900"
           >{{ selected.content }}</pre
@@ -155,15 +151,37 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import Icon from '@/components/icons/Icon.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import { useClipboard } from '@/composables/useClipboard'
-import type { Issue, PublicFile } from './checks'
+import { blockedReason, type Issue, type PublicFile } from './checks'
 import type { Text, Section } from './config'
-const props = defineProps<{ l: Text; issues: Issue[]; files: PublicFile[]; busy: boolean; checked: string }>()
-defineEmits<{ jump: [section: Section, id: string]; refresh: [] }>()
+const props = defineProps<{
+  l: Text
+  issues: Issue[]
+  files: PublicFile[]
+  busy: boolean
+  checked: string
+  origin: string
+  currentOrigin: string
+}>()
+const emit = defineEmits<{ jump: [section: Section, id: string]; refresh: [] }>()
 const selected = ref<PublicFile>()
+watch(() => props.files, () => { selected.value = undefined })
+const differentOrigin = computed(() => !!props.origin && props.origin !== props.currentOrigin)
+function fileStatus(file: PublicFile) {
+  const l = props.l
+  if (file.blocked) return blockedReason(file.blocked, l)
+  if (!file.enabled) return l('未启用', 'Off')
+  if (props.busy) return l('检查中', 'Checking')
+  if (file.error) return l('异常', 'Failed')
+  return differentOrigin.value ? l('本站正常', 'Local check passed') : l('已生效', 'Live')
+}
+function editFile(f: PublicFile) {
+  if (f.blocked === 'origin') emit('jump', 'seo', 'opt-canonical')
+  else emit('jump', f.section, f.blocked === 'index' ? 'opt-index' : f.id)
+}
 const { copyToClipboard } = useClipboard()
 const problems = computed(() => [
   ...props.issues.filter((i) => i.status === 'error'),
@@ -171,7 +189,7 @@ const problems = computed(() => [
 ])
 const passed = computed(() => props.issues.filter((i) => i.status === 'ok'))
 function url(f: PublicFile) {
-  return location.origin + '/' + f.name
+  return (props.origin || props.currentOrigin) + '/' + f.name
 }
 function size(text: string) {
   const n = new Blob([text]).size

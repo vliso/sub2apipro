@@ -379,7 +379,7 @@ func (s *SettingService) GetPublicSettings(ctx context.Context) (*PublicSettings
 		CaptchaOnSendCode:                   parseBoolOrDefault(settings, SettingKeyCaptchaOnSendCode, true),
 		CaptchaOnRegister:                   parseBoolOrDefault(settings, SettingKeyCaptchaOnRegister, true),
 		CaptchaOnResetPassword:              parseBoolOrDefault(settings, SettingKeyCaptchaOnResetPassword, true),
-		SiteSubtitle:                        s.getStringOrDefault(settings, SettingKeySiteSubtitle, "Subscription to API Conversion Platform"),
+		SiteSubtitle:                        site.Subtitle,
 		APIBaseURL:                          settings[SettingKeyAPIBaseURL],
 		ContactInfo:                         settings[SettingKeyContactInfo],
 		DocURL:                              settings[SettingKeyDocURL],

@@ -1,11 +1,18 @@
 import type { PublishedPage } from '@/types/optimization'
 
+// Keep the preview and unconfigured home page in sync with optimization.Site.Pages.
+export function defaultHomeTitle(name?: string, subtitle?: string) {
+  const site = name?.trim() || 'VSVE'
+  const tagline = subtitle?.trim()
+  return tagline ? `${site} - ${tagline}` : site
+}
+
 export function applyOptimizationHead(
   pages: Record<string, PublishedPage> | undefined,
   path: string,
-  restricted: boolean
+  restricted: boolean,
+  fallbackTitle?: string
 ) {
-  if (!pages) return
   const normalized = path.toLowerCase().replace(/\/+$/, '') || '/'
   const aliases: Record<string, string> = {
     '/home': '/',
@@ -13,7 +20,10 @@ export function applyOptimizationHead(
     '/agent-setup': '/quickstart',
     '/model-plaza': '/pricing'
   }
-  const page = pages[aliases[normalized] || normalized]
+  const page = pages?.[aliases[normalized] || normalized]
+  const title = page?.title?.trim() || fallbackTitle
+  if (title && document.title !== title) document.title = title
+  if (!pages) return
   const head = document.head
   const nonce = document.querySelector<HTMLScriptElement>('script[nonce]')?.nonce
   head.querySelectorAll('[data-optimization]').forEach((el) => el.remove())
@@ -32,7 +42,6 @@ export function applyOptimizationHead(
   }
   meta('robots', !page || restricted ? 'noindex, nofollow' : page.robots)
   if (!page) return
-  document.title = page.title
   meta('description', page.description)
   meta('keywords', page.keywords)
   meta('author', page.author)

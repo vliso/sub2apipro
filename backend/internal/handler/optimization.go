@@ -25,7 +25,8 @@ type plazaProvider interface {
 
 // RegisterOptimizationDocuments registers routes before the SPA middleware so
 // missing or disabled documents can never fall through to index.html.
-func RegisterOptimizationDocuments(r *gin.Engine, settings *service.SettingService, plaza *ModelPlazaHandler) {
+// Call the returned function after a settings update to detach in-flight reads.
+func RegisterOptimizationDocuments(r *gin.Engine, settings *service.SettingService, plaza *ModelPlazaHandler) func() {
 	h := &documents{settings: settings}
 	if plaza != nil && plaza.plazaService != nil {
 		h.plaza = plaza.plazaService
@@ -34,6 +35,12 @@ func RegisterOptimizationDocuments(r *gin.Engine, settings *service.SettingServi
 		r.GET(path, h.serve)
 		r.HEAD(path, h.serve)
 	}
+	return h.invalidate
+}
+
+func (h *documents) invalidate() {
+	h.siteInFlight.Forget("site")
+	h.inFlight.Forget("anonymous")
 }
 
 type cachedShareImage struct {

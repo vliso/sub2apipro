@@ -6,13 +6,10 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useAppStore } from '@/stores/app'
-import { useAdminSettingsStore } from '@/stores/adminSettings'
-import { useNavigationLoadingState } from '@/composables/useNavigationLoading'
 import { useRoutePrefetch } from '@/composables/useRoutePrefetch'
 import { normalizeAuthModalMode, sanitizeAuthRedirect } from '@/composables/useAuthModal'
 import { getSetupStatus } from '@/api/setup'
 import { resolveCompletedSetupRedirectPath } from './setupRedirect'
-import { resolveRouteDocumentTitle } from './title'
 
 /**
  * Route definitions with lazy loading
@@ -822,15 +819,10 @@ const routes: RouteRecordRaw[] = [
     }
   },
 
-  // ==================== Error & Loading Routes ====================
+  // ==================== Legacy & Error Routes ====================
   {
     path: '/loading',
-    name: 'LoadingPreview',
-    component: () => import('@/views/LoadingPreviewView.vue'),
-    meta: {
-      requiresAuth: false,
-      title: 'Loading'
-    }
+    redirect: '/'
   },
   {
     path: '/error/:code(403|404|500|503)',
@@ -873,8 +865,6 @@ const router = createRouter({
  */
 let authInitialized = false
 
-// 初始化导航加载状态和预加载
-const navigationLoading = useNavigationLoadingState()
 // 延迟初始化预加载，传入 router 实例
 let routePrefetch: ReturnType<typeof useRoutePrefetch> | null = null
 const BACKEND_MODE_ALLOWED_PATHS = [
@@ -936,9 +926,6 @@ function buildLoginRedirectLocation(backendModeEnabled: boolean, intendedPath?: 
 }
 
 router.beforeEach(async (to, _from, next) => {
-  // 开始导航加载状态
-  navigationLoading.startNavigation()
-
   const authStore = useAuthStore()
 
   // Restore auth state from localStorage on first navigation (page refresh)
@@ -947,14 +934,7 @@ router.beforeEach(async (to, _from, next) => {
     authInitialized = true
   }
 
-  // Set page title
   const appStore = useAppStore()
-  const adminSettingsStore = useAdminSettingsStore()
-  const customMenuItems = [
-    ...(appStore.cachedPublicSettings?.custom_menu_items ?? []),
-    ...(authStore.isAdmin ? adminSettingsStore.customMenuItems : []),
-  ]
-  document.title = resolveRouteDocumentTitle(to, appStore.siteName, customMenuItems)
 
   // Check if route requires authentication
   const requiresAuth = to.meta.requiresAuth !== false // Default to true
@@ -1185,12 +1165,9 @@ router.beforeEach(async (to, _from, next) => {
 })
 
 /**
- * Navigation guard: End loading and trigger prefetch
+ * Navigation guard: Trigger prefetch
  */
 router.afterEach((to) => {
-  // 结束导航加载状态
-  navigationLoading.endNavigation()
-
   // 懒初始化预加载（首次导航时创建，传入 router 实例）
   if (!routePrefetch) {
     routePrefetch = useRoutePrefetch(router)
@@ -1204,7 +1181,6 @@ router.afterEach((to) => {
  * Handles dynamic import failures caused by deployment updates
  */
 router.onError((error) => {
-  navigationLoading.endNavigation()
   console.error('Router error:', error)
 
   // Check if this is a dynamic import failure (chunk loading error)

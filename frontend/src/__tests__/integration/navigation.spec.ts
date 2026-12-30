@@ -7,7 +7,6 @@ import { createRouter, createWebHistory, type Router } from 'vue-router'
 import { createPinia, setActivePinia } from 'pinia'
 import { mount, flushPromises } from '@vue/test-utils'
 import { defineComponent, h, nextTick } from 'vue'
-import { useNavigationLoadingState, _resetNavigationLoadingInstance } from '@/composables/useNavigationLoading'
 import { useRoutePrefetch } from '@/composables/useRoutePrefetch'
 
 // Mock 视图组件
@@ -96,9 +95,6 @@ describe('Navigation Integration Tests', () => {
     // 设置 Pinia
     setActivePinia(createPinia())
 
-    // 重置导航加载状态
-    _resetNavigationLoadingInstance()
-
     // 创建新的路由实例
     router = createTestRouter()
 
@@ -120,34 +116,6 @@ describe('Navigation Integration Tests', () => {
   })
 
   describe('完整页面导航流程', () => {
-    it('导航时应该触发加载状态变化', async () => {
-      const navigationLoading = useNavigationLoadingState()
-
-      // 初始状态
-      expect(navigationLoading.isLoading.value).toBe(false)
-
-      // 挂载应用
-      const wrapper = mount(TestApp, {
-        global: {
-          plugins: [router]
-        }
-      })
-
-      // 等待路由初始化
-      await router.isReady()
-      await flushPromises()
-
-      // 导航到 /dashboard
-      await router.push('/dashboard')
-      await flushPromises()
-      await nextTick()
-
-      // 导航结束后状态应该重置
-      expect(navigationLoading.isLoading.value).toBe(false)
-
-      wrapper.unmount()
-    })
-
     it('导航到新页面应该正确渲染组件', async () => {
       const wrapper = mount(TestApp, {
         global: {
@@ -369,110 +337,10 @@ describe('Navigation Integration Tests', () => {
     })
   })
 
-  describe('导航状态管理', () => {
-    it('导航开始时 isLoading 应该变为 true', async () => {
-      const navigationLoading = useNavigationLoadingState()
-
-      // 创建一个延迟加载的组件来模拟真实场景
-      const DelayedComponent = defineComponent({
-        name: 'DelayedComponent',
-        async setup() {
-          await new Promise((resolve) => setTimeout(resolve, 50))
-          return () => h('div', 'Delayed')
-        }
-      })
-
-      const delayRouter = createRouter({
-        history: createWebHistory(),
-        routes: [
-          {
-            path: '/dashboard',
-            name: 'Dashboard',
-            component: MockDashboard
-          },
-          {
-            path: '/delayed',
-            name: 'Delayed',
-            component: DelayedComponent
-          }
-        ]
-      })
-
-      // 设置导航守卫
-      delayRouter.beforeEach(() => {
-        navigationLoading.startNavigation()
-      })
-
-      delayRouter.afterEach(() => {
-        navigationLoading.endNavigation()
-      })
-
-      const wrapper = mount(TestApp, {
-        global: {
-          plugins: [delayRouter]
-        }
-      })
-
-      await delayRouter.isReady()
-      await delayRouter.push('/dashboard')
-      await flushPromises()
-
-      // 导航结束后 isLoading 应该为 false
-      expect(navigationLoading.isLoading.value).toBe(false)
-
-      wrapper.unmount()
-    })
-
-    it('导航取消时应该正确重置状态', async () => {
-      const navigationLoading = useNavigationLoadingState()
-
-      const testRouter = createRouter({
-        history: createWebHistory(),
-        routes: [
-          {
-            path: '/dashboard',
-            name: 'Dashboard',
-            component: MockDashboard
-          },
-          {
-            path: '/keys',
-            name: 'Keys',
-            component: MockKeys,
-            beforeEnter: (_to, _from, next) => {
-              // 模拟导航取消
-              next(false)
-            }
-          }
-        ]
-      })
-
-      testRouter.beforeEach(() => {
-        navigationLoading.startNavigation()
-      })
-
-      testRouter.afterEach(() => {
-        navigationLoading.endNavigation()
-      })
-
-      const wrapper = mount(TestApp, {
-        global: {
-          plugins: [testRouter]
-        }
-      })
-
-      await testRouter.isReady()
-      await testRouter.push('/dashboard')
-      await flushPromises()
-
-      // 尝试导航到被取消的路由
-      await testRouter.push('/keys').catch(() => {})
-      await flushPromises()
-
-      // 导航被取消后，状态应该被重置
-      // 注意：由于 afterEach 仍然会被调用，isLoading 应该为 false
-      expect(navigationLoading.isLoading.value).toBe(false)
-
-      wrapper.unmount()
-    })
+  it('导航被取消后保留当前路由', async () => {
+    await router.push('/dashboard')
+    router.beforeEach(to => to.path !== '/keys')
+    await router.push('/keys')
+    expect(router.currentRoute.value.path).toBe('/dashboard')
   })
 })

@@ -11,15 +11,13 @@
     <!-- Blueprint Dashed Frame & Alignment Guides (visible softly on hover) -->
     <svg
       v-if="!reducedMotion"
-      class="pointer-events-none absolute inset-0 h-full w-full transition-opacity duration-300"
+      class="pointer-events-none absolute left-px top-px h-[calc(100%-2px)] w-[calc(100%-2px)] transition-opacity duration-300"
       :class="isHovered ? 'opacity-100' : 'opacity-0'"
       aria-hidden="true"
     >
       <rect
-        x="1"
-        y="1"
-        width="calc(100% - 2px)"
-        height="calc(100% - 2px)"
+        width="100%"
+        height="100%"
         rx="10"
         fill="none"
         stroke="rgba(250, 250, 250, 0.16)"

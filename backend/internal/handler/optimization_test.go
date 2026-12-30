@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/optimization"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -19,6 +20,39 @@ import (
 type documentFixture struct {
 	site  optimization.Site
 	calls int
+}
+
+func TestOptimizationDocumentsInvalidatePendingReads(t *testing.T) {
+	h := &documents{settings: &documentFixture{site: optimization.Site{Name: "Updated"}}}
+	release := make(chan struct{})
+	defer close(release)
+	stale := func() (any, error) {
+		<-release
+		return optimization.Site{Name: "Old"}, nil
+	}
+	h.siteInFlight.DoChan("site", stale)
+	h.inFlight.DoChan("anonymous", stale)
+	h.invalidate()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	fresh := make(chan optimization.Site, 1)
+	go func() {
+		site, _ := h.loadSite(ctx)
+		fresh <- site
+	}()
+	select {
+	case site := <-fresh:
+		require.Equal(t, "Updated", site.Name)
+	case <-ctx.Done():
+		t.Fatal("new document request joined the old site load")
+	}
+	select {
+	case r := <-h.inFlight.DoChan("anonymous", func() (any, error) { return "Updated", nil }):
+		require.Equal(t, "Updated", r.Val)
+	case <-ctx.Done():
+		t.Fatal("new document request joined the old catalog load")
+	}
 }
 
 func (f *documentFixture) OptimizationSite(context.Context) (optimization.Site, error) {
