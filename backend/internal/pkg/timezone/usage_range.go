@@ -11,7 +11,7 @@ func UsageRange(startDate, endDate, startTime, endTime, userTZ string) (*time.Ti
 	if startTime != "" || endTime != "" {
 		start, err := time.Parse(time.RFC3339Nano, startTime)
 		if err != nil {
-			return nil, nil, fmt.Errorf("Invalid start_time, use RFC3339")
+			return nil, nil, fmt.Errorf("invalid start_time, use RFC3339")
 		}
 		end, err := time.Parse(time.RFC3339Nano, endTime)
 		if err != nil || !end.After(start) {
@@ -25,14 +25,14 @@ func UsageRange(startDate, endDate, startTime, endTime, userTZ string) (*time.Ti
 	if startDate != "" {
 		t, err := ParseInUserLocation("2006-01-02", startDate, userTZ)
 		if err != nil {
-			return nil, nil, fmt.Errorf("Invalid start_date format, use YYYY-MM-DD")
+			return nil, nil, fmt.Errorf("invalid start_date format, use YYYY-MM-DD")
 		}
 		start = &t
 	}
 	if endDate != "" {
 		t, err := ParseInUserLocation("2006-01-02", endDate, userTZ)
 		if err != nil {
-			return nil, nil, fmt.Errorf("Invalid end_date format, use YYYY-MM-DD")
+			return nil, nil, fmt.Errorf("invalid end_date format, use YYYY-MM-DD")
 		}
 		t = t.AddDate(0, 0, 1)
 		end = &t

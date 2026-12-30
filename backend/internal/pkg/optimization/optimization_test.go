@@ -47,7 +47,7 @@ func TestOptimizationPagesAndPermissions(t *testing.T) {
 	s := testSite()
 	s.SEO.Title = "Home"
 	s.SEO.Pages["/docs"] = SEOPage{Description: "API docs"}
-	s.Social.SharePage.Title = "Global share"
+	s.Social.Title = "Global share"
 	s.Social.Pages["/docs"] = SharePage{Title: "Docs share"}
 	pages := s.Pages()
 	require.Len(t, pages, 5)

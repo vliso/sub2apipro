@@ -458,7 +458,9 @@ func (s *safePSQLRestoreReader) inspectLine(raw []byte) error {
 		i++
 	}
 	if s.dollarTag != "" {
-		s.appendDollarByte(' ')
+		if err := s.appendDollarByte(' '); err != nil {
+			return err
+		}
 		if copyProgramRe.MatchString(s.dollarBuf.String()) {
 			return fmt.Errorf("rejected unsafe COPY PROGRAM inside dollar-quoted block on line %d", s.lineNum)
 		}

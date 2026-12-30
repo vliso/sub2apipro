@@ -70,7 +70,7 @@ func TestOptimizationPublicDocuments(t *testing.T) {
 	var buf bytes.Buffer
 	require.NoError(t, png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 2, 2))))
 	f.site.Social.Image = "data:image/png;base64," + base64.StdEncoding.EncodeToString(buf.Bytes())
-	require.NoError(t, f.site.Config.Validate())
+	require.NoError(t, f.site.Validate())
 	img := get(f.site.Pages()["/"].Image, 200)
 	require.Equal(t, "image/png", img.Header().Get("Content-Type"))
 	require.Equal(t, buf.Bytes(), img.Body.Bytes())

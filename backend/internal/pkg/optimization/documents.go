@@ -34,9 +34,9 @@ func (s Site) Robots() string {
 		fmt.Fprintf(&b, "User-agent: %s\n", ua)
 		// Public search bots need to crawl pages in order to see noindex.
 		if allow && !s.BackendOnly {
-			b.WriteString("Allow: /\n\n")
+			_, _ = b.WriteString("Allow: /\n\n")
 		} else {
-			b.WriteString("Disallow: /\n\n")
+			_, _ = b.WriteString("Disallow: /\n\n")
 		}
 	}
 	write("*", true)
@@ -141,13 +141,13 @@ func (s Site) Knowledge(full bool, models []Model) string {
 			}
 		}
 		if !links {
-			b.WriteString("\n## 官方资源\n\n")
+			_, _ = b.WriteString("\n## 官方资源\n\n")
 			links = true
 		}
 		fmt.Fprintf(&b, "- [%s](%s)\n", pageNames[path], target)
 	}
 	if full && s.ai("/quickstart") && s.source("quickstart") {
-		b.WriteString("\n## 快速接入\n\n在控制台创建 API Key，选择对应分组中可用的模型，按照客户端所使用的协议配置接口地址。\n")
+		_, _ = b.WriteString("\n## 快速接入\n\n在控制台创建 API Key，选择对应分组中可用的模型，按照客户端所使用的协议配置接口地址。\n")
 		if api := first(s.API, root); api != "" {
 			fmt.Fprintf(&b, "\nAPI 地址：%s\n", single(api))
 		}
@@ -155,12 +155,12 @@ func (s Site) Knowledge(full bool, models []Model) string {
 	if full && s.ai("/docs") && s.source("docs") {
 		fmt.Fprintf(&b, "\n## 接口文档\n\n详细参数与接入示例见[官方文档](%s)。\n", docs)
 		if s.source("protocols") {
-			b.WriteString("\n- OpenAI Chat Completions：POST /v1/chat/completions\n- OpenAI Responses：POST /v1/responses\n- Anthropic Messages：POST /v1/messages\n- Gemini：POST /v1beta/models/{model}:generateContent\n\n实际可用协议与模型取决于所选分组。\n")
+			_, _ = b.WriteString("\n- OpenAI Chat Completions：POST /v1/chat/completions\n- OpenAI Responses：POST /v1/responses\n- Anthropic Messages：POST /v1/messages\n- Gemini：POST /v1beta/models/{model}:generateContent\n\n实际可用协议与模型取决于所选分组。\n")
 		}
 	}
 	names := map[string]bool{}
 	if s.NeedsModels() && len(models) > 0 {
-		b.WriteString("\n## 公开模型\n")
+		_, _ = b.WriteString("\n## 公开模型\n")
 		seen := map[string]bool{}
 		for _, m := range models {
 			names[m.Name] = true
@@ -190,7 +190,7 @@ func (s Site) Knowledge(full bool, models []Model) string {
 				continue
 			}
 			if !started {
-				b.WriteString("\n## 常见问题\n")
+				_, _ = b.WriteString("\n## 常见问题\n")
 				started = true
 			}
 			fmt.Fprintf(&b, "\n### %s\n\n%s\n", single(replace.Replace(f.Question)), strings.TrimSpace(replace.Replace(f.Answer)))

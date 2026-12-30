@@ -184,7 +184,10 @@ func (s *SettingService) GetModelBrands(ctx context.Context) (json.RawMessage, s
 	if err != nil {
 		return nil, "", err
 	}
-	snap := res.(*modelBrandSnapshot)
+	snap, ok := res.(*modelBrandSnapshot)
+	if !ok || snap == nil {
+		return nil, "", fmt.Errorf("invalid model brand snapshot %T", res)
+	}
 	return snap.body, snap.etag, nil
 }
 

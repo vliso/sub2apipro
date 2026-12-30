@@ -61,7 +61,11 @@ func (h *documents) loadSite(ctx context.Context) (optimization.Site, error) {
 	if err != nil {
 		return optimization.Site{}, err
 	}
-	return val.(optimization.Site), nil
+	site, ok := val.(optimization.Site)
+	if !ok {
+		return optimization.Site{}, fmt.Errorf("unexpected optimization site result %T", val)
+	}
+	return site, nil
 }
 
 func (h *documents) decodeShareImageCached(raw string) ([]byte, string, error) {
@@ -155,11 +159,12 @@ func (h *documents) serve(c *gin.Context) {
 				}
 				return anonymousModels(groups), nil
 			})
-			if readErr != nil {
+			var ok bool
+			models, ok = result.([]optimization.Model)
+			if readErr != nil || !ok {
 				c.Status(http.StatusServiceUnavailable)
 				return
 			}
-			models = result.([]optimization.Model)
 		}
 		data = []byte(site.Knowledge(full, models))
 	default:

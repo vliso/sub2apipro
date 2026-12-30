@@ -78,21 +78,27 @@ func moderationMetadataSafeDialContext(base *net.Dialer) func(ctx context.Contex
 	}
 }
 
+func newModerationDirectTransport() *http.Transport {
+	transport := &http.Transport{}
+	if base, ok := http.DefaultTransport.(*http.Transport); ok && base != nil {
+		transport = base.Clone()
+	}
+	// Only explicitly configured moderation proxies may route requests via a proxy.
+	transport.Proxy = nil
+	transport.MaxIdleConns = moderationDirectMaxIdleConns
+	transport.MaxIdleConnsPerHost = moderationDirectMaxIdleConnsPerHost
+	transport.IdleConnTimeout = moderationIdleConnTimeout
+	transport.ForceAttemptHTTP2 = true
+	return transport
+}
+
 func sharedModerationDirectHTTPClient() *http.Client {
 	defaultModerationHTTPClientOnce.Do(func() {
-		var transport http.RoundTripper
-		if base, ok := http.DefaultTransport.(*http.Transport); ok && base != nil {
-			cloned := base.Clone()
-			cloned.MaxIdleConns = moderationDirectMaxIdleConns
-			cloned.MaxIdleConnsPerHost = moderationDirectMaxIdleConnsPerHost
-			cloned.IdleConnTimeout = moderationIdleConnTimeout
-			cloned.ForceAttemptHTTP2 = true
-			cloned.DialContext = moderationMetadataSafeDialContext(&net.Dialer{
-				Timeout:   15 * time.Second,
-				KeepAlive: 30 * time.Second,
-			})
-			transport = cloned
-		}
+		transport := newModerationDirectTransport()
+		transport.DialContext = moderationMetadataSafeDialContext(&net.Dialer{
+			Timeout:   15 * time.Second,
+			KeepAlive: 30 * time.Second,
+		})
 		defaultModerationHTTPClientInst = servertiming.InstrumentClient(&http.Client{
 			Transport:     transport,
 			CheckRedirect: moderationNoRedirect,
@@ -103,19 +109,11 @@ func sharedModerationDirectHTTPClient() *http.Client {
 
 func sharedModerationSafeDirectHTTPClient() *http.Client {
 	defaultModerationSafeHTTPClientOnce.Do(func() {
-		var transport http.RoundTripper
-		if base, ok := http.DefaultTransport.(*http.Transport); ok && base != nil {
-			cloned := base.Clone()
-			cloned.MaxIdleConns = moderationDirectMaxIdleConns
-			cloned.MaxIdleConnsPerHost = moderationDirectMaxIdleConnsPerHost
-			cloned.IdleConnTimeout = moderationIdleConnTimeout
-			cloned.ForceAttemptHTTP2 = true
-			cloned.DialContext = urlvalidator.SafeDialContext(&net.Dialer{
-				Timeout:   15 * time.Second,
-				KeepAlive: 30 * time.Second,
-			})
-			transport = cloned
-		}
+		transport := newModerationDirectTransport()
+		transport.DialContext = urlvalidator.SafeDialContext(&net.Dialer{
+			Timeout:   15 * time.Second,
+			KeepAlive: 30 * time.Second,
+		})
 		defaultModerationSafeHTTPClientInst = servertiming.InstrumentClient(&http.Client{
 			Transport:     transport,
 			CheckRedirect: moderationNoRedirect,

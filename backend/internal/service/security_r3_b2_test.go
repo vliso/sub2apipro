@@ -44,6 +44,12 @@ func TestContentModerationTestAPIKeysBlocksSavedKeyExfiltrationOnBaseURLChange(t
 	require.Contains(t, err.Error(), "api_keys")
 }
 
+func TestModerationDirectTransportIgnoresEnvironmentProxy(t *testing.T) {
+	transport := newModerationDirectTransport()
+	require.Nil(t, transport.Proxy)
+	require.Equal(t, moderationDirectMaxIdleConnsPerHost, transport.MaxIdleConnsPerHost)
+}
+
 func TestContentModerationSafeClientBlocksPrivateAndMetadataIPs(t *testing.T) {
 	// Metadata IP (Alibaba Cloud IMDS 100.100.100.200) must always be blocked on direct client.
 	client := sharedModerationDirectHTTPClient()
