@@ -76,9 +76,9 @@
           </h1>
 
           <!-- Tech Text Blueprint Subtitle (ReactBits TechText) -->
-          <div class="mt-4 max-w-2xl break-words">
+          <div class="mt-4 max-w-2xl">
             <VsveTechText
-              :text="appStore.cachedPublicSettings?.site_subtitle?.trim() || t('portal.hero.subtitle')"
+              :text="t('portal.hero.subtitle')"
               :highlights="heroSubtitleHighlights"
               :reach="95"
               :specks="12"

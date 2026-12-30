@@ -2,6 +2,8 @@
 import { RouterView, useRouter, useRoute } from 'vue-router'
 import { computed, onMounted, watch } from 'vue'
 import Toast from '@/components/common/Toast.vue'
+import NavigationProgress from '@/components/common/NavigationProgress.vue'
+import VsveRouteLoader from '@/components/common/VsveRouteLoader.vue'
 import AuthModalHost from '@/components/auth/AuthModalHost.vue'
 import VsveTargetCursor from '@/components/common/VsveTargetCursor.vue'
 import { resolveRouteDocumentTitle } from '@/router/title'
@@ -117,6 +119,8 @@ onMounted(async () => {
 </script>
 
 <template>
+  <NavigationProgress />
+  <VsveRouteLoader />
   <RouterView />
   <AuthModalHost />
   <VsveTargetCursor />

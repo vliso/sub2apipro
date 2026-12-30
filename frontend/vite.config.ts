@@ -2,7 +2,6 @@ import { defineConfig, loadEnv, Plugin } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import checker from 'vite-plugin-checker'
 import { resolve } from 'path'
-import { defaultHomeTitle } from './src/utils/optimizationHead'
 
 function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (character) => ({
@@ -40,7 +39,7 @@ function injectBranding(
 ): string {
   let brandedHtml = html
   const title = config.optimization_pages?.[path]?.title?.trim() ||
-    defaultHomeTitle(config.site_name, config.site_subtitle)
+    [config.site_name?.trim() || 'VSVE', config.site_subtitle?.trim()].filter(Boolean).join(' - ')
   brandedHtml = brandedHtml.replace(/<title>[^<]*<\/title>/i, () => `<title>${escapeHtml(title)}</title>`)
 
   const faviconCandidate = config.site_favicon?.trim() || config.site_logo?.trim()

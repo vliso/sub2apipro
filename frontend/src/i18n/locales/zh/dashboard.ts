@@ -1163,6 +1163,9 @@ export default {
     networkError: '网络错误',
     timeout: '请求超时',
     tryAgain: '请重试',
+    loadingTitle: '加载中，请稍候…',
+    loadingSubtitle: '正在为您准备页面资源',
+    loadingSlowHint: '当前网络较慢，正在努力加载中，请耐心等待…',
     backHome: '返回首页',
     retryLoad: '重新加载',
     requestedPath: '访问路径'

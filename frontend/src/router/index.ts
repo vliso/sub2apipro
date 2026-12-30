@@ -6,6 +6,7 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useAppStore } from '@/stores/app'
+import { useNavigationLoadingState } from '@/composables/useNavigationLoading'
 import { useRoutePrefetch } from '@/composables/useRoutePrefetch'
 import { normalizeAuthModalMode, sanitizeAuthRedirect } from '@/composables/useAuthModal'
 import { getSetupStatus } from '@/api/setup'
@@ -819,10 +820,15 @@ const routes: RouteRecordRaw[] = [
     }
   },
 
-  // ==================== Legacy & Error Routes ====================
+  // ==================== Error & Loading Routes ====================
   {
     path: '/loading',
-    redirect: '/'
+    name: 'LoadingPreview',
+    component: () => import('@/views/LoadingPreviewView.vue'),
+    meta: {
+      requiresAuth: false,
+      title: 'Loading'
+    }
   },
   {
     path: '/error/:code(403|404|500|503)',
@@ -865,6 +871,8 @@ const router = createRouter({
  */
 let authInitialized = false
 
+// 初始化导航加载状态和预加载
+const navigationLoading = useNavigationLoadingState()
 // 延迟初始化预加载，传入 router 实例
 let routePrefetch: ReturnType<typeof useRoutePrefetch> | null = null
 const BACKEND_MODE_ALLOWED_PATHS = [
@@ -926,6 +934,10 @@ function buildLoginRedirectLocation(backendModeEnabled: boolean, intendedPath?: 
 }
 
 router.beforeEach(async (to, _from, next) => {
+  // 首页不显示加载遮罩，重定向回首页时也要清掉上一次导航的计时器。
+  if (to.name === 'Home') navigationLoading.endNavigation()
+  else navigationLoading.startNavigation()
+
   const authStore = useAuthStore()
 
   // Restore auth state from localStorage on first navigation (page refresh)
@@ -935,7 +947,6 @@ router.beforeEach(async (to, _from, next) => {
   }
 
   const appStore = useAppStore()
-
   // Check if route requires authentication
   const requiresAuth = to.meta.requiresAuth !== false // Default to true
   const requiresAdmin = to.meta.requiresAdmin === true
@@ -1165,9 +1176,12 @@ router.beforeEach(async (to, _from, next) => {
 })
 
 /**
- * Navigation guard: Trigger prefetch
+ * Navigation guard: End loading and trigger prefetch
  */
 router.afterEach((to) => {
+  // 结束导航加载状态
+  navigationLoading.endNavigation()
+
   // 懒初始化预加载（首次导航时创建，传入 router 实例）
   if (!routePrefetch) {
     routePrefetch = useRoutePrefetch(router)
@@ -1181,6 +1195,7 @@ router.afterEach((to) => {
  * Handles dynamic import failures caused by deployment updates
  */
 router.onError((error) => {
+  navigationLoading.endNavigation()
   console.error('Router error:', error)
 
   // Check if this is a dynamic import failure (chunk loading error)

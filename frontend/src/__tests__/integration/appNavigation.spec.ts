@@ -1,8 +1,6 @@
-import { flushPromises, mount } from '@vue/test-utils'
-import { defineComponent } from 'vue'
+import { useNavigationLoadingState } from '@/composables/useNavigationLoading'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import shell from '../../../index.html?raw'
-import App from '@/App.vue'
 import router from '@/router'
 
 const { appStore, authStore, prefetch } = vi.hoisted(() => ({
@@ -31,59 +29,30 @@ afterEach(() => {
 })
 
 describe('application navigation', () => {
-  it('starts with a themed, empty app root and no splash screen', () => {
+  it('keeps the splash inert until a non-home path activates it', () => {
     const page = new DOMParser().parseFromString(shell, 'text/html')
-    expect(page.querySelector('#app')?.childElementCount).toBe(0)
-    expect(page.body.querySelector(':scope > :not(script, #app)')).toBeNull()
-    expect(page.body.textContent?.trim()).toBe('')
-    expect(page.head.querySelector('style[nonce]')?.textContent).toContain('html.dark')
+    expect(page.querySelector('#vsve-boot-loader')).toBeNull()
+    expect(page.querySelector('template')?.content.querySelector('#vsve-boot-loader')).toBeTruthy()
+    expect(router.resolve('/loading').name).toBe('LoadingPreview')
   })
 
-  it('redirects old loading links to the public home page', async () => {
+  it('skips the loading indicator only when navigating home', async () => {
     vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
-    await router.push('/loading')
-    expect(router.currentRoute.value.path).toBe('/')
-    expect(router.currentRoute.value.redirectedFrom?.path).toBe('/loading')
-    expect(router.resolve('/error/503').name).toBe('ErrorStatus')
-  })
-
-  it('keeps the current view visible during slow navigation and preserves local feedback', async () => {
-    vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    await router.push('/')
-    let finish!: () => void
-    const pending = new Promise<void>(resolve => { finish = resolve })
+    const loading = useNavigationLoadingState()
+    const states: boolean[] = []
+    const unregister = router.beforeResolve(() => { states.push(loading.isNavigating.value) })
     const remove = router.addRoute({
-      path: '/test-slow-page',
+      path: '/test-other',
       meta: { requiresAuth: false },
-      component: async () => {
-        await pending
-        return defineComponent({ template: '<main><p role="status">Refreshing table</p></main>' })
-      }
-    })
-    const wrapper = mount(App, {
-      attachTo: document.body,
-      global: {
-        plugins: [router],
-        stubs: { AuthModalHost: true, VsveTargetCursor: true, Toast: true, AnnouncementPopup: true }
-      }
+      component: { template: '<main>Other</main>' }
     })
     try {
-      await flushPromises()
-      prefetch.mockClear()
-      const navigation = router.push('/test-slow-page')
-      await flushPromises()
-      await vi.advanceTimersByTimeAsync(4000)
-      expect(wrapper.get('main').text()).toBe('Home')
-      expect(document.querySelector('[role="progressbar"], [role="status"]')).toBeNull()
-      finish()
-      await navigation
-      await flushPromises()
-      expect(wrapper.get('main [role="status"]').text()).toBe('Refreshing table')
-      expect(prefetch).toHaveBeenCalledWith(expect.objectContaining({ path: '/test-slow-page' }))
+      await router.push('/test-other')
+      await router.push('/')
+      expect(states).toEqual([true, false])
+      expect(loading.isLoading.value).toBe(false)
     } finally {
-      finish()
-      wrapper.unmount()
+      unregister()
       remove()
     }
   })

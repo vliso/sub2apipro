@@ -2,6 +2,24 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 import { resolveCompletedSetupRedirectPath } from '@/router/setupRedirect'
 
+// Mock 导航加载状态
+vi.mock('@/composables/useNavigationLoading', () => {
+  const mockStart = vi.fn()
+  const mockEnd = vi.fn()
+  return {
+    useNavigationLoadingState: () => ({
+      startNavigation: mockStart,
+      endNavigation: mockEnd,
+      isLoading: { value: false },
+    }),
+    useNavigationLoading: () => ({
+      startNavigation: mockStart,
+      endNavigation: mockEnd,
+      isLoading: { value: false },
+    }),
+  }
+})
+
 // Mock 路由预加载
 vi.mock('@/composables/useRoutePrefetch', () => ({
   useRoutePrefetch: () => ({

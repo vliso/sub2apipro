@@ -1159,6 +1159,9 @@ export default {
     networkError: 'Network error',
     timeout: 'Request timeout',
     tryAgain: 'Please try again',
+    loadingTitle: 'Loading, please wait…',
+    loadingSubtitle: 'Preparing workspace resources',
+    loadingSlowHint: 'Slow connection detected, still loading resources…',
     backHome: 'Back to Home',
     retryLoad: 'Reload',
     requestedPath: 'Requested path'

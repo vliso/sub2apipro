@@ -62,6 +62,14 @@ vi.mock('@/stores/adminCompliance', () => ({
   }),
 }))
 
+vi.mock('@/composables/useNavigationLoading', () => ({
+  useNavigationLoadingState: () => ({
+    startNavigation: vi.fn(),
+    endNavigation: vi.fn(),
+    isLoading: { value: false },
+  }),
+}))
+
 vi.mock('@/composables/useRoutePrefetch', () => ({
   useRoutePrefetch: () => ({
     triggerPrefetch: vi.fn(),

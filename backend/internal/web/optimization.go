@@ -99,14 +99,23 @@ func renderHead(base []byte, page optimization.PublishedPage, codes map[string]s
 }
 
 func renderRoute(entry *CachedHTML, r *http.Request) ([]byte, int) {
-	if entry.pages == nil {
-		return entry.Content, http.StatusOK
-	}
 	path := pagePath(r.URL.Path)
+	base := entry.Content
+	if path == "/" {
+		// Keep loading text out of the homepage source, including for non-JS clients.
+		if before, rest, ok := bytes.Cut(base, []byte(`<template id="route-splash">`)); ok {
+			if _, after, found := bytes.Cut(rest, []byte("</template>")); found {
+				base = append(before[:len(before):len(before)], after...)
+			}
+		}
+	}
+	if entry.pages == nil {
+		return base, http.StatusOK
+	}
 	status := spaStatus(path)
 	p, found := entry.pages[path]
 	if !found {
-		return renderHead(entry.Content, optimization.PublishedPage{Robots: "noindex, nofollow"}, nil), status
+		return renderHead(base, optimization.PublishedPage{Robots: "noindex, nofollow"}, nil), status
 	}
 	if (path == "/" && r.URL.Query().Get("auth") != "") || r.URL.Query().Get("embedded") == "1" {
 		p.Robots = "noindex, nofollow"
@@ -116,7 +125,7 @@ func renderRoute(entry *CachedHTML, r *http.Request) ([]byte, int) {
 	if path == "/" {
 		codes = entry.verification
 	}
-	content := renderHead(entry.Content, p, codes)
+	content := renderHead(base, p, codes)
 	if status == http.StatusOK && strings.HasPrefix(p.Robots, "index,") {
 		content = renderPublicSummary(content, path, p, entry.pages)
 	}
