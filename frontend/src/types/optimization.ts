@@ -2,7 +2,6 @@ export const publicPaths = ['/', '/pricing', '/quickstart', '/docs', '/status'] 
 export type PagePath = (typeof publicPaths)[number]
 export type PageMap<T> = Record<PagePath, T>
 export interface SeoPage {
-  title: string
   description: string
   canonical: string
 }
@@ -61,6 +60,7 @@ export interface SiteDefaults {
   model_plaza_require_auth?: boolean
 }
 export interface PublishedPage extends SeoPage {
+  title: string
   robots: string
   og: boolean
   twitter: boolean

@@ -366,7 +366,13 @@ func applyChannelImagePriceOverrides(chPricing *ChannelModelPricing, pricing *Mo
 
 // applyRequestTierOverrides 应用按次/图片模式的渠道覆盖
 func (r *ModelPricingResolver) applyRequestTierOverrides(chPricing *ChannelModelPricing, resolved *ResolvedPricing) {
-	resolved.RequestTiers = filterValidIntervals(chPricing.Intervals)
+	// 只有按次价格参与档位匹配，其他计价字段不能遮住后续区间；显式 0 保留。
+	resolved.RequestTiers = nil
+	for _, tier := range chPricing.Intervals {
+		if tier.PerRequestPrice != nil {
+			resolved.RequestTiers = append(resolved.RequestTiers, tier)
+		}
+	}
 	if chPricing.PerRequestPrice != nil {
 		resolved.DefaultPerRequestPrice = *chPricing.PerRequestPrice
 	}
@@ -483,8 +489,12 @@ func intervalToModelPricing(iv *PricingInterval, base *ModelPricing, chPricing *
 
 // requestTierPrice returns nil for a miss. An explicit zero is a free tier.
 func requestTierPrice(resolved *ResolvedPricing, tierLabel string) *float64 {
+	tierLabel = strings.TrimSpace(tierLabel)
+	if tierLabel == "" {
+		return nil
+	}
 	for _, tier := range resolved.RequestTiers {
-		if strings.EqualFold(tier.TierLabel, tierLabel) && tier.PerRequestPrice != nil {
+		if strings.EqualFold(strings.TrimSpace(tier.TierLabel), tierLabel) && tier.PerRequestPrice != nil {
 			return tier.PerRequestPrice
 		}
 	}
@@ -499,11 +509,21 @@ func (r *ModelPricingResolver) GetRequestTierPrice(resolved *ResolvedPricing, ti
 	return 0
 }
 
+// requestContextPrice 仅供按次价卡使用。未匹配返回 nil，显式免费返回指向 0 的指针。
+func requestContextPrice(resolved *ResolvedPricing, totalContextTokens int) *float64 {
+	if resolved.Mode != BillingModePerRequest {
+		return nil
+	}
+	if iv := FindMatchingInterval(resolved.RequestTiers, totalContextTokens); iv != nil {
+		return iv.PerRequestPrice
+	}
+	return nil
+}
+
 // GetRequestTierPriceByContext 根据 context token 数获取按次价格
 func (r *ModelPricingResolver) GetRequestTierPriceByContext(resolved *ResolvedPricing, totalContextTokens int) float64 {
-	iv := FindMatchingInterval(resolved.RequestTiers, totalContextTokens)
-	if iv != nil && iv.PerRequestPrice != nil {
-		return *iv.PerRequestPrice
+	if price := requestContextPrice(resolved, totalContextTokens); price != nil {
+		return *price
 	}
 	return 0
 }

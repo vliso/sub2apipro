@@ -3,9 +3,13 @@ package optimization
 import (
 	"crypto/sha256"
 	"fmt"
+	"net/netip"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
+
+	"golang.org/x/net/idna"
 )
 
 // Site is assembled from one settings snapshot, irrespective of the identity
@@ -17,6 +21,7 @@ type Site struct {
 }
 type PublishedPage struct {
 	SEOPage
+	Title            string           `json:"title"`
 	Robots           string           `json:"robots"`
 	OG               bool             `json:"og"`
 	Twitter          bool             `json:"twitter"`
@@ -38,13 +43,81 @@ func first(values ...string) string {
 	}
 	return ""
 }
+
+// HomeTitle is shared by the public page map and the initial HTML fallback.
+func HomeTitle(name, subtitle string) string {
+	title := first(name, "VSVE")
+	if subtitle = strings.TrimSpace(subtitle); subtitle != "" {
+		title += " - " + subtitle
+	}
+	return title
+}
+
+// Match URL.origin in the settings preview, including implicit HTTP(S) ports.
+func webOrigin(u *url.URL) string {
+	host := u.Hostname()
+	if strings.Contains(host, ":") {
+		ip, err := netip.ParseAddr(host)
+		if err != nil || ip.Zone() != "" {
+			return ""
+		}
+		host = "[" + ip.String() + "]"
+	} else {
+		ascii, err := idna.Lookup.ToASCII(host)
+		if err != nil || ascii == "" {
+			return ""
+		}
+		host = strings.ToLower(ascii)
+	}
+	if port := u.Port(); port != "" {
+		n, err := strconv.ParseUint(port, 10, 16)
+		if err != nil {
+			return ""
+		}
+		defaultPort := u.Scheme == "https" && n == 443 || u.Scheme == "http" && n == 80
+		if !defaultPort {
+			host += ":" + strconv.FormatUint(n, 10)
+		}
+	}
+	return u.Scheme + "://" + host
+}
+
 func (s Site) Origin() string {
 	u, ok := webURL(first(s.SEO.Canonical, s.FrontendURL))
 	if !ok {
 		return ""
 	}
-	return u.Scheme + "://" + u.Host
+	return webOrigin(u)
 }
+
+// Keep path case, escaping and query text intact while resolving an empty path to "/".
+func (s Site) pageCanonical(path string) string {
+	raw := first(s.SEO.Pages[path].Canonical)
+	if raw == "" {
+		if origin := s.Origin(); origin != "" {
+			return origin + path
+		}
+		return ""
+	}
+	u, ok := webURL(raw)
+	if !ok || strings.Contains(raw, "#") {
+		return ""
+	}
+	origin := webOrigin(u)
+	if origin == "" {
+		return ""
+	}
+	_, rest, _ := strings.Cut(raw, "://")
+	start := strings.IndexAny(rest, "/?")
+	if start < 0 {
+		return origin + "/"
+	}
+	if rest[start] == '?' {
+		return origin + "/" + rest[start:]
+	}
+	return origin + rest[start:]
+}
+
 func (s Site) Public(path string) bool {
 	return !s.BackendOnly && pageNames[path] != "" && (path != "/pricing" || s.PublicPricing)
 }
@@ -77,19 +150,12 @@ func (s Site) Pages() Pages {
 		rule := s.Indexing.Pages[path]
 		var title string
 		if path == "/" {
-			title = site
-			if subtitle := strings.TrimSpace(s.Subtitle); subtitle != "" {
-				title += " - " + subtitle
-			}
-			title = first(s.SEO.Title, title)
+			title = HomeTitle(site, s.Subtitle)
 		} else {
 			title = strings.NewReplacer("{page}", pageNames[path], "{site}", site).Replace(first(s.SEO.Template, "{page} - {site}"))
 		}
-		seo.Title = first(seo.Title, title)
 		seo.Description = first(seo.Description, s.SEO.Description, s.Subtitle)
-		if seo.Canonical == "" && s.Origin() != "" {
-			seo.Canonical = s.Origin() + path
-		}
+		seo.Canonical = s.pageCanonical(path)
 		robots := "noindex"
 		if s.Indexing.Index && rule.Index {
 			robots = "index"
@@ -100,11 +166,11 @@ func (s Site) Pages() Pages {
 			robots += ", nofollow"
 		}
 		p := PublishedPage{
-			SEOPage: seo, Robots: robots, Keywords: strings.Join(s.SEO.Keywords, ", "), Author: s.SEO.Author,
+			SEOPage: seo, Title: title, Robots: robots, Keywords: strings.Join(s.SEO.Keywords, ", "), Author: s.SEO.Author,
 			OG: s.Social.OG, Twitter: s.Social.Twitter, Card: s.Social.Card, Image: s.imageURL(path),
 		}
 		if p.OG || p.Twitter {
-			p.ShareTitle = first(share.Title, s.Social.Title, seo.Title)
+			p.ShareTitle = first(share.Title, s.Social.Title, title)
 			p.ShareDescription = first(share.Description, s.Social.Description, seo.Description)
 		}
 		p.Schema = s.schema(path, p)

@@ -18,24 +18,34 @@
               <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
             </svg>
           </div>
-          <div v-else-if="isPending"
+          <div v-else-if="isPending && !refreshPaused"
             class="mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-yellow-100 dark:bg-yellow-900/30">
             <div class="h-10 w-10 animate-spin rounded-full border-4 border-yellow-500 border-t-transparent"></div>
           </div>
-          <div v-else
+          <div v-else-if="isFailed"
             class="mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-red-100 dark:bg-red-900/30">
             <svg class="h-10 w-10 text-red-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
               <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
             </svg>
           </div>
+          <div v-else
+            class="mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-gray-100 dark:bg-dark-800">
+            <svg aria-hidden="true" class="h-10 w-10 text-gray-500 dark:text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="9" />
+              <path stroke-linecap="round" d="M12 11v5m0-9v.1" />
+            </svg>
+          </div>
           <h2 class="mt-4 text-2xl font-bold text-gray-900 dark:text-white">
             {{ statusTitle }}
           </h2>
-          <p v-if="isPending" class="mt-2 text-sm text-gray-500 dark:text-gray-400">
+          <p v-if="refreshPaused" role="status" class="mt-2 text-sm text-gray-500 dark:text-gray-400">
+            {{ t('payment.result.refreshPaused') }}
+          </p>
+          <p v-else-if="isPending" class="mt-2 text-sm text-gray-500 dark:text-gray-400">
             {{ t('payment.result.processingHint') }}
           </p>
           <p v-else-if="isAwaitingFulfillment" data-testid="payment-fulfilling-hint" class="mt-2 text-sm text-gray-500 dark:text-gray-400">
-            {{ t('payment.result.fulfillingHint') }}
+            {{ isSubscription ? t('payment.result.subscriptionFulfillingHint') : t('payment.result.fulfillingHint') }}
           </p>
         </div>
         <!-- Order Info -->
@@ -46,11 +56,11 @@
               <span class="font-medium text-gray-900 dark:text-white">#{{ order.id }}</span>
             </div>
             <div v-if="order.out_trade_no" class="flex justify-between">
-              <span class="text-gray-500 dark:text-gray-400">{{ t('payment.orders.orderNo') }}</span>
-              <span class="font-medium text-gray-900 dark:text-white">{{ order.out_trade_no }}</span>
+              <span class="shrink-0 text-gray-500 dark:text-gray-400">{{ t('payment.orders.orderNo') }}</span>
+              <span class="ml-3 min-w-0 break-all text-right font-medium text-gray-900 dark:text-white">{{ order.out_trade_no }}</span>
             </div>
             <div v-if="hasAmountFields(order)" class="flex justify-between">
-              <span class="text-gray-500 dark:text-gray-400">{{ t('payment.orders.baseAmount') }}</span>
+              <span class="text-gray-500 dark:text-gray-400">{{ isSubscription ? t('payment.orders.amount') : t('payment.orders.baseAmount') }}</span>
               <span class="font-medium text-gray-900 dark:text-white">{{ formatGatewayAmount(baseAmount) }}</span>
             </div>
             <div v-if="hasAmountFields(order) && order.fee_rate > 0" class="flex justify-between">
@@ -65,7 +75,7 @@
               <span class="text-gray-500 dark:text-gray-400">{{ t('payment.orders.bonusAmount') }}</span>
               <span class="font-medium text-amber-600 dark:text-amber-400">+{{ formatSiteMoney(orderBonusAmount(order), 2) }}</span>
             </div>
-            <div v-if="hasAmountFields(order) && (order.amount !== order.pay_amount || orderBonusAmount(order) > 0)" class="flex justify-between">
+            <div v-if="!isSubscription && hasAmountFields(order) && (order.amount !== order.pay_amount || orderBonusAmount(order) > 0)" class="flex justify-between">
               <span class="text-gray-500 dark:text-gray-400">{{ t('payment.orders.creditedAmount') }}</span>
               <span class="font-medium text-gray-900 dark:text-white">{{ order.order_type === 'balance' ? '$' + order.amount.toFixed(2) : formatGatewayAmount(order.amount) }}</span>
             </div>
@@ -83,8 +93,8 @@
         <div v-else-if="returnInfo" class="rounded-xl bg-white p-5 shadow-sm dark:bg-dark-800">
           <div class="space-y-3 text-sm">
             <div v-if="returnInfo.outTradeNo" class="flex justify-between">
-              <span class="text-gray-500 dark:text-gray-400">{{ t('payment.orders.orderId') }}</span>
-              <span class="font-medium text-gray-900 dark:text-white">{{ returnInfo.outTradeNo }}</span>
+              <span class="shrink-0 text-gray-500 dark:text-gray-400">{{ t('payment.orders.orderId') }}</span>
+              <span class="ml-3 min-w-0 break-all text-right font-medium text-gray-900 dark:text-white">{{ returnInfo.outTradeNo }}</span>
             </div>
             <div v-if="returnInfo.money" class="flex justify-between">
               <span class="text-gray-500 dark:text-gray-400">{{ t('payment.orders.payAmount') }}</span>
@@ -97,9 +107,15 @@
           </div>
         </div>
         <!-- Actions -->
-        <div class="flex gap-3">
-          <button class="btn btn-secondary flex-1" @click="router.push('/purchase')">{{ t('payment.result.backToRecharge') }}</button>
-          <button class="btn btn-primary flex-1" @click="router.push('/orders')">{{ t('payment.result.viewOrders') }}</button>
+        <div class="flex flex-wrap gap-3">
+          <button v-if="!order && hasLookupContext" type="button" class="btn btn-secondary min-h-11 w-full" @click="loadOrder">
+            {{ t('payment.result.retryLookup') }}
+          </button>
+          <button v-if="isSubscription" class="btn btn-secondary min-h-11 flex-1" @click="router.push('/purchase?tab=subscription')">
+            {{ t('payment.result.backToSubscriptions') }}
+          </button>
+          <button v-else class="btn btn-secondary min-h-11 flex-1" @click="router.push('/purchase')">{{ t('payment.result.backToRecharge') }}</button>
+          <button class="btn btn-primary min-h-11 flex-1" @click="router.push('/orders')">{{ t('payment.result.viewOrders') }}</button>
         </div>
       </template>
     </div>
@@ -108,9 +124,10 @@
 
 <script setup lang="ts">
 import { formatSiteMoney } from '@/composables/useSiteCurrency'
-import { ref, computed, onBeforeUnmount, onMounted } from 'vue'
+import { ref, computed, onBeforeUnmount, onBeforeMount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
+import { getOrderStatusInfo } from '@/components/payment/orderStatus'
 import OrderStatusBadge from '@/components/payment/OrderStatusBadge.vue'
 import VsveBrandMark from '@/components/common/VsveBrandMark.vue'
 import {
@@ -119,8 +136,9 @@ import {
 } from '@/components/payment/paymentFlow'
 import { usePaymentStore } from '@/stores/payment'
 import { useAuthStore } from '@/stores/auth'
+import { useSubscriptionStore } from '@/stores/subscriptions'
 import { paymentAPI } from '@/api/payment'
-import type { PublicOrderVerifyResult } from '@/api/payment'
+import type { PublicOrderResult, PublicOrderVerifyResult } from '@/api/payment'
 import type { OrderStatus, PaymentOrder } from '@/types/payment'
 import { formatPaymentAmount, normalizePaymentCurrency } from '@/components/payment/currency'
 import { normalizePaymentMethodForDisplay, paymentMethodI18nKey } from './paymentUx'
@@ -131,11 +149,15 @@ const route = useRoute()
 const router = useRouter()
 const paymentStore = usePaymentStore()
 const authStore = useAuthStore()
+const subscriptionStore = useSubscriptionStore()
 
-type ResolvedOrder = PaymentOrder | PublicOrderVerifyResult
+type DetailedOrder = PaymentOrder | PublicOrderResult
+type ResolvedOrder = DetailedOrder | PublicOrderVerifyResult
 
 const order = ref<ResolvedOrder | null>(null)
-const loading = ref(true)
+const loading = ref(false)
+const hasLookupContext = ref(false)
+const refreshPaused = ref(false)
 const currency = ref('CNY')
 
 interface ReturnInfo {
@@ -153,7 +175,8 @@ const STATUS_REFRESH_INTERVAL_MS = 2000
 const STATUS_REFRESH_MAX_ATTEMPTS = 15
 
 let statusRefreshTimer: ReturnType<typeof setTimeout> | null = null
-let userBalanceRefreshStarted = false
+let fulfillmentRefreshStarted = false
+let restoredOrderId: number | undefined
 let disposed = false
 const refreshAttempts = ref(0)
 
@@ -194,14 +217,22 @@ const isAwaitingFulfillment = computed(() => {
   return isAwaitingFulfillmentStatus(order.value?.status)
 })
 
+const isSubscription = computed(() => order.value && 'order_type' in order.value && order.value.order_type === 'subscription')
+
+const normalizedStatus = computed(() => normalizeOrderStatus(order.value?.status))
+const isFailed = computed(() => ['FAILED', 'REFUND_FAILED'].includes(normalizedStatus.value))
+
 const statusTitle = computed(() => {
+  if (!order.value && !hasLookupContext.value) return t('payment.result.missingOrder')
   if (isSuccess.value) {
     return t('payment.result.success')
   }
   if (isPending.value) {
     return t('payment.result.processing')
   }
-  return t('payment.result.failed')
+  if (normalizedStatus.value === 'FAILED') return t('payment.result.failed')
+  const info = getOrderStatusInfo(normalizedStatus.value)
+  return info ? t(info.key) : t('payment.result.unconfirmed')
 })
 
 function normalizedOrderPaymentType(paymentType: string): string {
@@ -217,28 +248,36 @@ function setResolvedOrder(nextOrder: ResolvedOrder | null): void {
   if (nextOrder && 'currency' in nextOrder && nextOrder.currency) {
     currency.value = normalizePaymentCurrency(nextOrder.currency)
   }
-  refreshUserBalanceForSuccessfulOrder(nextOrder)
+  refreshAfterFulfillment(nextOrder)
 }
 
-function refreshUserBalanceForSuccessfulOrder(nextOrder: ResolvedOrder | null): void {
-  if (!nextOrder || userBalanceRefreshStarted || normalizeOrderStatus(nextOrder.status) !== 'COMPLETED') {
+function refreshAfterFulfillment(nextOrder: ResolvedOrder | null): void {
+  if (!nextOrder || fulfillmentRefreshStarted || normalizeOrderStatus(nextOrder.status) !== 'COMPLETED') {
+    return
+  }
+  fulfillmentRefreshStarted = true
+  if ('order_type' in nextOrder && nextOrder.order_type === 'subscription') {
+    if (authStore.isAuthenticated) {
+      void subscriptionStore.fetchActiveSubscriptions(true).catch(() => {
+        // A refresh failure must not change the confirmed order status.
+      })
+    }
     return
   }
   if ('order_type' in nextOrder && nextOrder.order_type !== 'balance') {
     return
   }
 
-  userBalanceRefreshStarted = true
   void authStore.refreshUser().catch(() => {
     // The order result remains authoritative even if refreshing profile data fails.
   })
 }
 
-function hasOrderId(nextOrder: ResolvedOrder | null): nextOrder is PaymentOrder {
+function hasOrderId(nextOrder: ResolvedOrder | null): nextOrder is DetailedOrder {
   return !!nextOrder && 'id' in nextOrder && typeof nextOrder.id === 'number'
 }
 
-function hasAmountFields(nextOrder: ResolvedOrder | null): nextOrder is PaymentOrder {
+function hasAmountFields(nextOrder: ResolvedOrder | null): nextOrder is DetailedOrder {
   return !!nextOrder && 'pay_amount' in nextOrder && typeof nextOrder.pay_amount === 'number' && 'amount' in nextOrder && typeof nextOrder.amount === 'number'
 }
 
@@ -248,7 +287,7 @@ function orderBonusAmount(target: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0
 }
 
-function hasPaymentType(nextOrder: ResolvedOrder | null): nextOrder is PaymentOrder {
+function hasPaymentType(nextOrder: ResolvedOrder | null): nextOrder is DetailedOrder {
   return !!nextOrder && 'payment_type' in nextOrder && typeof nextOrder.payment_type === 'string' && nextOrder.payment_type.trim() !== ''
 }
 
@@ -329,6 +368,7 @@ async function resolveOrderFromOutTradeNo(outTradeNo: string): Promise<ResolvedO
     const result = await paymentAPI.verifyOrder(outTradeNo)
     return result.data
   } catch (_err: unknown) {
+    if (disposed) return null
     try {
       const result = await paymentAPI.verifyOrderPublic(outTradeNo)
       return result.data
@@ -346,6 +386,7 @@ function clearStatusRefreshTimer(): void {
 }
 
 function clearRecoverySnapshot(): void {
+  if (!restoredOrderId || safeReadPaymentRecoverySnapshot()?.orderId !== restoredOrderId) return
   safeClearPaymentRecoverySnapshot()
 }
 
@@ -358,7 +399,11 @@ function clearRecoverySnapshotForTerminalStatus(status: string | null | undefine
 
 function scheduleStatusRefresh(refreshOrder: (() => Promise<ResolvedOrder | null>) | null): void {
   clearStatusRefreshTimer()
-  if (disposed || !refreshOrder || !shouldContinueStatusRefresh(order.value?.status) || refreshAttempts.value >= STATUS_REFRESH_MAX_ATTEMPTS) {
+  if (disposed || !refreshOrder || !shouldContinueStatusRefresh(order.value?.status)) {
+    return
+  }
+  if (refreshAttempts.value >= STATUS_REFRESH_MAX_ATTEMPTS) {
+    refreshPaused.value = true
     return
   }
 
@@ -372,13 +417,17 @@ function scheduleStatusRefresh(refreshOrder: (() => Promise<ResolvedOrder | null
       clearRecoverySnapshotForTerminalStatus(refreshedOrder.status)
     }
 
-    if (shouldContinueStatusRefresh(order.value?.status)) {
-      scheduleStatusRefresh(refreshOrder)
-    }
+    scheduleStatusRefresh(refreshOrder)
   }, STATUS_REFRESH_INTERVAL_MS)
 }
 
-onMounted(async () => {
+function canLoadOrder(): boolean {
+  return !loading.value && !disposed && !order.value
+}
+
+async function loadOrder() {
+  if (!canLoadOrder()) return
+  loading.value = true
   const resumeToken = readRouteQueryString('resume_token')
   const routeOrderId = Number(readRouteQueryString('order_id')) || 0
   let outTradeNo = readRouteQueryString('out_trade_no')
@@ -392,6 +441,7 @@ onMounted(async () => {
   })
   if (restored?.orderId) {
     orderId = restored.orderId
+    restoredOrderId = restored.orderId
   }
   if (restored?.currency) {
     currency.value = normalizePaymentCurrency(restored.currency)
@@ -402,6 +452,7 @@ onMounted(async () => {
 
   if (resumeToken) {
     const resolvedOrder = await resolveOrderFromResumeToken(resumeToken)
+    if (disposed) return
     if (resolvedOrder) {
       setResolvedOrder(resolvedOrder)
       if (!orderId) {
@@ -420,16 +471,22 @@ onMounted(async () => {
   const hasLegacyFallbackContext = readRouteQueryString('trade_status').trim() !== ''
   const shouldUsePublicOutTradeNo = outTradeNo !== '' && (hasLegacyFallbackContext || routeOrderId > 0 || orderId > 0)
 
+  hasLookupContext.value = !!resumeToken || routeOrderId > 0 || shouldUsePublicOutTradeNo
+
   if (!order.value && orderId && (!resumeToken || routeOrderId > 0)) {
     try {
-      setResolvedOrder(await paymentStore.pollOrderStatus(orderId))
+      const result = await paymentStore.pollOrderStatus(orderId)
+      if (disposed) return
+      setResolvedOrder(result)
     } catch (_err: unknown) {
+      if (disposed) return
       // Order lookup failed, will try legacy fallback below when possible.
     }
   }
 
   if (!order.value && shouldUsePublicOutTradeNo && (!resumeToken || resumeTokenLookupFailed)) {
     const legacyOrder = await resolveOrderFromOutTradeNo(outTradeNo)
+    if (disposed) return
     if (legacyOrder) {
       setResolvedOrder(legacyOrder)
       if (!orderId) {
@@ -450,6 +507,7 @@ onMounted(async () => {
   const refreshOrder = async (): Promise<ResolvedOrder | null> => {
     if (resumeToken) {
       const resolvedOrder = await resolveOrderFromResumeToken(resumeToken)
+      if (disposed) return null
       if (resolvedOrder) {
         return resolvedOrder
       }
@@ -459,6 +517,7 @@ onMounted(async () => {
       try {
         return await paymentStore.pollOrderStatus(orderId)
       } catch (_err: unknown) {
+        if (disposed) return null
         // Fall through to legacy public verification when order polling is unavailable.
       }
     }
@@ -470,18 +529,16 @@ onMounted(async () => {
     return null
   }
 
-  if (shouldContinueStatusRefresh(order.value?.status)) {
-    if (order.value && !isPendingStatus(order.value.status)) {
-      clearRecoverySnapshotForTerminalStatus(order.value.status)
-    }
-    scheduleStatusRefresh(refreshOrder)
-  } else if (order.value) {
+  if (order.value) {
     clearRecoverySnapshotForTerminalStatus(order.value.status)
+    scheduleStatusRefresh(refreshOrder)
   } else if (returnInfo.value) {
     clearRecoverySnapshot()
   }
   loading.value = false
-})
+}
+
+onBeforeMount(loadOrder)
 
 onBeforeUnmount(() => {
   disposed = true

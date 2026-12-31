@@ -88,6 +88,15 @@ class ReleaseMatrixTest(unittest.TestCase):
                 else:
                     self.assertEqual(data['checksum']['extra_files'], data['release']['extra_files'])
 
+    def test_only_stable_tag_push_forces_latest_after_renumbering(self):
+        for event, version, expected in [('push', '0.2.34', True), ('push', '0.2.34-rc.1', None),
+                                         ('workflow_dispatch', '1.0.0', None)]:
+            with self.subTest(event=event, version=version), patch.dict(
+                    os.environ, GITHUB_EVENT_NAME=event, RELEASE_VERSION=version):
+                release.generate_config(argparse.Namespace(mode='publish', simple=False, output='publish.yaml'))
+                data = yaml.safe_load(Path('publish.yaml').read_text())
+                self.assertIs(data['release'].get('make_latest'), expected)
+
     def test_only_moved_full_release_replaces_notes_and_assets(self):
         for moved, simple in [('true', False), ('false', False), ('true', True)]:
             with self.subTest(moved=moved, simple=simple), patch.dict(os.environ, REPLACE_TAG_RELEASE=moved):
@@ -206,11 +215,23 @@ class ReleaseMatrixTest(unittest.TestCase):
                 if simple:
                     self.assertNotIn('fixturehub', log)
                     self.assertNotIn('imagetools', log)
-                    self.assertIn('ghcr.io/exampleowner/sub2apipro:latest', log)
                 else:
                     self.assertEqual(log.count('imagetools create'), 2)
-                    self.assertIn('fixturehub/sub2apipro:9.8', log)
-                    self.assertIn('ghcr.io/exampleowner/sub2apipro:9', log)
+                self.assertNotIn(':latest', log)
+                promote = ['bash', str(ROOT / '.github/release-tools/release-images.sh'), 'promote']
+                subprocess.run(promote, env={**env, 'DRY_RUN': 'true'}, check=True)
+                subprocess.run(promote, env={**env, 'RELEASE_VERSION': '9.8.7-rc.1'}, check=True)
+                self.assertEqual(log_path.read_text(), log)
+                subprocess.run(promote, env=env, check=True)
+                aliases = log_path.read_text()[len(log):]
+                self.assertIn('ghcr.io/exampleowner/sub2apipro:latest', aliases)
+                self.assertNotIn('buildx build', aliases)
+                self.assertEqual(aliases.count('imagetools create'), 1 if simple else 2)
+                if simple:
+                    self.assertNotIn('fixturehub', aliases)
+                else:
+                    self.assertIn('fixturehub/sub2apipro:9.8 ', aliases)
+                    self.assertIn('ghcr.io/exampleowner/sub2apipro:9 ', aliases)
 
 
 

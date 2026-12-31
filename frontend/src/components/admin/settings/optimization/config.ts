@@ -20,16 +20,21 @@ export function siteDefaults(site: SiteDefaults): SiteDefaults {
 
 export function normalize(input?: Optimization): Optimization {
   function pages<T>(defaults: T, overrides?: PageMap<T>) {
-    return Object.fromEntries(
-      publicPaths.map((path) => [path, { ...defaults, ...overrides?.[path] }])
-    ) as PageMap<T>
+    const result = { ...overrides } as PageMap<T>
+    for (const path of publicPaths) result[path] = { ...defaults, ...overrides?.[path] }
+    return result
   }
-  const seo = { title: '', description: '', canonical: '' }
+  const seo = { description: '', canonical: '' }
   const social = { title: '', description: '', image: '' }
   const clean = JSON.parse(
     JSON.stringify(input ?? {}, (_, v) => (v === null ? undefined : v))
   ) as Partial<Optimization>
+  // Older snapshots can still carry SEO titles. Leave share titles and other fields intact.
+  for (const page of [clean.seo, ...Object.values(clean.seo?.pages ?? {})]) {
+    if (page && typeof page === 'object' && 'title' in page) delete page.title
+  }
   return {
+    ...clean,
     seo: {
       ...seo,
       keywords: [],
@@ -125,8 +130,11 @@ export function validateConfig(c: Optimization, l: Text): [Section, string, stri
       'opt-canonical',
       l('规范域名只填写协议、域名和端口', 'Use only a scheme, hostname and optional port')
     ]
-  if (Object.values(c.seo.pages).some((p) => p.canonical && !validURL(p.canonical)))
-    return ['seo', '', urlHint]
+  if (publicPaths.some((path) => {
+    const value = c.seo.pages[path].canonical
+    return value && !validURL(value)
+  }))
+    return ['seo', 'opt-page-overrides', urlHint]
   if (c.geo.docs && !validURL(c.geo.docs)) return ['geo', '', urlHint]
   if (c.geo.faq.some((f) => !f.question.trim() || !f.answer.trim()))
     return [
@@ -135,7 +143,7 @@ export function validateConfig(c: Optimization, l: Text): [Section, string, stri
       l('请补全问题和回答，或删除空白问答', 'Complete both fields or remove the empty FAQ')
     ]
   if (
-    [c.social, ...Object.values(c.social.pages)].some(
+    [c.social, ...publicPaths.map((path) => c.social.pages[path])].some(
       (p) => p.image && !validURL(p.image) && !/^data:image\/(png|jpeg|webp);base64,/i.test(p.image)
     )
   )

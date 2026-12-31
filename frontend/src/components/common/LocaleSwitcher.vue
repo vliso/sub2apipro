@@ -1,6 +1,10 @@
 <template>
-  <div class="relative" ref="dropdownRef">
+  <div class="relative" ref="dropdownRef" @keydown.esc="closeMenu">
     <button
+      ref="trigger"
+      type="button"
+      :aria-expanded="isOpen"
+      :aria-label="currentLocale?.name"
       @click="toggleDropdown"
       :disabled="switching"
       class="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm font-medium text-gray-600 transition-colors hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-dark-700"
@@ -19,11 +23,14 @@
     <transition name="dropdown">
       <div
         v-if="isOpen"
-        class="vsve-glass-popover absolute right-0 z-50 mt-2 max-h-[65dvh] w-44 overflow-y-auto rounded-xl border border-gray-200/85 py-1 shadow-xl shadow-black/10 dark:border-dark-700/90 dark:shadow-black/45"
+        :class="placement === 'top' ? 'bottom-full mb-2' : 'top-full mt-2'"
+        class="vsve-glass-popover absolute right-0 z-50 max-h-[min(65dvh,calc(100dvh-9rem))] w-44 overflow-y-auto rounded-xl border border-gray-200/85 py-1 shadow-xl shadow-black/10 dark:border-dark-700/90 dark:shadow-black/45"
       >
         <button
           v-for="locale in availableLocales"
           :key="locale.code"
+          type="button"
+          :aria-pressed="locale.code === currentLocaleCode"
           :disabled="switching"
           @click="selectLocale(locale.code)"
           class="flex w-full items-center gap-2 px-3 py-2 text-sm text-gray-700 transition-colors hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-dark-700"
@@ -36,6 +43,9 @@
           <span>{{ locale.name }}</span>
           <Icon v-if="locale.code === currentLocaleCode" name="check" size="sm" class="ml-auto text-primary-500" />
         </button>
+        <p v-if="failed" role="alert" class="px-3 py-2 text-xs text-red-600 dark:text-red-400">
+          {{ t('portal.nav.languageError') }}
+        </p>
       </div>
     </transition>
   </div>
@@ -47,7 +57,11 @@ import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
 import { setLocale, availableLocales } from '@/i18n'
 
-const { locale } = useI18n()
+defineProps<{ placement?: 'top' | 'bottom' }>()
+
+const { locale, t } = useI18n()
+const trigger = ref<HTMLButtonElement | null>(null)
+const failed = ref(false)
 
 const isOpen = ref(false)
 const dropdownRef = ref<HTMLElement | null>(null)
@@ -56,21 +70,33 @@ const switching = ref(false)
 const currentLocaleCode = computed(() => locale.value)
 const currentLocale = computed(() => availableLocales.find((l) => l.code === locale.value))
 
+function closeMenu() {
+  if (!isOpen.value) return
+  isOpen.value = false
+  trigger.value?.focus()
+}
+
 function toggleDropdown() {
+  failed.value = false
   isOpen.value = !isOpen.value
 }
 
 async function selectLocale(code: string) {
-  if (switching.value || code === currentLocaleCode.value) {
-    isOpen.value = false
+  if (switching.value) return
+  if (code === currentLocaleCode.value) {
+    closeMenu()
     return
   }
   switching.value = true
   try {
-    await setLocale(code)
-    isOpen.value = false
+    failed.value = false
+    const result = await setLocale(code)
+    if (result === 'ignored') return
+    closeMenu()
     // 分组名称等内容由后端按请求语言返回，整页刷新让已加载的数据换成新语言
-    window.location.reload()
+    if (result === 'saved') window.location.reload()
+  } catch {
+    failed.value = true
   } finally {
     switching.value = false
   }

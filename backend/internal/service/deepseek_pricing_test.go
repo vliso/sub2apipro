@@ -17,7 +17,7 @@ import (
 // ---------------------------------------------------------------------------
 // deepseekPeakMultiplierAt：官方峰谷口径（2026-08-23 起生效）
 // 高峰时段 01:00–04:00 与 06:00–10:00 UTC（半开区间，仅工作日）；
-// 北京时间周六/周日全天低谷；高峰价 = 2× 低谷价。
+// 北京时间周末和中国法定节假日全天低谷；高峰价 = 2× 低谷价。
 // 2026-08-24 为周一（工作日），2026-08-22 周六、2026-08-23 周日。
 // ---------------------------------------------------------------------------
 
@@ -48,6 +48,15 @@ func TestDeepseekPeakMultiplierAt(t *testing.T) {
 		{"sunday utc 07:00 beijing sun 15:00", sun(7, 0), 1.0},
 		// 北京时间与 UTC 跨日边界：UTC 周六 16:30 = 北京周日 00:30 → 周末低谷
 		{"utc saturday 16:30 = beijing sunday 00:30", sat(16, 30), 1.0},
+		{"mid-autumn friday", time.Date(2026, 9, 25, 1, 0, 0, 0, time.UTC), 1.0},
+		{"national day afternoon", time.Date(2026, 10, 1, 9, 59, 0, 0, time.UTC), 1.0},
+		{"new year friday", time.Date(2027, 1, 1, 2, 0, 0, 0, time.UTC), 1.0},
+		{"lunar new year eve", time.Date(2027, 2, 5, 2, 0, 0, 0, time.UTC), 1.0},
+		{"third day of lunar year", time.Date(2027, 2, 8, 6, 0, 0, 0, time.UTC), 1.0},
+		{"ordinary weekday after holiday", time.Date(2027, 2, 15, 6, 0, 0, 0, time.UTC), 2.0},
+		{"make-up sunday", time.Date(2027, 2, 14, 6, 0, 0, 0, time.UTC), 1.0},
+		{"qingming monday", time.Date(2027, 4, 5, 3, 0, 0, 0, time.UTC), 1.0},
+		{"dragon boat wednesday", time.Date(2027, 6, 9, 9, 0, 0, 0, time.UTC), 1.0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

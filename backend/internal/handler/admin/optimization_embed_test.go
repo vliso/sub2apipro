@@ -41,7 +41,13 @@ func optimizationRouter(t *testing.T, stored map[string]string) *gin.Engine {
 }
 
 func TestWebsiteOptimizationEmbeddedPublication(t *testing.T) {
-	r := optimizationRouter(t, nil)
+	r := optimizationRouter(t, map[string]string{
+		"site_name": "Original", "site_subtitle": " Portal ",
+		"website_optimization": `{
+			"seo":{"title":"Retired global","pages":{"/":{"title":"Retired home"},"/docs":{"title":"Retired docs"}}},
+			"social":{"pages":{"/docs":{"title":"Share docs"}}}
+		}`,
+	})
 	request := func(method, path string, body any, status int) *httptest.ResponseRecorder {
 		t.Helper()
 		var buf bytes.Buffer
@@ -67,6 +73,16 @@ func TestWebsiteOptimizationEmbeddedPublication(t *testing.T) {
 	// Warm the cache before a real settings update. An arbitrary request Host
 	// must not become the canonical origin.
 	initial := get("/")
+	require.Contains(t, initial.Body.String(), "<title>Original - Portal</title>")
+	require.NotContains(t, initial.Body.String(), "Retired")
+	require.NotContains(t, get(adminSettingsPath).Body.String(), "Retired")
+	for _, path := range []string{"/home", "/index.html", "/?utm_source=test"} {
+		require.Contains(t, get(path).Body.String(), "<title>Original - Portal</title>", path)
+	}
+	docs := get("/docs/").Body.String()
+	require.Contains(t, docs, "<title>接口文档 - Original</title>")
+	require.Contains(t, docs, `<meta property="og:title" content="Share docs"`)
+	require.NotContains(t, docs, "Retired")
 	request(http.MethodGet, "/sitemap.xml", nil, http.StatusServiceUnavailable)
 	save(map[string]any{
 		"site_name": "云桥", "site_subtitle": "模型 & 工具", "frontend_url": "https://portal.example",
@@ -79,6 +95,8 @@ func TestWebsiteOptimizationEmbeddedPublication(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(get("/api/v1/settings/public").Body.Bytes(), &published))
 	require.Equal(t, "云桥 - 模型 & 工具", published.Data.Pages["/"].Title)
+	require.Equal(t, "接口文档 - 云桥", published.Data.Pages["/docs"].Title)
+	require.Equal(t, "Share docs", published.Data.Pages["/docs"].ShareTitle)
 	require.NotContains(t, published.Data.Pages, "/pricing")
 	home := get("/")
 	require.NotEqual(t, initial.Header().Get("ETag"), home.Header().Get("ETag"))
@@ -95,7 +113,7 @@ func TestWebsiteOptimizationEmbeddedPublication(t *testing.T) {
 	require.NotContains(t, body, `href="/pricing"`)
 
 	cfg := optimization.Default()
-	cfg.SEO.Title = "云桥 API"
+	cfg.Social.Title = "云桥 API"
 	cfg.SEO.Description = "接入模型的统一接口"
 	cfg.SEO.Canonical = "https://public.example"
 	cfg.GEO.Full = true
@@ -118,7 +136,7 @@ func TestWebsiteOptimizationEmbeddedPublication(t *testing.T) {
 	require.NotEqual(t, home.Header().Get("ETag"), updated.Header().Get("ETag"))
 	html = updated.Body.String()
 	for _, fragment := range []string{
-		"<title>云桥 API</title>", "<h1>云桥 API</h1>", "<p>接入模型的统一接口</p>",
+		"<title>云桥 - 模型 &amp; 工具</title>", "<h1>云桥 - 模型 &amp; 工具</h1>", "<p>接入模型的统一接口</p>",
 		`rel="canonical" href="https://public.example/"`, `name="google-site-verification" content="test-code"`,
 		`property="og:title" content="云桥 API"`, `type="application/ld+json"`,
 	} {
@@ -153,7 +171,6 @@ func TestWebsiteOptimizationEmbeddedPublication(t *testing.T) {
 
 	cfg.Indexing.Index, cfg.Indexing.Robots, cfg.Indexing.Sitemap = false, false, false
 	cfg.GEO.LLMS, cfg.GEO.Full = false, false
-	cfg.SEO.Title = ""
 	save(map[string]any{"website_optimization": cfg, "site_subtitle": ""})
 	final := get("/").Body.String()
 	require.Contains(t, final, "<title>云桥</title>")

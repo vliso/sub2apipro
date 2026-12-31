@@ -28,7 +28,7 @@ import (
 )
 
 var (
-	openAIModelDatePattern = regexp.MustCompile(`-\d{8}$`)
+	openAIModelDatePattern = regexp.MustCompile(`-(?:\d{4}-\d{2}-\d{2}|\d{8})$`)
 	openAIModelBasePattern = regexp.MustCompile(`^(gpt-\d+(?:\.\d+)?)(?:-|$)`)
 	// aboveTierPricePattern 匹配 LiteLLM 长上下文绝对价字段名
 	// （input_cost_per_token_above_272k_tokens / output_cost_per_token_above_200k_tokens 等）。
@@ -57,6 +57,47 @@ var (
 		LiteLLMProvider:         "openai",
 		Mode:                    "chat",
 		SupportsPromptCaching:   true,
+	}
+	openAIGPT54ProFallbackPricing = &LiteLLMModelPricing{
+		InputCostPerToken:               3e-05,   // $30 per MTok
+		OutputCostPerToken:              1.8e-04, // $180 per MTok
+		CacheCreationInputTokenCost:     3e-05,
+		CacheReadInputTokenCost:         3e-06, // $3 per MTok
+		LongContextInputTokenThreshold:  272_000,
+		LongContextInputCostMultiplier:  2,
+		LongContextOutputCostMultiplier: 1.5,
+		LiteLLMProvider:                 "openai",
+		Mode:                            "responses",
+		SupportsPromptCaching:           true,
+	}
+	openAIGPT55FallbackPricing = &LiteLLMModelPricing{
+		InputCostPerToken:                   5e-06, // $5 per MTok
+		InputCostPerTokenPriority:           1.25e-05,
+		OutputCostPerToken:                  3e-05, // $30 per MTok
+		OutputCostPerTokenPriority:          7.5e-05,
+		CacheCreationInputTokenCost:         5e-06,
+		CacheCreationInputTokenCostPriority: 1.25e-05,
+		CacheReadInputTokenCost:             5e-07, // $0.50 per MTok
+		CacheReadInputTokenCostPriority:     1.25e-06,
+		LongContextInputTokenThreshold:      272_000,
+		LongContextInputCostMultiplier:      2,
+		LongContextOutputCostMultiplier:     1.5,
+		SupportsServiceTier:                 true,
+		LiteLLMProvider:                     "openai",
+		Mode:                                "chat",
+		SupportsPromptCaching:               true,
+	}
+	openAIGPT55ProFallbackPricing = &LiteLLMModelPricing{
+		InputCostPerToken:               3e-05,   // $30 per MTok
+		OutputCostPerToken:              1.8e-04, // $180 per MTok
+		CacheCreationInputTokenCost:     3e-05,
+		CacheReadInputTokenCost:         3e-05,
+		LongContextInputTokenThreshold:  272_000,
+		LongContextInputCostMultiplier:  2,
+		LongContextOutputCostMultiplier: 1.5,
+		LiteLLMProvider:                 "openai",
+		Mode:                            "responses",
+		SupportsPromptCaching:           true,
 	}
 	openAIGPT6AstraFallbackPricing = &LiteLLMModelPricing{
 		InputCostPerToken:                   1e-05,
@@ -2114,26 +2155,68 @@ func (s *PricingService) matchOpenAIModel(model string) *LiteLLMModelPricing {
 		return openAIGPT56LunaFallbackPricing
 	}
 
-	// GPT-5.5 回退到 GPT-5.4 定价
-	if strings.HasPrefix(model, "gpt-5.5") {
+	// GPT-5.5 Pro / GPT-5.5 / GPT-5.4 Pro 必须在通用 gpt-5.4 回退前按精确型号兜底，
+	// 避免 pro 档（$30/$180）或 5.5 档（$5/$30）被错误按 gpt-5.4（$2.5/$15）少计费。
+	if strings.HasPrefix(model, "gpt-5.5-pro") {
+		if pricing, ok := s.pricingData["gpt-5.5-pro"]; ok {
+			logger.With(zap.String("component", "service.pricing")).
+				Info(fmt.Sprintf("[Pricing] OpenAI fallback matched %s -> %s", model, "gpt-5.5-pro"))
+			return pricing
+		}
 		logger.With(zap.String("component", "service.pricing")).
-			Info(fmt.Sprintf("[Pricing] OpenAI fallback matched %s -> %s", model, "gpt-5.4(static)"))
-		return openAIGPT54FallbackPricing
+			Info(fmt.Sprintf("[Pricing] OpenAI fallback matched %s -> %s", model, "gpt-5.5-pro(static)"))
+		return openAIGPT55ProFallbackPricing
+	}
+	if strings.HasPrefix(model, "gpt-5.5") {
+		if pricing, ok := s.pricingData["gpt-5.5"]; ok {
+			logger.With(zap.String("component", "service.pricing")).
+				Info(fmt.Sprintf("[Pricing] OpenAI fallback matched %s -> %s", model, "gpt-5.5"))
+			return pricing
+		}
+		logger.With(zap.String("component", "service.pricing")).
+			Info(fmt.Sprintf("[Pricing] OpenAI fallback matched %s -> %s", model, "gpt-5.5(static)"))
+		return openAIGPT55FallbackPricing
+	}
+
+	if strings.HasPrefix(model, "gpt-5.4-pro") {
+		if pricing, ok := s.pricingData["gpt-5.4-pro"]; ok {
+			logger.With(zap.String("component", "service.pricing")).
+				Info(fmt.Sprintf("[Pricing] OpenAI fallback matched %s -> %s", model, "gpt-5.4-pro"))
+			return pricing
+		}
+		logger.With(zap.String("component", "service.pricing")).
+			Info(fmt.Sprintf("[Pricing] OpenAI fallback matched %s -> %s", model, "gpt-5.4-pro(static)"))
+		return openAIGPT54ProFallbackPricing
 	}
 
 	if strings.HasPrefix(model, "gpt-5.4-mini") {
+		if pricing, ok := s.pricingData["gpt-5.4-mini"]; ok {
+			logger.With(zap.String("component", "service.pricing")).
+				Info(fmt.Sprintf("[Pricing] OpenAI fallback matched %s -> %s", model, "gpt-5.4-mini"))
+			return pricing
+		}
 		logger.With(zap.String("component", "service.pricing")).
 			Info(fmt.Sprintf("[Pricing] OpenAI fallback matched %s -> %s", model, "gpt-5.4-mini(static)"))
 		return openAIGPT54MiniFallbackPricing
 	}
 
 	if strings.HasPrefix(model, "gpt-5.4-nano") {
+		if pricing, ok := s.pricingData["gpt-5.4-nano"]; ok {
+			logger.With(zap.String("component", "service.pricing")).
+				Info(fmt.Sprintf("[Pricing] OpenAI fallback matched %s -> %s", model, "gpt-5.4-nano"))
+			return pricing
+		}
 		logger.With(zap.String("component", "service.pricing")).
 			Info(fmt.Sprintf("[Pricing] OpenAI fallback matched %s -> %s", model, "gpt-5.4-nano(static)"))
 		return openAIGPT54NanoFallbackPricing
 	}
 
 	if strings.HasPrefix(model, "gpt-5.4") {
+		if pricing, ok := s.pricingData["gpt-5.4"]; ok {
+			logger.With(zap.String("component", "service.pricing")).
+				Info(fmt.Sprintf("[Pricing] OpenAI fallback matched %s -> %s", model, "gpt-5.4"))
+			return pricing
+		}
 		logger.With(zap.String("component", "service.pricing")).
 			Info(fmt.Sprintf("[Pricing] OpenAI fallback matched %s -> %s", model, "gpt-5.4(static)"))
 		return openAIGPT54FallbackPricing
@@ -2181,10 +2264,19 @@ func (s *PricingService) generateOpenAIModelVariants(model string, datePattern *
 		}
 	}
 
-	// 1. 去掉日期版本号: gpt-5.2-20251222 -> gpt-5.2
+	// 1. 去掉日期版本号: gpt-5.2-20251222 / gpt-5.5-pro-2026-09-01 -> gpt-5.2 / gpt-5.5-pro
 	withoutDate := datePattern.ReplaceAllString(model, "")
 	if withoutDate != model {
 		addVariant(withoutDate)
+	}
+
+	// 禁止将 -pro 高价档（如 gpt-5.4-pro / gpt-5.5-pro 及其变体）削减为非 pro 基础型号，
+	// 防止产生 6–12 倍少计费；同样避免 -mini / -nano 落入更高或更低档基础价（交给精确前缀回退处理）。
+	hasDistinctPriceTier := strings.Contains(withoutDate, "-pro") ||
+		strings.Contains(withoutDate, "-mini") ||
+		strings.Contains(withoutDate, "-nano")
+	if hasDistinctPriceTier {
+		return variants
 	}
 
 	// 2. 提取基础版本号: gpt-5.2-codex -> gpt-5.2

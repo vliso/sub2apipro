@@ -4,7 +4,7 @@
       <!-- Page Header -->
       <VsvePageHeader
         :title="t('nav.personalSettings')"
-        :subtitle="isZh ? '管理你的账户身份、安全策略、用量限额与界面偏好。' : 'Manage your account identity, security, usage limits, and preferences.'"
+        :subtitle="t('profileSettings.intro')"
       />
 
       <!-- Two-Column Layout: Sticky Left TOC (180px on xl+) + Stacked LayerCards -->
@@ -13,7 +13,7 @@
         <aside class="hidden xl:block">
           <div class="sticky top-6 space-y-2">
             <p class="px-3 text-xs font-medium text-gray-400 dark:text-dark-500">
-              {{ isZh ? '本页目录' : 'On this page' }}
+              {{ t('profileSettings.toc') }}
             </p>
             <nav class="border-l border-[var(--vsve-kumo-hairline)]" aria-label="Section navigation">
               <button
@@ -39,8 +39,8 @@
           <!-- 1. Account -->
           <VsveLayerCard
             id="pf-account"
-            :title="isZh ? '账户' : 'Account'"
-            :description="isZh ? '你的身份信息与第三方登录绑定。' : 'Your account identity and linked sign-in providers.'"
+            :title="t('profileSettings.account')"
+            :description="t('profileSettings.accountDesc')"
           >
             <template #icon>
               <Icon name="user" size="sm" />
@@ -62,8 +62,8 @@
           <!-- 2. Security -->
           <VsveLayerCard
             id="pf-security"
-            :title="isZh ? '安全' : 'Security'"
-            :description="isZh ? '登录密码、Passkey 无密码凭证与两步验证保护。' : 'Password management, Passkeys, and two-factor authentication.'"
+            :title="t('profileSettings.security')"
+            :description="t('profileSettings.securityDesc')"
           >
             <template #icon>
               <Icon name="shield" size="sm" />
@@ -78,8 +78,8 @@
           <!-- 3. Usage & Balance Overview -->
           <VsveLayerCard
             id="pf-usage"
-            :title="isZh ? '用量与限额' : 'Usage & Balance'"
-            :description="isZh ? '实时账户可用余额、冻结金额与并发配额。' : 'Live available balance, reserved funds, and concurrency limit.'"
+            :title="t('profileSettings.usage')"
+            :description="t('profileSettings.usageDesc')"
           >
             <template #icon>
               <Icon name="chart" size="sm" />
@@ -90,7 +90,7 @@
                 to="/wallet"
                 class="inline-flex h-7 items-center rounded-md border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] px-2.5 text-xs font-medium text-gray-800 transition-colors hover:bg-[var(--vsve-kumo-recessed)] dark:text-gray-200"
               >
-                {{ isZh ? '进入钱包管理' : 'Open Wallet' }}
+                {{ t('profileSettings.wallet') }}
               </router-link>
             </template>
             <div class="p-4">
@@ -101,8 +101,8 @@
           <!-- 4. Notifications & Preferences -->
           <VsveLayerCard
             id="pf-preferences"
-            :title="isZh ? '通知与偏好' : 'Notifications & Preferences'"
-            :description="isZh ? '配置余额预警提醒以及外观主题与界面语言。' : 'Configure low-balance alerts, appearance theme, and language.'"
+            :title="t('profileSettings.preferences')"
+            :description="t('profileSettings.preferencesDesc')"
           >
             <template #icon>
               <Icon name="cog" size="sm" />
@@ -122,10 +122,10 @@
               <div class="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
                 <div>
                   <div class="text-sm font-medium text-gray-900 dark:text-white">
-                    {{ isZh ? '外观主题' : 'Appearance Theme' }}
+                    {{ t('profileSettings.appearance') }}
                   </div>
                   <p class="mt-0.5 text-xs text-gray-500 dark:text-dark-400">
-                    {{ isZh ? '在浅色、深色或跟随系统自动切换之间选择。' : 'Choose light, dark, or match your system preference.' }}
+                    {{ t('profileSettings.appearanceDesc') }}
                   </p>
                 </div>
                 <VsveSegmentedTabs
@@ -140,17 +140,18 @@
               <div class="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
                 <div>
                   <div class="text-sm font-medium text-gray-900 dark:text-white">
-                    {{ isZh ? '界面语言' : 'Interface Language' }}
+                    {{ t('profileSettings.language') }}
                   </div>
                   <p class="mt-0.5 text-xs text-gray-500 dark:text-dark-400">
-                    {{ isZh ? '切换控制台显示语言。' : 'Switch console display language.' }}
+                    {{ t('profileSettings.languageDesc') }}
                   </p>
                 </div>
                 <select
                   class="input w-auto max-w-full"
                   :aria-label="t('portal.nav.languageLabel')"
                   :value="locale"
-                  @change="setLocale(($event.target as HTMLSelectElement).value)"
+                  :disabled="changingLocale"
+                  @change="changeLanguage"
                 >
                   <option v-for="item in availableLocales" :key="item.code" :value="item.code">{{ item.name }}</option>
                 </select>
@@ -163,7 +164,7 @@
             v-if="contactInfo"
             id="pf-support"
             :title="t('common.contactSupport')"
-            :description="isZh ? '遇到接入、计费或配额问题时可通过以下方式联系支持。' : 'Reach out for API integration, billing, or quota assistance.'"
+            :description="t('profileSettings.supportDesc')"
           >
             <template #icon>
               <Icon name="chat" size="sm" />
@@ -177,7 +178,7 @@
                 class="inline-flex h-8 items-center rounded-md border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)] px-3 text-xs font-medium text-gray-700 transition-colors hover:bg-[var(--vsve-kumo-recessed)] dark:text-gray-200"
                 @click="copyContact"
               >
-                {{ contactCopied ? (isZh ? '已复制' : 'Copied') : (isZh ? '复制联系方式' : 'Copy') }}
+                {{ contactCopied ? t('profileSettings.copied') : t('profileSettings.copyContact') }}
               </button>
             </div>
           </VsveLayerCard>
@@ -214,7 +215,23 @@ const authStore = useAuthStore()
 const { themeMode, setThemeMode } = useThemeMode()
 
 const user = computed(() => authStore.user)
-const isZh = computed(() => locale.value.toLowerCase().startsWith('zh'))
+const changingLocale = ref(false)
+
+async function changeLanguage(event: Event) {
+  const select = event.target as HTMLSelectElement
+  if (select.value === locale.value || changingLocale.value) return
+  changingLocale.value = true
+  try {
+    const result = await setLocale(select.value)
+    // Match the header switcher so server-localized data is also refreshed.
+    if (result === 'saved') window.location.reload()
+  } catch {
+    appStore.showError(t('portal.nav.languageError'))
+  } finally {
+    select.value = locale.value
+    changingLocale.value = false
+  }
+}
 
 const contactInfo = ref('')
 const contactCopied = ref(false)
@@ -232,10 +249,10 @@ const activeSection = ref('pf-account')
 
 const tocItems = computed(() => {
   const list = [
-    { id: 'pf-account', label: isZh.value ? '账户' : 'Account' },
-    { id: 'pf-security', label: isZh.value ? '安全' : 'Security' },
-    { id: 'pf-usage', label: isZh.value ? '用量与限额' : 'Usage & Balance' },
-    { id: 'pf-preferences', label: isZh.value ? '通知与偏好' : 'Preferences' },
+    { id: 'pf-account', label: t('profileSettings.account') },
+    { id: 'pf-security', label: t('profileSettings.security') },
+    { id: 'pf-usage', label: t('profileSettings.usage') },
+    { id: 'pf-preferences', label: t('profileSettings.preferenceShort') },
   ]
   if (contactInfo.value) {
     list.push({ id: 'pf-support', label: t('common.contactSupport') })
@@ -250,31 +267,31 @@ const accountMetrics = computed<VsveMetricItem[]>(() => {
   return [
     {
       key: 'balance',
-      label: isZh.value ? '当前可用余额' : 'Available Balance',
+      label: t('profileSettings.balance'),
       value: formatSiteMoney(available, 2),
-      subtext: isZh.value ? '按实际 Token 消耗扣除' : 'Deducted by actual token usage',
+      subtext: t('profileSettings.balanceDesc'),
       dot: 'success',
     },
     {
       key: 'frozen',
-      label: isZh.value ? '冻结金额' : 'Reserved Balance',
+      label: t('profileSettings.frozen'),
       value: formatSiteMoney(frozen, 2),
-      subtext: isZh.value ? '未结算预占或待审核额度' : 'Pending settlement or hold',
+      subtext: t('profileSettings.frozenDesc'),
       dot: frozen > 0 ? 'warning' : 'neutral',
     },
     {
       key: 'concurrency',
-      label: isZh.value ? '并发上限' : 'Concurrency Limit',
+      label: t('profileSettings.concurrency'),
       value: concurrency > 0 ? String(concurrency) : '—',
-      subtext: isZh.value ? '单账户同时处理请求数' : 'Max in-flight requests',
+      subtext: t('profileSettings.concurrencyDesc'),
     },
   ]
 })
 
 const themeOptions = computed(() => [
-  { value: 'light', label: isZh.value ? '浅色' : 'Light' },
-  { value: 'dark', label: isZh.value ? '深色' : 'Dark' },
-  { value: 'system', label: isZh.value ? '自动' : 'System' },
+  { value: 'light', label: t('profileSettings.light') },
+  { value: 'dark', label: t('profileSettings.dark') },
+  { value: 'system', label: t('profileSettings.system') },
 ])
 
 function scrollToSection(id: string): void {

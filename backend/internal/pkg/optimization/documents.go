@@ -4,6 +4,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"maps"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -59,14 +60,15 @@ func (s Site) Sitemap() ([]byte, error) {
 	}
 	var urls set
 	seen := map[string]bool{}
+	origin := s.Origin()
 	for _, path := range paths {
 		rule := s.Indexing.Pages[path]
-		if !s.Public(path) || !s.Indexing.Index || !rule.Index || !rule.Sitemap || s.Origin() == "" {
+		if !s.Public(path) || !s.Indexing.Index || !rule.Index || !rule.Sitemap || origin == "" {
 			continue
 		}
-		canonical := first(s.SEO.Pages[path].Canonical, s.Origin()+path)
-		parsed, valid := webURL(canonical)
-		if !valid || !strings.HasPrefix(canonical, s.Origin()+"/") || seen[canonical] {
+		canonical := s.pageCanonical(path)
+		parsed, err := url.Parse(canonical)
+		if err != nil || parsed.Scheme+"://"+parsed.Host != origin || seen[canonical] {
 			continue
 		}
 		if pageNames[parsed.Path] != "" && (!s.Public(parsed.Path) || !s.Indexing.Pages[parsed.Path].Index || !s.Indexing.Pages[parsed.Path].Sitemap) {

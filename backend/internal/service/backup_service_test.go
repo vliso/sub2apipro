@@ -1720,7 +1720,8 @@ func TestValidateS3Endpoint_BlocksMetadataAndInvalidTargets(t *testing.T) {
 	}
 
 	require.NoError(t, ValidateS3Endpoint(ctx, ""))
-	require.NoError(t, ValidateS3Endpoint(ctx, "https://r2.cloudflarestorage.com"))
+	require.NoError(t, ValidateS3Endpoint(ctx, "https://192.0.2.10"))
+	require.NoError(t, ValidateS3Endpoint(ctx, "https://localhost:9000"))
 	require.NoError(t, ValidateS3Endpoint(ctx, "http://127.0.0.1:9000"))
 }
 

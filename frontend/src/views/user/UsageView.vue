@@ -265,6 +265,7 @@ import { formatReasoningEffort } from '@/utils/format'
 import { formatSiteCost } from '@/composables/useSiteCurrency'
 import { getBillingModeLabel, getDisplayBillingMode as resolveDisplayBillingMode } from '@/utils/billingMode'
 import { resolveUsageRequestType, requestTypeToLegacyStream } from '@/utils/usageRequestType'
+import { usageExportPages } from '@/utils/usageExport'
 import type {
   ApiKey,
   EndpointStat,
@@ -739,17 +740,11 @@ const exportToCSV = async () => {
   try {
     // 列表可能已过时。冻结筛选和排序，以导出首页的实际分页信息为准。
     const exportParams = buildUsageListParams(1, EXPORT_PAGE_SIZE)
-    const first = await queryExportPage(exportParams, signal)
-    if (signal.aborted) return
-    const { total, page_size: pageSize = EXPORT_PAGE_SIZE } = first
-    if (!Number.isSafeInteger(total) || total < 0 || !Number.isSafeInteger(pageSize) || pageSize < 1) {
-      throw new Error('Invalid usage export pagination')
-    }
-    if (total === 0 && first.items.length === 0) {
-      appStore.showWarning(t('usage.noDataToExport'))
-      return
-    }
-    const totalPages = Math.max(1, Math.ceil(total / pageSize))
+    const pages = usageExportPages(
+      (page, size) => queryExportPage({ ...exportParams, page, page_size: size }, signal),
+      EXPORT_PAGE_SIZE,
+      signal
+    )
     const headers = [
       'Time',
       'API Key Name',
@@ -789,25 +784,14 @@ const exportToCSV = async () => {
       log.duration_ms ?? '',
     ].map(escapeCSVValue).join(',')
     const parts = ['\uFEFF', headers.map(escapeCSVValue).join(',')]
-    for (let page = 1; page <= totalPages; page++) {
-      const response = page === 1
-        ? first
-        : await queryExportPage({ ...exportParams, page, page_size: pageSize }, signal)
-      if (signal.aborted) return
-      // 偏移分页中途发生变化或缺页时，不能把不完整的 CSV 当作成功结果。
-      const expectedRows = Math.min(pageSize, total - (page - 1) * pageSize)
-      if (
-        response.total !== total ||
-        response.total_is_lower_bound ||
-        (response.page != null && response.page !== page) ||
-        (response.page_size != null && response.page_size !== pageSize) ||
-        (response.pages != null && response.pages !== totalPages) ||
-        response.items.length !== expectedRows
-      ) {
-        throw new Error('Inconsistent usage export page')
+    for await (const response of pages) {
+      if (response.total === 0) {
+        appStore.showWarning(t('usage.noDataToExport'))
+        return
       }
       parts.push('\n', response.items.map(csvRow).join('\n'))
     }
+    if (signal.aborted) return
     const blob = new Blob(parts, { type: 'text/csv;charset=utf-8;' })
     const url = window.URL.createObjectURL(blob)
     const link = document.createElement('a')

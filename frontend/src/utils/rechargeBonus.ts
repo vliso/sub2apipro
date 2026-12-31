@@ -40,8 +40,8 @@ export interface RechargeBonusQuote {
 
 export function roundRechargeAmount(value: number, digits = 2): number {
   if (!Number.isFinite(value)) return 0
-  const factor = 10 ** digits
-  return Math.round((value + Number.EPSILON) * factor) / factor
+  // Normalize multiplication noise (e.g. 1.38 * 7.25) before decimal half-up rounding.
+  return new Decimal(value.toPrecision(15)).toDecimalPlaces(digits, Decimal.ROUND_HALF_UP).toNumber()
 }
 
 function hasAtMostTwoDecimals(value: number): boolean {

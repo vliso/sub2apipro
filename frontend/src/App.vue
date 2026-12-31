@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { RouterView, useRouter, useRoute } from 'vue-router'
 import { computed, onMounted, watch } from 'vue'
+import { useEventListener } from '@vueuse/core'
+import { createHomeVerification } from '@/utils/homeVerification'
+import { isPublicSettingsUpdate } from '@/utils/publicSettingsSync'
 import Toast from '@/components/common/Toast.vue'
 import NavigationProgress from '@/components/common/NavigationProgress.vue'
 import VsveRouteLoader from '@/components/common/VsveRouteLoader.vue'
@@ -24,6 +27,18 @@ const authStore = useAuthStore()
 const subscriptionStore = useSubscriptionStore()
 useAnnouncementSync(() => authStore.isAuthenticated ? authStore.user?.id : undefined)
 const adminSettingsStore = useAdminSettingsStore()
+
+const verification = createHomeVerification()
+watch(() => route.name, (name) => {
+  verification.showHome(name === 'Home')
+}, { immediate: true })
+
+useEventListener(window, 'vsve:public-settings-saved', verification.invalidate)
+useEventListener(window, 'storage', (event) => {
+  if (!isPublicSettingsUpdate(event)) return
+  verification.invalidate()
+  void appStore.fetchPublicSettings('after-save')
+})
 
 function updateDocumentTitle() {
   const settings = appStore.cachedPublicSettings

@@ -251,7 +251,7 @@ import Icon from '@/components/icons/Icon.vue'
 import PlatformIcon from '@/components/common/PlatformIcon.vue'
 import { platformLabel } from '@/utils/platformColors'
 
-interface LocalEntry extends GroupRateMultiplierEntry {}
+type LocalEntry = GroupRateMultiplierEntry
 
 const props = defineProps<{
   show: boolean

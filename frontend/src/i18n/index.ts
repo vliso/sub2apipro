@@ -30,9 +30,11 @@ function isLocaleCode(value: string): value is LocaleCode {
 }
 
 function getDefaultLocale(): LocaleCode {
-  const saved = localStorage.getItem(LOCALE_KEY)
-  if (saved && isLocaleCode(saved)) {
-    return saved
+  try {
+    const saved = localStorage.getItem(LOCALE_KEY)
+    if (saved && isLocaleCode(saved)) return saved
+  } catch {
+    // Browsers may disable persistent storage for this origin.
   }
 
   const browserLang = navigator.language.toLowerCase()
@@ -55,32 +57,50 @@ export const i18n = createI18n({
   warnHtmlMessage: false
 })
 
-const loadedLocales = new Set<LocaleCode>()
+const localeLoads = new Map<LocaleCode, Promise<void>>()
+let selection = 0
 
-export async function loadLocaleMessages(locale: LocaleCode): Promise<void> {
-  if (loadedLocales.has(locale)) {
-    return
-  }
-
-  i18n.global.setLocaleMessage(locale, await loadMessages(locale))
-  loadedLocales.add(locale)
+export function loadLocaleMessages(locale: LocaleCode): Promise<void> {
+  const existing = localeLoads.get(locale)
+  if (existing) return existing
+  const loading = loadMessages(locale).then(messages => {
+    i18n.global.setLocaleMessage(locale, messages)
+  }).catch(error => {
+    localeLoads.delete(locale)
+    throw error
+  })
+  localeLoads.set(locale, loading)
+  return loading
 }
 
 export async function initI18n(): Promise<void> {
   const current = getLocale()
-  await loadLocaleMessages(current)
-  document.documentElement.setAttribute('lang', current)
+  try {
+    await loadLocaleMessages(current)
+  } catch (error) {
+    if (current === DEFAULT_LOCALE) throw error
+    // A missing optional language pack must not leave the page blank.
+    await loadLocaleMessages(DEFAULT_LOCALE)
+    i18n.global.locale.value = DEFAULT_LOCALE
+  }
+  document.documentElement.lang = getLocale()
 }
 
-export async function setLocale(locale: string): Promise<void> {
-  if (!isLocaleCode(locale)) {
-    return
-  }
-
+export async function setLocale(locale: string): Promise<'saved' | 'temporary' | 'ignored'> {
+  if (!isLocaleCode(locale)) return 'ignored'
+  const request = ++selection
   await loadLocaleMessages(locale)
+  if (request !== selection) return 'ignored'
+
   i18n.global.locale.value = locale
-  localStorage.setItem(LOCALE_KEY, locale)
-  document.documentElement.setAttribute('lang', locale)
+  document.documentElement.lang = locale
+  try {
+    localStorage.setItem(LOCALE_KEY, locale)
+    return 'saved'
+  } catch {
+    // Reloading the document would discard the selection.
+    return 'temporary'
+  }
 }
 
 export function getLocale(): LocaleCode {

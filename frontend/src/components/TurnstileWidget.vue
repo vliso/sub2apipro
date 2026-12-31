@@ -18,10 +18,7 @@
   </div>
 </template>
 
-<script setup lang="ts">
-import { ref, onMounted, onUnmounted, watch } from 'vue'
-import { useI18n } from 'vue-i18n'
-
+<script lang="ts">
 interface TurnstileRenderOptions {
   sitekey: string
   callback: (token: string) => void
@@ -44,6 +41,21 @@ declare global {
   }
 }
 
+const TURNSTILE_SCRIPT_SRC =
+  'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=onTurnstileLoad'
+const TURNSTILE_RESIZE_DEBOUNCE_MS = 180
+
+let sharedScriptPromise: Promise<void> | null = null
+
+export function resetTurnstileScriptLoaderForTests(): void {
+  sharedScriptPromise = null
+}
+</script>
+
+<script setup lang="ts">
+import { shallowRef, onMounted, onUnmounted, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+
 const props = withDefaults(
   defineProps<{
     siteKey: string
@@ -63,13 +75,18 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
-const loading = ref(true)
-const containerRef = ref<HTMLElement | null>(null)
-const widgetId = ref<string | null>(null)
-const scriptLoaded = ref(false)
-const isCompact = ref(false)
+const loading = shallowRef(true)
+const containerRef = shallowRef<HTMLElement | null>(null)
+const widgetId = shallowRef<string | null>(null)
+const isCompact = shallowRef(false)
+
 let observer: ResizeObserver | undefined
+let resizeTimer: ReturnType<typeof setTimeout> | null = null
 let renderedSize: TurnstileRenderOptions['size']
+let disposed = false
+let initSeq = 0
+let renderSeq = 0
+let hasVerifiedToken = false
 
 function resolvedTheme(): 'light' | 'dark' | 'auto' {
   if (props.theme !== 'auto') return props.theme
@@ -79,77 +96,136 @@ function resolvedTheme(): 'light' | 'dark' | 'auto' {
   return 'auto'
 }
 
-function widgetSize() {
+function widgetSize(): TurnstileRenderOptions['size'] {
   const width = containerRef.value?.clientWidth ?? 0
   return width > 0 && width < 300 ? 'compact' : props.size
 }
 
+function clearResizeTimer(): void {
+  if (resizeTimer !== null) {
+    clearTimeout(resizeTimer)
+    resizeTimer = null
+  }
+}
+
 const loadScript = (): Promise<void> => {
-  return new Promise((resolve, reject) => {
-    if (window.turnstile) {
-      scriptLoaded.value = true
+  if (window.turnstile) {
+    return Promise.resolve()
+  }
+  if (sharedScriptPromise) {
+    return sharedScriptPromise
+  }
+
+  sharedScriptPromise = new Promise<void>((resolve, reject) => {
+    const existingScript = document.querySelector<HTMLScriptElement>(
+      'script[src*="challenges.cloudflare.com/turnstile/v0/api.js"]'
+    )
+    const previousOnLoad = window.onTurnstileLoad
+    let settled = false
+
+    const finish = () => {
+      if (settled) return
+      settled = true
       resolve()
-      return
     }
 
-    // Check if script is already loading
-    const existingScript = document.querySelector('script[src*="turnstile"]')
-    if (existingScript) {
-      window.onTurnstileLoad = () => {
-        scriptLoaded.value = true
-        resolve()
+    const fail = (err: Error, scriptEl?: HTMLScriptElement | null) => {
+      if (settled) return
+      settled = true
+      sharedScriptPromise = null
+      scriptEl?.remove()
+      reject(err)
+    }
+
+    window.onTurnstileLoad = () => {
+      try {
+        previousOnLoad?.()
+      } finally {
+        finish()
       }
+    }
+
+    if (existingScript) {
+      if (window.turnstile) {
+        finish()
+        return
+      }
+      existingScript.addEventListener(
+        'load',
+        () => {
+          if (window.turnstile) finish()
+        },
+        { once: true }
+      )
+      existingScript.addEventListener(
+        'error',
+        () => fail(new Error('Failed to load Turnstile script'), existingScript),
+        { once: true }
+      )
       return
     }
 
     const script = document.createElement('script')
-    script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?onload=onTurnstileLoad'
+    script.src = TURNSTILE_SCRIPT_SRC
     script.async = true
     script.defer = true
-
-    window.onTurnstileLoad = () => {
-      scriptLoaded.value = true
-      resolve()
-    }
-
     script.onerror = () => {
-      reject(new Error('Failed to load Turnstile script'))
+      fail(new Error('Failed to load Turnstile script'), script)
     }
 
     document.head.appendChild(script)
   })
+
+  return sharedScriptPromise
+}
+
+function removeExistingWidget(notifyExpireIfVerified: boolean): void {
+  const previousId = widgetId.value
+  widgetId.value = null
+  const wasVerified = hasVerifiedToken
+  hasVerifiedToken = false
+
+  if (previousId && window.turnstile) {
+    try {
+      window.turnstile.remove(previousId)
+    } catch {
+      // Ignore errors when removing stale widgets
+    }
+  }
+
+  if (notifyExpireIfVerified && wasVerified) {
+    emit('expire')
+  }
 }
 
 const renderWidget = () => {
-  if (!window.turnstile || !containerRef.value || !props.siteKey) {
+  if (disposed || !window.turnstile || !containerRef.value || !props.siteKey) {
     return
   }
 
-  // Remove existing widget if any
-  if (widgetId.value) {
-    try {
-      window.turnstile.remove(widgetId.value)
-    } catch {
-      // Ignore errors when removing
-    }
-    widgetId.value = null
-    emit('expire')
-  }
+  removeExistingWidget(true)
 
-  // Clear container
+  // Clear container before explicit render
   containerRef.value.innerHTML = ''
 
+  const currentRenderSeq = ++renderSeq
   renderedSize = widgetSize()
   isCompact.value = renderedSize === 'compact'
   widgetId.value = window.turnstile.render(containerRef.value, {
     sitekey: props.siteKey,
     callback: (token: string) => {
+      if (disposed || currentRenderSeq !== renderSeq) return
+      hasVerifiedToken = true
       emit('verify', token)
     },
     'expired-callback': () => {
+      if (disposed || currentRenderSeq !== renderSeq) return
+      hasVerifiedToken = false
       emit('expire')
     },
     'error-callback': () => {
+      if (disposed || currentRenderSeq !== renderSeq) return
+      hasVerifiedToken = false
       emit('error')
     },
     theme: resolvedTheme(),
@@ -157,7 +233,58 @@ const renderWidget = () => {
   })
 }
 
+function ensureResizeObserver(): void {
+  if (observer || disposed || !containerRef.value || typeof ResizeObserver === 'undefined') {
+    return
+  }
+  observer = new ResizeObserver(() => {
+    if (disposed || !containerRef.value) return
+    const width = containerRef.value.clientWidth
+    if (!width || widgetSize() === renderedSize) {
+      clearResizeTimer()
+      return
+    }
+    clearResizeTimer()
+    resizeTimer = setTimeout(() => {
+      resizeTimer = null
+      if (disposed || !containerRef.value) return
+      const settledWidth = containerRef.value.clientWidth
+      if (settledWidth > 0 && widgetSize() !== renderedSize) {
+        renderWidget()
+      }
+    }, TURNSTILE_RESIZE_DEBOUNCE_MS)
+  })
+  observer.observe(containerRef.value)
+}
+
+async function initializeWidget(): Promise<void> {
+  if (disposed || !props.siteKey) {
+    loading.value = false
+    return
+  }
+  const currentInitSeq = ++initSeq
+  loading.value = true
+  try {
+    await loadScript()
+    if (disposed || currentInitSeq !== initSeq || !containerRef.value || !props.siteKey) {
+      return
+    }
+    renderWidget()
+    ensureResizeObserver()
+  } catch (error) {
+    if (!disposed && currentInitSeq === initSeq) {
+      console.error('Failed to initialize Turnstile:', error)
+      emit('error')
+    }
+  } finally {
+    if (!disposed && currentInitSeq === initSeq) {
+      loading.value = false
+    }
+  }
+}
+
 const reset = () => {
+  hasVerifiedToken = false
   if (window.turnstile && widgetId.value) {
     window.turnstile.reset(widgetId.value)
   }
@@ -166,47 +293,31 @@ const reset = () => {
 // Expose reset method to parent
 defineExpose({ reset })
 
-onMounted(async () => {
-  if (!props.siteKey) {
-    return
-  }
-
-  try {
-    await loadScript()
-    if (!containerRef.value) return
-    renderWidget()
-    if (typeof ResizeObserver !== 'undefined') {
-      observer = new ResizeObserver(() => {
-        if (containerRef.value?.clientWidth && widgetSize() !== renderedSize) renderWidget()
-      })
-      observer.observe(containerRef.value)
-    }
-  } catch (error) {
-    console.error('Failed to initialize Turnstile:', error)
-    emit('error')
-  } finally {
-    loading.value = false
-  }
+onMounted(() => {
+  void initializeWidget()
 })
 
 onUnmounted(() => {
+  disposed = true
+  initSeq++
+  renderSeq++
+  clearResizeTimer()
   observer?.disconnect()
-  if (window.turnstile && widgetId.value) {
-    try {
-      window.turnstile.remove(widgetId.value)
-    } catch {
-      // Ignore errors when removing
-    }
-  }
+  observer = undefined
+  removeExistingWidget(false)
 })
 
-// Re-render when siteKey changes
+// Re-initialize when siteKey changes (including late async settings load)
 watch(
   () => props.siteKey,
-  (newKey) => {
-    if (newKey && scriptLoaded.value) {
-      renderWidget()
+  (newKey, oldKey) => {
+    if (newKey === oldKey) return
+    if (!newKey) {
+      removeExistingWidget(true)
+      loading.value = false
+      return
     }
+    void initializeWidget()
   }
 )
 </script>

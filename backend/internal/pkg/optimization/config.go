@@ -19,8 +19,9 @@ import (
 	_ "golang.org/x/image/webp"
 )
 
+// Titles are derived on publication. Decoding legacy SEO settings drops the
+// retired title fields at both the site and page levels.
 type SEOPage struct {
-	Title       string `json:"title"`
 	Description string `json:"description"`
 	Canonical   string `json:"canonical"`
 }
@@ -168,7 +169,7 @@ func validCanonical(s string, origin bool) bool {
 		return true
 	}
 	u, ok := webURL(s)
-	if !ok || strings.Contains(s, "#") {
+	if !ok || strings.Contains(s, "#") || webOrigin(u) == "" {
 		return false
 	}
 	return !origin || ((u.Path == "" || u.Path == "/") && !u.ForceQuery && u.RawQuery == "")
@@ -259,7 +260,7 @@ func (c Config) Validate() error {
 		if path == "" {
 			seo, social = c.SEO.SEOPage, c.Social.SharePage
 		}
-		if !bound(seo.Title, 256) || !bound(seo.Description, 2000) || !validCanonical(seo.Canonical, false) {
+		if !bound(seo.Description, 2000) || !validCanonical(seo.Canonical, false) {
 			return fmt.Errorf("invalid SEO metadata for %q", path)
 		}
 		if !bound(social.Title, 256) || !bound(social.Description, 2000) {

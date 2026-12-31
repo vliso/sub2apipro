@@ -33,7 +33,15 @@ describe('application navigation', () => {
     const page = new DOMParser().parseFromString(shell, 'text/html')
     expect(page.querySelector('#vsve-boot-loader')).toBeNull()
     expect(page.querySelector('template')?.content.querySelector('#vsve-boot-loader')).toBeTruthy()
+    expect(page.head.querySelector('meta[charset]')?.nextElementSibling?.tagName).toBe('TITLE')
     expect(router.resolve('/loading').name).toBe('LoadingPreview')
+  })
+
+  it('keeps the index document on the home route', async () => {
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+    await router.push('/index.html?auth=login#top')
+    expect(router.currentRoute.value.fullPath).toBe('/?auth=login#top')
+    expect(router.currentRoute.value.name).toBe('Home')
   })
 
   it('skips the loading indicator only when navigating home', async () => {

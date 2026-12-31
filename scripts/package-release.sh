@@ -140,7 +140,11 @@ cp "${ROOT_DIR}/deploy/docker-compose.yml" \
    "${ROOT_DIR}/LICENSE" \
    "${docker_stage}/"
 # Pin new standard Compose installs to the packaged version. Existing .env files stay untouched.
-awk -v version="${VERSION}" '/^IMAGE_TAG=/ { $0 = "IMAGE_TAG=" version } { print }' \
+awk -v version="${VERSION}" '
+  /^IMAGE_TAG=/ { $0 = "IMAGE_TAG=" version }
+  /^APPLE_CONTAINER_SUB2API_IMAGE=ghcr.io\/vliso\/sub2apipro:/ { sub(/:[^:]*$/, ":" version) }
+  { print }
+' \
   "${ROOT_DIR}/deploy/.env.example" > "${docker_stage}/.env.example"
 cp -R "${ROOT_DIR}/deploy/baota/." "${docker_stage}/baota/"
 mkdir -p "${docker_stage}/docs/screenshots"
@@ -161,7 +165,16 @@ src_stage="${STAGE_ROOT}/${src_dir_name}"
 mkdir -p "${src_stage}"
 
 rsync -a \
-  --exclude='.git/' \
+  --exclude='/.git' \
+  --exclude='/output/' \
+  --exclude='/plugins/' \
+  --exclude='/issues/' \
+  --exclude='/.codegraph/' \
+  --exclude='/code-reviews/' \
+  --exclude='/*.zip' \
+  --exclude='/*.tgz' \
+  --exclude='/*.tar.gz' \
+  --exclude='__pycache__/' \
   --exclude='.DS_Store' \
   --exclude='node_modules/' \
   --exclude='frontend/node_modules/' \

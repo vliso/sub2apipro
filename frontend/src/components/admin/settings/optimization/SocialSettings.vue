@@ -102,7 +102,10 @@ const social = computed(() => settings.value.social)
 const preview = (path: PagePath) => contentPreview(settings.value, props.site, path)
 const home = computed(() => preview('/'))
 const small = computed(() => social.value.twitter && social.value.card === 'summary')
-const customized = (path: PagePath) => Object.values(social.value.pages[path]).some((v) => v.trim() !== '')
+const customized = (path: PagePath) => {
+  const { title, description, image } = social.value.pages[path]
+  return !!(title.trim() || description.trim() || image.trim())
+}
 const { t: localText } = useI18n({
   useScope: 'local',
   messages: {

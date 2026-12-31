@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { reactive } from 'vue'
 import { mount } from '@vue/test-utils'
 import OpenCodeGoProtocolRulesEditor from '../OpenCodeGoProtocolRulesEditor.vue'
 import type { OpenCodeGoProtocolRule } from '../credentialsBuilder'
@@ -13,7 +14,7 @@ vi.mock('vue-i18n', async () => {
 
 function mountEditor(rows: OpenCodeGoProtocolRule[], platform = 'command_code', plan = 'payg') {
   return mount(OpenCodeGoProtocolRulesEditor, {
-    props: { rows, platform, plan },
+    props: { rows: reactive(rows), platform, plan },
     global: { stubs: { Icon: true } }
   })
 }

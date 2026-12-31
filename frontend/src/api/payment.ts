@@ -21,6 +21,19 @@ export interface PublicOrderVerifyResult {
   paid: boolean
   created_at: string
   expires_at: string
+  paid_at?: string
+  completed_at?: string
+}
+
+/** Signed resume response, matching handler.PublicOrderResult. */
+export type PublicOrderResult = Pick<PaymentOrder,
+  'id' | 'out_trade_no' | 'amount' | 'pay_amount' | 'fee_rate' | 'payment_type' | 'order_type' |
+  'status' | 'created_at' | 'expires_at' | 'paid_at' | 'completed_at' | 'refund_amount' |
+  'refund_reason' | 'refund_requested_at' | 'refund_request_reason' | 'plan_id'
+> & {
+  bonus_amount: number
+  currency: string
+  refund_requested_by?: string
 }
 
 export const paymentAPI = {
@@ -76,7 +89,7 @@ export const paymentAPI = {
 
   /** Resolve an order from a signed resume token without auth */
   resolveOrderPublicByResumeToken(resumeToken: string) {
-    return apiClient.post<PublicOrderVerifyResult>('/payment/public/orders/resolve', { resume_token: resumeToken })
+    return apiClient.post<PublicOrderResult>('/payment/public/orders/resolve', { resume_token: resumeToken })
   },
 
   /** Request a refund for a completed order */

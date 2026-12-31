@@ -20,13 +20,20 @@ export function applyOptimizationHead(
     '/agent-setup': '/quickstart',
     '/model-plaza': '/pricing'
   }
-  const page = pages?.[aliases[normalized] || normalized]
-  const title = page?.title?.trim() || fallbackTitle
+  const resolvedPath = aliases[normalized] || normalized
+  const page = pages?.[resolvedPath]
+  // An older cached home page may still carry a manual SEO title.
+  const title =
+    resolvedPath === '/'
+      ? fallbackTitle?.trim() || page?.title?.trim()
+      : page?.title?.trim() || fallbackTitle?.trim()
   if (title && document.title !== title) document.title = title
   if (!pages) return
   const head = document.head
   const nonce = document.querySelector<HTMLScriptElement>('script[nonce]')?.nonce
   head.querySelectorAll('[data-optimization]').forEach((el) => el.remove())
+  const titleElement = head.querySelector('title')
+  const anchor = titleElement ? titleElement.nextSibling : head.firstChild
   function add(tag: 'meta' | 'link' | 'script', attrs: Record<string, string>, content?: string) {
     const el = document.createElement(tag)
     for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, value)
@@ -35,7 +42,7 @@ export function applyOptimizationHead(
       if (nonce) el.setAttribute('nonce', nonce)
       el.textContent = content
     }
-    head.appendChild(el)
+    head.insertBefore(el, anchor)
   }
   function meta(name: string, content?: string) {
     if (content) add('meta', { [name.startsWith('og:') ? 'property' : 'name']: name, content })

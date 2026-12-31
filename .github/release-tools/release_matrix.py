@@ -104,6 +104,10 @@ def generate_config(args):
         data['before'] = {'hooks': []}
         data['builds'] = [{'id': 'sub2apipro', 'skip': True}]
         data['archives'] = []
+        # Renumbering the product can make the new stable tag sort below retired tags.
+        if os.environ.get('GITHUB_EVENT_NAME') == 'push' and re.fullmatch(
+                r'\d+\.\d+\.\d+', os.environ.get('RELEASE_VERSION', '')):
+            data['release']['make_latest'] = True
         extra = [{'glob': 'release-input/sub2apipro_*.tar.gz'}, {'glob': 'release-input/sub2apipro_*.zip'}]
         if args.simple:
             data['checksum'] = {'disable': True}

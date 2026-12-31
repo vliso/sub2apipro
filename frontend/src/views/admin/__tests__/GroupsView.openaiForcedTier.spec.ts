@@ -227,7 +227,7 @@ const submit = async (wrapper: ReturnType<typeof mountView>) => {
   return updateGroup.mock.calls[0][1];
 };
 
-describe("GroupsView OpenAI forced service tier", () => {
+describe("GroupsView platform pricing and OpenAI forced service tier", () => {
   beforeEach(() => {
     localStorage.clear();
     listGroups.mockReset();
@@ -243,6 +243,28 @@ describe("GroupsView OpenAI forced service tier", () => {
     getCapacitySummary.mockResolvedValue([]);
     getLiveCapability.mockResolvedValue({ supported: false });
     updateGroup.mockResolvedValue({});
+  });
+
+  it.each([
+    ["3.75", 3.75],
+    ["0", 0],
+    ["", -1],
+  ] as const)("saves Gemini search pricing %s without showing Grok voice controls", async (input, expected) => {
+    const wrapper = await openEditDialog({ ...sourceGroup, platform: "gemini", search_price_per_1k: 5 });
+    const field = wrapper.get('[data-testid="edit-search-price"]');
+    expect((field.element as HTMLInputElement).value).toBe("5");
+    expect(wrapper.text()).toContain("admin.groups.geminiGroundingPricing.price");
+    expect(wrapper.find('[data-testid="edit-audio-realtime-price"]').exists()).toBe(false);
+    await field.setValue(input);
+    expect(await submit(wrapper)).toMatchObject({ search_price_per_1k: expected });
+    wrapper.unmount();
+  });
+
+  it("keeps the Grok search and voice controls together", async () => {
+    const wrapper = await openEditDialog({ ...sourceGroup, platform: "grok" });
+    expect(wrapper.find('[data-testid="edit-search-price"]').exists()).toBe(true);
+    expect(wrapper.findAll('[data-testid^="edit-audio-"]')).toHaveLength(3);
+    wrapper.unmount();
   });
 
   it("shows both switches off for a group that follows the client", async () => {

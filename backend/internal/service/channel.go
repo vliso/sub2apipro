@@ -183,12 +183,21 @@ func (c *Channel) GetModelPricing(model string) *ChannelModelPricing {
 	return nil
 }
 
+// 按次价卡的纯标签档没有显式上下文边界。带 min/max 的档位即使有别名也可按区间匹配。
+func (iv *PricingInterval) isLabelOnlyRequestTier() bool {
+	return iv.PerRequestPrice != nil && iv.MinTokens == 0 && iv.MaxTokens == nil && strings.TrimSpace(iv.TierLabel) != ""
+}
+
 // FindMatchingInterval 在区间列表中查找匹配 totalTokens 的区间。
 // 区间为左开右闭 (min, max]：min 不含，max 包含。
 // 第一个区间 min=0 时，0 token 不匹配任何区间（回退到默认价格）。
+// 按次价卡的纯标签档不参与上下文匹配，token 区间的展示标签不影响匹配。
 func FindMatchingInterval(intervals []PricingInterval, totalTokens int) *PricingInterval {
 	for i := range intervals {
 		iv := &intervals[i]
+		if iv.isLabelOnlyRequestTier() {
+			continue
+		}
 		if totalTokens > iv.MinTokens && (iv.MaxTokens == nil || totalTokens <= *iv.MaxTokens) {
 			return iv
 		}
@@ -198,13 +207,20 @@ func FindMatchingInterval(intervals []PricingInterval, totalTokens int) *Pricing
 
 // GetIntervalForContext 根据总 context token 数查找匹配的区间。
 func (p *ChannelModelPricing) GetIntervalForContext(totalTokens int) *PricingInterval {
+	if p.BillingMode == BillingModeImage || p.BillingMode == BillingModeVideo {
+		return nil
+	}
 	return FindMatchingInterval(p.Intervals, totalTokens)
 }
 
 // GetTierByLabel 根据标签查找层级（用于 per_request / image 模式）
 func (p *ChannelModelPricing) GetTierByLabel(label string) *PricingInterval {
+	label = strings.TrimSpace(label)
+	if label == "" {
+		return nil
+	}
 	for i := range p.Intervals {
-		if strings.EqualFold(p.Intervals[i].TierLabel, label) {
+		if strings.EqualFold(strings.TrimSpace(p.Intervals[i].TierLabel), label) {
 			return &p.Intervals[i]
 		}
 	}
@@ -343,9 +359,8 @@ func deepCopyFeaturesConfig(src map[string]any) map[string]any {
 // mode 决定区间语义：
 //   - BillingModeToken（含空值）：区间是上下文 token 数分段 (min, max]，
 //     按 MinTokens 排序后无重叠，无界区间（MaxTokens=nil）必须是最后一个。
-//   - BillingModePerRequest / BillingModeImage：区间是按 tier_label
-//     (1K/2K/4K 等) 分层，匹配走 label 不依赖 min/max，因此跳过区间重叠
-//     与 last-unlimited 校验，仅做单条字段自洽（min/max/价格非负）检查。
+//   - BillingModePerRequest：按标签优先，其次按上下文匹配。只检查参与上下文匹配的区间是否重叠。
+//   - BillingModeImage / BillingModeVideo：只按标签匹配，允许多个无上界的档位。
 //
 // 通用规则：MinTokens >= 0；MaxTokens 若非 nil 则 > 0 且 > MinTokens；
 // 所有价格字段 >= 0。
@@ -365,11 +380,15 @@ func ValidateIntervals(intervals []PricingInterval, mode BillingMode) error {
 		}
 	}
 
-	// per_request / image 模式按 tier_label 匹配，不做 token 区间重叠校验
 	if mode == BillingModePerRequest || mode == BillingModeImage || mode == BillingModeVideo {
 		seen := make(map[string]bool, len(intervals))
-		for _, iv := range intervals {
-			key := strings.ToLower(iv.TierLabel)
+		// sorted 是私有副本，原地保留按次价中的上下文区间。
+		contextTiers := sorted[:0]
+		for _, iv := range sorted {
+			if mode == BillingModePerRequest && iv.PerRequestPrice != nil && !iv.isLabelOnlyRequestTier() {
+				contextTiers = append(contextTiers, iv)
+			}
+			key := strings.ToLower(strings.TrimSpace(iv.TierLabel))
 			if key == "" {
 				continue
 			}
@@ -378,7 +397,7 @@ func ValidateIntervals(intervals []PricingInterval, mode BillingMode) error {
 			}
 			seen[key] = true
 		}
-		return nil
+		return validateIntervalOverlap(contextTiers)
 	}
 	return validateIntervalOverlap(sorted)
 }

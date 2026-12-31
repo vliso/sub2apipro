@@ -2,7 +2,7 @@
 #
 # Sub2API Installation Script
 # Sub2API 安装脚本
-# Usage: curl -sSL https://raw.githubusercontent.com/Wei-Shaw/sub2api/main/deploy/install.sh | bash
+# Usage: curl -sSL https://raw.githubusercontent.com/vliso/sub2apipro/main/deploy/install.sh | bash
 #
 
 set -e
@@ -31,7 +31,7 @@ CYAN='\033[0;36m'
 NC='\033[0m' # No Color
 
 # Configuration
-GITHUB_REPO="Wei-Shaw/sub2api"
+GITHUB_REPO="vliso/sub2apipro"
 INSTALL_DIR="/opt/sub2api"
 SERVICE_NAME="sub2api"
 SERVICE_USER="sub2api"
@@ -616,7 +616,7 @@ get_current_version() {
 # Download and extract
 download_and_extract() {
     local version_num=${LATEST_VERSION#v}
-    local archive_name="sub2api_${version_num}_${OS}_${ARCH}.tar.gz"
+    local archive_name="sub2apipro_${version_num}_${OS}_${ARCH}.tar.gz"
     local download_url="https://github.com/${GITHUB_REPO}/releases/download/${LATEST_VERSION}/${archive_name}"
     local checksum_url="https://github.com/${GITHUB_REPO}/releases/download/${LATEST_VERSION}/checksums.txt"
 
@@ -657,7 +657,17 @@ download_and_extract() {
     mkdir -p "$INSTALL_DIR"
 
     # Copy binary
-    cp "$TEMP_DIR/sub2api" "$INSTALL_DIR/sub2api"
+    # Preserve the installed service path on upgrades from existing installations.
+    cp "$TEMP_DIR/sub2apipro" "$INSTALL_DIR/sub2api"
+    # Local release bundles put resources at the root, GoReleaser keeps backend/.
+    local pricing_dir="$TEMP_DIR/resources/model-pricing"
+    if [ ! -d "$pricing_dir" ]; then
+        pricing_dir="$TEMP_DIR/backend/resources/model-pricing"
+    fi
+    if [ -d "$pricing_dir" ]; then
+        mkdir -p "$INSTALL_DIR/resources/model-pricing"
+        cp -R "$pricing_dir/." "$INSTALL_DIR/resources/model-pricing/"
+    fi
     chmod +x "$INSTALL_DIR/sub2api"
 
     # Copy deploy files if they exist in the archive
@@ -718,7 +728,7 @@ install_service() {
     cat > /etc/systemd/system/sub2api.service << EOF
 [Unit]
 Description=Sub2API - AI API Gateway Platform
-Documentation=https://github.com/Wei-Shaw/sub2api
+Documentation=https://github.com/vliso/sub2apipro
 After=network.target postgresql.service redis.service
 Wants=postgresql.service redis.service
 

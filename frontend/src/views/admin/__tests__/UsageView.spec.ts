@@ -4,7 +4,7 @@ import { defineComponent, ref } from 'vue'
 
 import UsageView from '../UsageView.vue'
 
-const { list, exportList, getStats, getSnapshotV2, getById, getModelStats, listErrorLogs, routeQuery, aoaToSheet, sheetAddAoa, saveAs, xlsxWrite } = vi.hoisted(() => {
+const { list, exportList, getStats, getSnapshotV2, getById, getModelStats, listErrorLogs, routeQuery, append, saveAs, finish, close } = vi.hoisted(() => {
   vi.stubGlobal('localStorage', {
     getItem: vi.fn(() => null),
     setItem: vi.fn(),
@@ -20,10 +20,10 @@ const { list, exportList, getStats, getSnapshotV2, getById, getModelStats, listE
     getModelStats: vi.fn(),
     listErrorLogs: vi.fn(),
     routeQuery: {} as Record<string, string>,
-		aoaToSheet: vi.fn(() => ({})),
-		sheetAddAoa: vi.fn(),
-		saveAs: vi.fn(),
-		xlsxWrite: vi.fn(() => new Uint8Array([1, 2, 3])),
+    append: vi.fn(),
+    saveAs: vi.fn(),
+    finish: vi.fn(),
+    close: vi.fn(),
   }
 })
 
@@ -75,14 +75,8 @@ vi.mock('@/api/admin/usage', () => ({
 
 vi.mock('file-saver', () => ({ saveAs }))
 
-vi.mock('xlsx', () => ({
-	utils: {
-		aoa_to_sheet: aoaToSheet,
-		sheet_add_aoa: sheetAddAoa,
-		book_new: vi.fn(() => ({})),
-		book_append_sheet: vi.fn(),
-	},
-	write: xlsxWrite,
+vi.mock('@/utils/usageWorkbook', () => ({
+  createUsageWorkbook: () => ({ append, finish, close }),
 }))
 
 vi.mock('@/api/admin/ops', () => ({
@@ -766,7 +760,7 @@ describe('admin UsageView errors tab filter forwarding', () => {
     vi.useRealTimers()
   })
 
-  it('forwards model/account_id/group_id to listErrorLogs on the errors tab', async () => {
+  const mountErrorsView = async () => {
     const wrapper = mount(UsageView, {
       global: { stubs: {
         AppLayout: AppLayoutStub, UsageStatsCards: true, UsageFilters: UsageFiltersStub,
@@ -779,7 +773,22 @@ describe('admin UsageView errors tab filter forwarding', () => {
     })
     vi.advanceTimersByTime(120)
     await flushPromises()
+    return wrapper
+  }
 
+  const deferErrorList = () => {
+    type Page = { items: { id: number }[]; total: number }
+    let resolve!: (page: Page) => void
+    let reject!: (error: Error) => void
+    listErrorLogs.mockReturnValueOnce(new Promise<Page>((res, rej) => {
+      resolve = res
+      reject = rej
+    }))
+    return { resolve, reject }
+  }
+
+  it('forwards model/account_id/group_id to listErrorLogs on the errors tab', async () => {
+    const wrapper = await mountErrorsView()
     // 模拟用户在过滤器里选择了模型/账户/分组
     const vm = wrapper.vm as any
     vm.filters.model = 'gpt-5.3-codex'
@@ -798,6 +807,77 @@ describe('admin UsageView errors tab filter forwarding', () => {
       account_id: 7,
       group_id: 3,
     }))
+    wrapper.unmount()
+  })
+
+  it('keeps the latest error rows and total when requests finish in reverse order', async () => {
+    const wrapper = await mountErrorsView()
+    const first = deferErrorList()
+    listErrorLogs.mockResolvedValueOnce({ items: [{ id: 22 }], total: 22 })
+    await wrapper.findAll('[data-testid="usage-detail-tab"]')[1].trigger('click')
+    const vm = wrapper.vm as any
+    vm.filters.user_id = 2
+    vm.applyFilters()
+    await flushPromises()
+    expect(listErrorLogs).toHaveBeenLastCalledWith(expect.objectContaining({ user_id: 2 }))
+
+    first.resolve({ items: [{ id: 11 }], total: 11 })
+    await flushPromises()
+    expect(vm.errRows).toEqual([{ id: 22 }])
+    expect(vm.errTotal).toBe(22)
+    wrapper.unmount()
+  })
+
+  it('ignores a stale failure while the next error page is loading', async () => {
+    const wrapper = await mountErrorsView()
+    const first = deferErrorList()
+    const second = deferErrorList()
+    await wrapper.findAll('[data-testid="usage-detail-tab"]')[1].trigger('click')
+    const vm = wrapper.vm as any
+    vm.onErrPage(2)
+    first.reject(new Error('stale'))
+    await flushPromises()
+    expect(vm.appStore.showError).not.toHaveBeenCalled()
+    expect(vm.errLoading).toBe(true)
+
+    second.resolve({ items: [{ id: 21 }], total: 21 })
+    await flushPromises()
+    expect(vm.errLoading).toBe(false)
+    expect(vm.errRows).toEqual([{ id: 21 }])
+    wrapper.unmount()
+  })
+
+  it('discards pending results when filters change on another tab', async () => {
+    const wrapper = await mountErrorsView()
+    const first = deferErrorList()
+    const tabs = wrapper.findAll('[data-testid="usage-detail-tab"]')
+    await tabs[1].trigger('click')
+    await tabs[0].trigger('click')
+    const vm = wrapper.vm as any
+    vm.filters.user_id = 2
+    vm.applyFilters()
+    first.resolve({ items: [{ id: 11 }], total: 11 })
+    await flushPromises()
+    expect(listErrorLogs).toHaveBeenCalledTimes(1)
+    expect(vm.errRows).toEqual([])
+    expect(vm.errTotal).toBe(0)
+
+    await tabs[1].trigger('click')
+    await flushPromises()
+    expect(listErrorLogs).toHaveBeenCalledTimes(2)
+    expect(listErrorLogs).toHaveBeenLastCalledWith(expect.objectContaining({ user_id: 2 }))
+    wrapper.unmount()
+  })
+
+  it('does not notify after the view is unmounted', async () => {
+    const wrapper = await mountErrorsView()
+    const first = deferErrorList()
+    await wrapper.findAll('[data-testid="usage-detail-tab"]')[1].trigger('click')
+    const { showError } = (wrapper.vm as any).appStore
+    wrapper.unmount()
+    first.reject(new Error('unmounted'))
+    await flushPromises()
+    expect(showError).not.toHaveBeenCalled()
   })
 })
 
@@ -885,14 +965,64 @@ describe('admin UsageView Excel export', () => {
 		})
 		getSnapshotV2.mockReset().mockResolvedValue({ trend: [], models: [], groups: [] })
 		getModelStats.mockReset().mockResolvedValue({ models: [] })
-		aoaToSheet.mockClear()
-		sheetAddAoa.mockClear()
+		append.mockClear()
+		close.mockClear()
 		saveAs.mockClear()
-		xlsxWrite.mockClear()
+		finish.mockReset().mockResolvedValue(new Blob([], {
+			type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+		}))
 	})
 
 	afterEach(() => {
 		vi.useRealTimers()
+	})
+
+	it('resets progress before the next page arrives and cancels without an error or download', async () => {
+		const wrapper = mountRouteFilteredUsageView()
+		const vm = wrapper.vm as any
+		try {
+			await vm.exportToExcel()
+			expect(vm.exportProgress.progress).toBe(100)
+			expect(saveAs).toHaveBeenCalledTimes(1)
+
+			exportList.mockImplementationOnce((_params, { signal }: { signal: AbortSignal }) =>
+				new Promise((_resolve, reject) => {
+					signal.addEventListener('abort', () => reject(new Error('canceled')), { once: true })
+				})
+			)
+			const pending = vm.exportToExcel()
+			await flushPromises()
+			expect(exportList).toHaveBeenCalledTimes(2)
+			expect(vm.exportProgress).toMatchObject({ show: true, progress: 0, current: 0, total: 0, estimatedTime: '' })
+			vm.cancelExport()
+			await pending
+
+			expect(vm.appStore.showError).not.toHaveBeenCalled()
+			expect(saveAs).toHaveBeenCalledTimes(1)
+			expect(vm.exportProgress.show).toBe(false)
+			expect(vm.exporting).toBe(false)
+			await vm.exportToExcel()
+			expect(saveAs).toHaveBeenCalledTimes(2)
+		} finally {
+			wrapper.unmount()
+		}
+	})
+
+	it('still reports genuine export failures', async () => {
+		const wrapper = mountRouteFilteredUsageView()
+		const vm = wrapper.vm as any
+		const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+		try {
+			exportList.mockRejectedValueOnce(new Error('network failure'))
+			await vm.exportToExcel()
+			expect(vm.appStore.showError).toHaveBeenCalledWith('usage.exportFailed')
+			expect(saveAs).not.toHaveBeenCalled()
+			expect(vm.exportProgress.show).toBe(false)
+			expect(vm.exporting).toBe(false)
+		} finally {
+			log.mockRestore()
+			wrapper.unmount()
+		}
 	})
 
 	it('exports requested, sent, response, and mismatch as separate admin columns', async () => {
@@ -909,7 +1039,7 @@ describe('admin UsageView Excel export', () => {
 			expect.anything()
 		)
 
-		const headers = aoaToSheet.mock.calls[0][0][0]
+		const headers = append.mock.calls[0][0][0]
 		expect(headers.slice(1, 3)).toEqual(['User', 'Username'])
 		expect(headers.slice(5, 9)).toEqual([
 			'Requested model',
@@ -917,7 +1047,7 @@ describe('admin UsageView Excel export', () => {
 			'Upstream response model',
 			'Upstream model mismatch',
 		])
-		const row = sheetAddAoa.mock.calls[0][1][0]
+		const row = append.mock.calls[1][0][0]
 		expect(row.slice(1, 3)).toEqual(['alice@test.com', 'Alice'])
 		expect(row.slice(5, 9)).toEqual(['gpt-5.6-sol', 'gpt-5.5', 'gpt-5.4', 'Yes'])
 		expect(saveAs).toHaveBeenCalledTimes(1)
@@ -934,8 +1064,8 @@ describe('admin UsageView Excel export', () => {
 		const wrapper = mountRouteFilteredUsageView()
 		await (wrapper.vm as any).exportToExcel()
 
-		const headers = aoaToSheet.mock.calls[0][0][0]
-		const rows = sheetAddAoa.mock.calls[0][1]
+		const headers = append.mock.calls[0][0][0]
+		const rows = append.mock.calls[1][0]
 		const costColumns = [
 			'admin.usage.inputCost', 'admin.usage.outputCost', 'usage.imageInputCost',
 			'usage.imageOutputCost', 'admin.usage.cacheReadCost', 'admin.usage.cacheCreationCost',
@@ -944,5 +1074,83 @@ describe('admin UsageView Excel export', () => {
 			[0.001, 0, 0.020, 0.120, 0, 0],
 			[0, 0.003, 0, 0, 0.002, 0.004],
 		])
+	})
+
+	it('downloads the generated XLSX blob and closes its worker', async () => {
+		const wrapper = mountRouteFilteredUsageView()
+		await (wrapper.vm as any).exportToExcel()
+		await flushPromises()
+
+		expect(finish).toHaveBeenCalledTimes(1)
+		expect(close).toHaveBeenCalledTimes(1)
+		expect(saveAs).toHaveBeenCalledTimes(1)
+		const [blob, filename] = saveAs.mock.calls[0]
+		expect(blob).toBeInstanceOf(Blob)
+		expect((blob as Blob).type).toBe(
+			'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+		)
+		expect(filename).toMatch(/^usage_.*_to_.*\.xlsx$/)
+	})
+
+	it('preserves numeric fractions and zero rates with a smaller server page size', async () => {
+		const first = { items: [{ id: 1, rate_multiplier: 1.23456, account_rate_multiplier: 0, total_cost: 0.00000041, actual_cost: 0.00000041 }], page: 1, total: 2, pages: 2, page_size: 1 }
+		exportList.mockResolvedValueOnce(first).mockResolvedValueOnce({
+			...first, page: 2, items: [{ id: 2, rate_multiplier: 0, account_stats_cost: 0.001 }],
+		})
+		const wrapper = mountRouteFilteredUsageView()
+		try {
+			await (wrapper.vm as any).exportToExcel()
+			expect(exportList.mock.calls.map(([p]) => [p.page, p.page_size, p.exact_total])).toEqual([[1, 100, true], [2, 1, true]])
+			expect(append.mock.calls[1][0][0].slice(25, 30)).toEqual([1.23456, 0, 0.00000041, 0.00000041, 0])
+			expect(append.mock.calls[2][0][0].slice(25, 30)).toEqual([0, 1, 0, 0, 0.001])
+			expect(saveAs).toHaveBeenCalledOnce()
+		} finally {
+			wrapper.unmount()
+		}
+	})
+
+	it.each([
+		['missing rows', { items: [] }],
+		['duplicate items', { items: [{ id: 100 }] }],
+		['invalid total', { total: 100 }],
+		['inexact total', { total_is_lower_bound: true }],
+		['wrong page', { page: 1 }],
+		['changed page size', { page_size: 10 }],
+		['wrong page count', { pages: 1 }],
+	])('does not download an incomplete workbook with %s', async (_, patch) => {
+		const first = {
+			items: Array.from({ length: 100 }, (_, i) => ({ id: i + 1 })),
+			total: 101, pages: 2, page: 1, page_size: 100,
+		}
+		exportList.mockResolvedValueOnce(first).mockResolvedValueOnce({
+			...first, page: 2, items: [{ id: 101 }], ...patch,
+		})
+		const wrapper = mountRouteFilteredUsageView()
+		const vm = wrapper.vm as any
+		const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+		try {
+			await vm.exportToExcel()
+			expect(exportList).toHaveBeenCalledTimes(2)
+			expect(vm.appStore.showError).toHaveBeenCalledWith('usage.exportFailed')
+			expect(vm.appStore.showSuccess).not.toHaveBeenCalled()
+			expect(saveAs).not.toHaveBeenCalled()
+			expect(close).toHaveBeenCalledOnce()
+		} finally {
+			error.mockRestore()
+			wrapper.unmount()
+		}
+	})
+
+	it('shows a warning instead of downloading an empty worksheet', async () => {
+		exportList.mockResolvedValueOnce({ items: [], total: 0, page: 1, pages: 0 })
+		const wrapper = mountRouteFilteredUsageView()
+		try {
+			await (wrapper.vm as any).exportToExcel()
+			expect((wrapper.vm as any).appStore.showWarning).toHaveBeenCalledWith('usage.noDataToExport')
+			expect(saveAs).not.toHaveBeenCalled()
+			expect(append).not.toHaveBeenCalled()
+		} finally {
+			wrapper.unmount()
+		}
 	})
 })

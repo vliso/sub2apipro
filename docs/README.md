@@ -42,8 +42,7 @@
 - [异步图片任务](ASYNC_IMAGE_TASKS.md) — 异步生图任务与批处理说明
 - `legal/`（[中文](legal/admin-compliance.zh.md) / [English](legal/admin-compliance.en.md)）— 前端加载的合规协议文本，修改前需核对产品展示
 
-## 上线反馈与历史验收记录
+## 升级与验收
 
-- [12 月 26 日上线反馈修复与验收](FEEDBACK_2026_12_26.md) — 分组菜单滚轮修复、迁移 260 支付服务商退役、顶栏防重叠、静默公告 60s 同步及全量安全复核
-- [上线反馈评审及本地验收范围](ONLINE_FEEDBACK_REVIEW_CN.md) — v2.1.3 ～ v2.1.6 演进、上游核心吞并、零负数扣款保护、本地备份加固与多币种记录
-- [历史发布评审](RELEASE_REVIEW_CN.md) 与 [历史宝塔验收](BAOTA_RELEASE_CHECK_CN.md) — 仅记录当时版本与环境的结果；后续新版本发布仍须按 SOP 重新核查配置、迁移、价格同步、容量与备份恢复
+- [v0.2.34 升级说明](UPGRADE.md) — 版本切换、数据迁移、网站优化与首屏验收
+- [发布流程](PUSH_AND_RELEASE_SOP.md) — 发布前重新核对目标配置、价卡、容量与备份恢复。历次环境验收结果保存在 Git 历史中。

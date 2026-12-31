@@ -4,8 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 )
@@ -137,14 +139,33 @@ func (s *OpsService) CreateAlertSilence(ctx context.Context, input *OpsAlertSile
 	if input.RuleID <= 0 {
 		return nil, infraerrors.BadRequest("INVALID_RULE_ID", "invalid rule id")
 	}
-	if strings.TrimSpace(input.Platform) == "" {
-		return nil, infraerrors.BadRequest("INVALID_PLATFORM", "invalid platform")
-	}
 	if input.Until.IsZero() {
 		return nil, infraerrors.BadRequest("INVALID_UNTIL", "invalid until")
 	}
+	rules, err := s.opsRepo.ListAlertRules(ctx)
+	if err != nil {
+		return nil, err
+	}
+	index := slices.IndexFunc(rules, func(rule *OpsAlertRule) bool { return rule != nil && rule.ID == input.RuleID })
+	if index < 0 {
+		return nil, infraerrors.NotFound("OPS_ALERT_RULE_NOT_FOUND", "alert rule not found")
+	}
+	// The evaluator looks a silence up by the scope of its rule.
+	silence := *input
+	silence.Platform, silence.GroupID, silence.Region = parseOpsAlertRuleScope(rules[index].Filters)
+	// Historical events may omit dimensions. Reject stale values they do carry
+	// so an edit to the rule cannot silently redirect the requested silence.
+	platform, region := strings.TrimSpace(input.Platform), optionalStringValue(input.Region)
+	if (platform != "" && platform != silence.Platform) ||
+		(input.GroupID != nil && (silence.GroupID == nil || *input.GroupID != *silence.GroupID)) ||
+		(region != "" && region != optionalStringValue(silence.Region)) {
+		return nil, infraerrors.Conflict("OPS_ALERT_RULE_SCOPE_CHANGED", "alert rule scope has changed, refresh the rule and check its current scope")
+	}
+	if utf8.RuneCountInString(silence.Platform) > 64 || silence.Region != nil && utf8.RuneCountInString(*silence.Region) > 64 {
+		return nil, infraerrors.BadRequest("OPS_ALERT_RULE_SCOPE_TOO_LONG", "the platform and region of the alert rule can have at most 64 characters")
+	}
 
-	created, err := s.opsRepo.CreateAlertSilence(ctx, input)
+	created, err := s.opsRepo.CreateAlertSilence(ctx, &silence)
 	if err != nil {
 		return nil, err
 	}
@@ -160,9 +181,6 @@ func (s *OpsService) IsAlertSilenced(ctx context.Context, ruleID int64, platform
 	}
 	if ruleID <= 0 {
 		return false, infraerrors.BadRequest("INVALID_RULE_ID", "invalid rule id")
-	}
-	if strings.TrimSpace(platform) == "" {
-		return false, nil
 	}
 	return s.opsRepo.IsAlertSilenced(ctx, ruleID, platform, groupID, region, now)
 }

@@ -1,6 +1,21 @@
 import { describe, expect, it } from 'vitest'
 import { applyOptimizationHead, defaultHomeTitle } from '../optimizationHead'
 describe('portal navigation head', () => {
+  it.each(['/', '/home', '/index.html'])('uses the general settings on %s even with a legacy title', (path) => {
+    document.head.innerHTML = '<meta charset="utf-8"><title>VSVE</title><script id="config"></script>'
+    const page = {
+      title: 'VSVE', description: '全球大模型智联网关服务通用服务', canonical: 'https://example.test/',
+      robots: 'index, follow', keywords: '', author: '', og: true, twitter: false, card: 'summary',
+      image: '', share_title: '自定义分享', share_description: '分享描述'
+    }
+    applyOptimizationHead({ '/': page }, path, false, defaultHomeTitle('VSVE', page.description))
+    expect(document.title).toBe('VSVE - 全球大模型智联网关服务通用服务')
+    const meta = document.querySelector('meta[name="description"]')!
+    expect(meta.getAttribute('content')).toBe(page.description)
+    expect(meta.compareDocumentPosition(document.getElementById('config')!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(document.querySelector('meta[property="og:title"]')?.getAttribute('content')).toBe('自定义分享')
+  })
+
   it('uses site defaults with no trailing separator when settings are missing', () => {
     expect(defaultHomeTitle(' Demo ', ' ')).toBe('Demo')
     expect(defaultHomeTitle('  ', ' Portal ')).toBe('VSVE - Portal')

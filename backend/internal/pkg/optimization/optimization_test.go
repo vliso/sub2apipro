@@ -43,40 +43,64 @@ func TestOptimizationDefaultsAndValidation(t *testing.T) {
 	}
 }
 
-func TestOptimizationHomeTitlePriority(t *testing.T) {
+func TestOptimizationTitlesIgnoreLegacyOverrides(t *testing.T) {
 	s := testSite()
 	s.Name = " Public "
-	s.Subtitle = " Portal "
-	s.SEO.Template = "{site} / {page}"
+	s.Config = Parse(`{
+		"seo": {
+			"title": "Old global", "template": "{site} / {page}",
+			"pages": {
+				"/": {"title": "Old home", "description": "Home description"},
+				"/docs": {"title": "Old docs", "canonical": "https://example.org/guide"}
+			}
+		},
+		"social": {"pages": {"/docs": {"title": "Docs share"}}}
+	}`)
+	require.NoError(t, s.Validate())
+	encoded, err := json.Marshal(s.Config)
+	require.NoError(t, err)
+	var saved struct {
+		SEO map[string]any `json:"seo"`
+	}
+	require.NoError(t, json.Unmarshal(encoded, &saved))
+	require.NotContains(t, saved.SEO, "title")
+	pages, ok := saved.SEO["pages"].(map[string]any)
+	require.True(t, ok)
+	require.NotEmpty(t, pages)
+	for _, page := range pages {
+		require.NotContains(t, page, "title")
+	}
+	require.Equal(t, s.Config, Parse(string(encoded)))
 	for _, tc := range []struct {
-		name, override, home, subtitle, want string
+		name, subtitle, want string
 	}{
-		{"explicit page", " Landing ", "Default", "Portal", "Landing"},
-		{"SEO home", " ", " Home ", "Portal", "Home"},
-		{"name and subtitle", "", " ", " Portal ", "Public - Portal"},
-		{"no separator for blank subtitle", "", "", "  ", "Public"},
+		{"name and subtitle", " Portal ", "Public - Portal"},
+		{"no separator for blank subtitle", "  ", "Public"},
+		{"cleared subtitle", "", "Public"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s.Subtitle = tc.subtitle
-			s.SEO.Title = tc.home
-			s.SEO.Pages["/"] = SEOPage{Title: tc.override}
 			pages := s.Pages()
 			require.Equal(t, tc.want, pages["/"].Title)
 			require.Equal(t, tc.want, pages["/"].ShareTitle)
+			require.Equal(t, "Home description", pages["/"].Description)
 			require.Equal(t, "Public / 接口文档", pages["/docs"].Title)
+			require.Equal(t, "Docs share", pages["/docs"].ShareTitle)
+			require.Equal(t, "https://example.org/guide", pages["/docs"].Canonical)
 		})
 	}
+	s.Name, s.Subtitle = " ", " Portal "
+	require.Equal(t, "VSVE - Portal", s.Pages()["/"].Title)
 }
 
 func TestOptimizationPagesAndPermissions(t *testing.T) {
 	s := testSite()
-	s.SEO.Title = "Home"
 	s.SEO.Pages["/docs"] = SEOPage{Description: "API docs"}
 	s.Social.Title = "Global share"
 	s.Social.Pages["/docs"] = SharePage{Title: "Docs share"}
 	pages := s.Pages()
 	require.Len(t, pages, 5)
-	require.Equal(t, "Home", pages["/"].Title)
+	require.Equal(t, "Public - Portal", pages["/"].Title)
 	require.Equal(t, "Global share", pages["/"].ShareTitle)
 	require.Equal(t, "Docs share", pages["/docs"].ShareTitle)
 	require.Equal(t, "API docs", pages["/docs"].ShareDescription)
@@ -88,6 +112,34 @@ func TestOptimizationPagesAndPermissions(t *testing.T) {
 	require.NotContains(t, s.Pages(), "/pricing")
 	s.BackendOnly = true
 	require.Empty(t, s.Pages())
+}
+
+func TestOptimizationCanonicalOriginAndEmptyPath(t *testing.T) {
+	s := testSite()
+	s.SEO.Canonical = "https://EXAMPLE.org:443"
+	s.SEO.Pages["/"] = SEOPage{Canonical: "https://Example.org"}
+	s.SEO.Pages["/docs"] = SEOPage{Canonical: "https://Example.org:443/Guide%2FDocs?x=ABC"}
+	s.SEO.Pages["/quickstart"] = SEOPage{Canonical: "https://example.org:8443/quickstart"}
+	s.SEO.Pages["/status"] = SEOPage{Canonical: "https://example.org:443/pricing"}
+	s.PublicPricing = false
+	require.NoError(t, s.Validate())
+	require.Equal(t, "https://example.org", s.Origin())
+	require.Equal(t, "https://example.org/", s.Pages()["/"].Canonical)
+	require.Contains(t, s.Robots(), "Sitemap: https://example.org/sitemap.xml")
+	require.Contains(t, s.Knowledge(false, nil), "https://example.org/docs")
+	data, err := s.Sitemap()
+	require.NoError(t, err)
+	require.Equal(t, 2, strings.Count(string(data), "<loc>"))
+	require.Contains(t, string(data), "<loc>https://example.org/</loc>")
+	require.Contains(t, string(data), "<loc>https://example.org/Guide%2FDocs?x=ABC</loc>")
+
+	s.SEO.Canonical = "http://Example.org:80"
+	s.SEO.Pages["/"] = SEOPage{Canonical: "http://Example.org?x=1"}
+	require.Equal(t, "http://example.org/?x=1", s.Pages()["/"].Canonical)
+	s.SEO.Canonical = "https://[2001:db8::1]:8443/"
+	require.Equal(t, "https://[2001:db8::1]:8443", s.Origin())
+	s.SEO.Canonical = "https://example.org:65536"
+	require.Error(t, s.Validate())
 }
 
 func TestOptimizationSitemapAndRobots(t *testing.T) {

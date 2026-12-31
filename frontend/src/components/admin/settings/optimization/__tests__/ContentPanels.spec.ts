@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { reactive, type Component } from 'vue'
 import { createI18n } from 'vue-i18n'
+import { publicPaths } from '@/types/optimization'
 import SeoSettings from '../SeoSettings.vue'
 import GeoSettings from '../GeoSettings.vue'
 import SocialSettings from '../SocialSettings.vue'
@@ -22,7 +23,7 @@ function render(component: Component, locale = 'zh') {
 }
 
 describe('website optimization content panels', () => {
-  it('inherits defaults, allows SEO and social page overrides, rejects non-public URL formats', () => {
+  it('uses the template for public pages and preserves independent global and per-page share titles', () => {
     const cfg = normalize()
     cfg.seo.template = '{site} / {page}'
     expect(contentPreview(cfg, site, '/pricing')).toMatchObject({
@@ -30,41 +31,81 @@ describe('website optimization content panels', () => {
       canonical: 'https://example.com/pricing',
       description: 'Site intro'
     })
-    cfg.seo.pages['/pricing'].title = 'Model prices'
-    expect(contentPreview(cfg, site, '/pricing').socialTitle).toBe('Model prices')
+    expect(contentPreview(cfg, site, '/pricing').socialTitle).toBe('VSVE / 模型广场')
     cfg.social.title = 'Shared'
     expect(contentPreview(cfg, site, '/pricing').socialTitle).toBe('Shared')
     cfg.social.pages['/pricing'].title = 'Price list'
-    expect(contentPreview(cfg, site, '/pricing').socialTitle).toBe('Price list')
+    expect(contentPreview(cfg, site, '/pricing')).toMatchObject({
+      socialTitle: 'Price list',
+      title: 'VSVE / 模型广场'
+    })
+    cfg.seo.template = '   '
+    expect(contentPreview(cfg, site, '/docs').title).toBe('接口文档 - VSVE')
     for (const url of ['data:text/plain,1', 'javascript:foo', '//example.com', 'https://test@site.com'])
       expect(getOrigin(url)).toBe('')
   })
 
-  it('uses page override, SEO, site name and subtitle in the same order as published pages', () => {
+  it('ignores legacy titles even before normalization and leaves the home page outside the template', () => {
     const cfg = normalize()
+    cfg.seo.template = '{page} | {site}'
+    Object.assign(cfg.seo, { title: 'Old home' })
+    for (const path of publicPaths) Object.assign(cfg.seo.pages[path], { title: 'Old page' })
     const current = { ...site, site_name: ' VSVE ', site_subtitle: '  ' }
     expect(contentPreview(cfg, current, '/').title).toBe('VSVE')
     current.site_subtitle = ' Portal '
     expect(contentPreview(cfg, current, '/').title).toBe('VSVE - Portal')
-    cfg.seo.title = ' Custom home '
-    cfg.seo.pages['/'].title = '  '
-    expect(contentPreview(cfg, current, '/').title).toBe('Custom home')
-    cfg.seo.pages['/'].title = ' Landing '
-    expect(contentPreview(cfg, current, '/').socialTitle).toBe('Landing')
+    expect(contentPreview(cfg, current, '/').socialTitle).toBe('VSVE - Portal')
+    expect(contentPreview(cfg, current, '/pricing').title).toBe('模型广场 | VSVE')
+    current.site_name = ' New site '
+    expect(contentPreview(cfg, current, '/').title).toBe('New site - Portal')
+    current.site_name = '  '
+    expect(contentPreview(cfg, current, '/').title).toBe('VSVE - Portal')
+  })
+
+  it('drops only retired SEO title fields from a copy and keeps other settings through another save', () => {
+    const original = normalize()
+    Object.assign(original, { extension: { title: 'Feature' } })
+    Object.assign(original.seo, { title: 'Old home', author: 'Team', extension: true })
+    for (const path of publicPaths) {
+      Object.assign(original.seo.pages[path], { title: 'Old page', description: path, extra: 42 })
+      original.social.pages[path].title = 'Share ' + path
+    }
+    original.social.title = 'Default share'
+    original.seo.pages['/docs'].canonical = 'https://example.com/guide'
+    original.indexing.pages['/'].ai = false
+    const draft = normalize(original)
+    expect(draft).toHaveProperty('extension.title', 'Feature')
+    expect(draft.seo).toMatchObject({ author: 'Team', extension: true })
+    expect(draft.seo).not.toHaveProperty('title')
+    for (const path of publicPaths) {
+      expect(draft.seo.pages[path]).not.toHaveProperty('title')
+      expect(draft.seo.pages[path]).toMatchObject({ description: path, extra: 42 })
+      expect(original.seo.pages[path]).toHaveProperty('title', 'Old page')
+    }
+    expect(draft.seo.pages['/docs'].canonical).toBe('https://example.com/guide')
+    expect(draft.social).toEqual(original.social)
+    expect(draft.indexing).toEqual(original.indexing)
+    expect(normalize(draft)).toEqual(draft)
+    expect(original.seo).toHaveProperty('title', 'Old home')
   })
 
   it('updates SEO draft and preview, restores defaults and deduplicates tags', async () => {
     const { wrapper, settings } = render(SeoSettings)
     expect(wrapper.text()).toContain('搜索结果预览')
     expect(wrapper.text()).toContain('VSVE - Site intro')
-    expect(wrapper.get('#opt-title input').attributes('placeholder')).toBe('VSVE - Site intro')
-    await wrapper.get('#opt-title input').setValue('New title')
+    expect(wrapper.find('#opt-title').exists()).toBe(false)
+    expect(wrapper.get('#opt-home-title').text()).toContain('通用设置')
+    expect(wrapper.get('#opt-home-title').find('input').exists()).toBe(false)
+    await wrapper.setProps({ site: { ...site, site_name: 'New site', site_subtitle: '  ' } })
+    expect(wrapper.get('aside').text()).toContain('New site')
+    expect(wrapper.get('aside').text()).not.toContain('New site -')
+    await wrapper.setProps({ site })
     await wrapper.get('#opt-description textarea').setValue('New intro')
-    expect(settings.seo.title).toBe('New title')
-    expect(wrapper.get('aside').text()).toContain('New title')
+    expect(settings.seo.description).toBe('New intro')
+    expect(wrapper.get('aside').text()).toContain('VSVE - Site intro')
     expect(wrapper.get('aside').text()).toContain('New intro')
-    await wrapper.get('#opt-title button').trigger('click')
-    expect(settings.seo.title).toBe('')
+    await wrapper.get('#opt-description button').trigger('click')
+    expect(settings.seo.description).toBe('')
     expect(wrapper.get('aside').text()).toContain('VSVE - Site intro')
     const tags = wrapper.get('input[placeholder="用逗号或回车分隔"]')
     await tags.setValue('GEO，SEO,GEO')
@@ -74,14 +115,41 @@ describe('website optimization content panels', () => {
     expect(settings.seo.schema).not.toContain('WebSite')
   })
 
-  it('lets an admin edit an individual page independently', async () => {
+  it('lets an admin override page descriptions and URLs while titles follow the template', async () => {
     const { wrapper, settings } = render(SeoSettings, 'en')
     const button = wrapper.findAll('button').find((el) => el.text().includes('/pricing'))!
     await button.trigger('click')
-    await wrapper.get('input[placeholder="模型广场 - VSVE"]').setValue('My pricing')
-    expect(settings.seo.pages['/pricing'].title).toBe('My pricing')
-    expect(settings.seo.title).toBe('')
-    expect(wrapper.findAll('aside')[1].text()).toContain('My pricing')
+    const overrides = wrapper.get('#opt-page-overrides')
+    expect(overrides.findAll('input')).toHaveLength(1)
+    expect(overrides.get('input').attributes('inputmode')).toBe('url')
+    await overrides.get('textarea').setValue('My pricing')
+    await overrides.get('input').setValue('https://example.com/prices')
+    await wrapper.get('#opt-template input').setValue('{site} / {page}')
+    expect(settings.seo.pages['/pricing']).toEqual({ description: 'My pricing', canonical: 'https://example.com/prices' })
+    expect(settings.seo.description).toBe('')
+    expect(overrides.get('aside').text()).toContain('My pricing')
+    expect(overrides.get('aside').text()).toContain('VSVE / 模型广场')
+    expect(wrapper.get('aside').text()).toContain('VSVE - Site intro')
+    expect(button.text()).toContain('Custom')
+    await overrides.get('textarea').setValue('')
+    await overrides.get('input').setValue('')
+    expect(button.text()).toContain('Automatic')
+  })
+
+  it('keeps both share title controls and restores the generated title when cleared', async () => {
+    const { wrapper, settings } = render(SocialSettings)
+    const globalTitle = wrapper.get('input[placeholder="VSVE - Site intro"]')
+    await globalTitle.setValue('Default share')
+    await wrapper.findAll('button').find((el) => el.text().includes('/pricing'))!.trigger('click')
+    const pageTitle = wrapper.get('input[placeholder="Default share"]')
+    await pageTitle.setValue('Pricing share')
+    expect(settings.social.title).toBe('Default share')
+    expect(settings.social.pages['/pricing'].title).toBe('Pricing share')
+    expect(wrapper.findAll('aside')[1].text()).toContain('Pricing share')
+    await pageTitle.setValue('')
+    expect(wrapper.findAll('aside')[1].text()).toContain('Default share')
+    await globalTitle.setValue('')
+    expect(wrapper.findAll('aside')[1].text()).toContain('模型广场 - VSVE')
   })
 
   it('edits an opt-in price source and maintains FAQ order, variables, switches and removal', async () => {

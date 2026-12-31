@@ -48,7 +48,7 @@ func TestWebsiteOptimizationFallbackOriginReadOnly(t *testing.T) {
 func TestWebsiteOptimizationAdminRoundTrip(t *testing.T) {
 	h, repo := newStepUpSwitchTestHandler(t, map[string]string{service.SettingKeySiteName: "Original"})
 	cfg := optimization.Default()
-	cfg.SEO.Title = "Custom homepage"
+	cfg.SEO.Description = "Custom homepage"
 	cfg.GEO.LLMS = false
 	cfg.Verification["360-site-verification"] = "code-123"
 	payload := map[string]any{service.SettingKeyWebsiteOptimization: cfg}
@@ -67,4 +67,22 @@ func TestWebsiteOptimizationAdminRoundTrip(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	require.Equal(t, original, repo.values[service.SettingKeyWebsiteOptimization])
 	require.Equal(t, "Renamed", repo.values[service.SettingKeySiteName])
+}
+
+func TestWebsiteOptimizationRetiredTitlesAreNotStored(t *testing.T) {
+	h, repo := newStepUpSwitchTestHandler(t, map[string]string{service.SettingKeySiteName: "Portal"})
+	rec := doUpdateSettings(t, h, map[string]any{
+		service.SettingKeyWebsiteOptimization: json.RawMessage(`{
+			"seo": {"title":"Legacy global","pages":{"/":{"title":"Legacy home"},"/docs":{"title":"Legacy docs","description":"Guide"}}},
+			"social": {"title":"Share site","pages":{"/docs":{"title":"Share docs"}}}
+		}`),
+	}, nil)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	stored := repo.values[service.SettingKeyWebsiteOptimization]
+	require.NotContains(t, stored, "Legacy")
+	require.NotContains(t, rec.Body.String(), "Legacy")
+	cfg := optimization.Parse(stored)
+	require.Equal(t, "Guide", cfg.SEO.Pages["/docs"].Description)
+	require.Equal(t, "Share site", cfg.Social.Title)
+	require.Equal(t, "Share docs", cfg.Social.Pages["/docs"].Title)
 }

@@ -34,8 +34,9 @@ var (
 	// ErrDashboardBackfillDisabled 当配置禁用回填时返回。
 	ErrDashboardBackfillDisabled = errors.New("仪表盘聚合回填已禁用")
 	// ErrDashboardBackfillTooLarge 当回填跨度超过限制时返回。
-	ErrDashboardBackfillTooLarge   = errors.New("回填时间跨度过大")
-	errDashboardAggregationRunning = errors.New("聚合作业正在运行")
+	ErrDashboardBackfillTooLarge     = errors.New("回填时间跨度过大")
+	ErrDashboardBackfillInvalidRange = errors.New("回填时间范围无效")
+	ErrDashboardAggregationRunning   = errors.New("聚合作业正在运行")
 )
 
 // DashboardAggregationRepository 定义仪表盘预聚合仓储接口。
@@ -132,7 +133,7 @@ func (s *DashboardAggregationService) TriggerBackfill(start, end time.Time) erro
 		return ErrDashboardBackfillDisabled
 	}
 	if !end.After(start) {
-		return errors.New("回填时间范围无效")
+		return ErrDashboardBackfillInvalidRange
 	}
 	if s.cfg.BackfillMaxDays > 0 {
 		maxRange := time.Duration(s.cfg.BackfillMaxDays) * 24 * time.Hour
@@ -141,10 +142,15 @@ func (s *DashboardAggregationService) TriggerBackfill(start, end time.Time) erro
 		}
 	}
 
+	// 在返回受理前同步占用执行权，避免后台抢占失败后静默丢弃请求。
+	if !atomic.CompareAndSwapInt32(&s.running, 0, 1) {
+		return ErrDashboardAggregationRunning
+	}
 	go func() {
+		defer atomic.StoreInt32(&s.running, 0)
 		ctx, cancel := context.WithTimeout(context.Background(), defaultDashboardAggregationBackfillTimeout)
 		defer cancel()
-		if err := s.backfillRange(ctx, start, end); err != nil {
+		if err := s.backfillRangeLocked(ctx, start, end); err != nil {
 			logger.LegacyPrintf("service.dashboard_aggregation", "[DashboardAggregation] 回填失败: %v", err)
 		}
 	}()
@@ -154,7 +160,7 @@ func (s *DashboardAggregationService) TriggerBackfill(start, end time.Time) erro
 // TriggerRecomputeRange 触发指定范围的重新计算（异步）。
 // 与 TriggerBackfill 不同：
 // - 不依赖 backfill_enabled（这是内部一致性修复）
-// - 不更新 watermark（避免影响正常增量聚合游标）
+// - 先清除范围内的派生数据，再重建
 func (s *DashboardAggregationService) TriggerRecomputeRange(start, end time.Time) error {
 	if s == nil || s.repo == nil {
 		return errors.New("聚合服务未初始化")
@@ -175,7 +181,7 @@ func (s *DashboardAggregationService) TriggerRecomputeRange(start, end time.Time
 			if err == nil {
 				return
 			}
-			if !errors.Is(err, errDashboardAggregationRunning) {
+			if !errors.Is(err, ErrDashboardAggregationRunning) {
 				logger.LegacyPrintf("service.dashboard_aggregation", "[DashboardAggregation] 重新计算失败: %v", err)
 				return
 			}
@@ -204,7 +210,7 @@ func (s *DashboardAggregationService) recomputeRecentDays() {
 
 func (s *DashboardAggregationService) recomputeRange(ctx context.Context, start, end time.Time) error {
 	if !atomic.CompareAndSwapInt32(&s.running, 0, 1) {
-		return errDashboardAggregationRunning
+		return ErrDashboardAggregationRunning
 	}
 	defer atomic.StoreInt32(&s.running, 0)
 
@@ -309,15 +315,19 @@ func (s *DashboardAggregationService) syncGroupUsageRollups(ctx context.Context,
 
 func (s *DashboardAggregationService) backfillRange(ctx context.Context, start, end time.Time) error {
 	if !atomic.CompareAndSwapInt32(&s.running, 0, 1) {
-		return errDashboardAggregationRunning
+		return ErrDashboardAggregationRunning
 	}
 	defer atomic.StoreInt32(&s.running, 0)
+	return s.backfillRangeLocked(ctx, start, end)
+}
 
+// 调用方持有 running。增量水位和保留期清理仅由周期任务推进。
+func (s *DashboardAggregationService) backfillRangeLocked(ctx context.Context, start, end time.Time) error {
 	jobStart := time.Now().UTC()
 	startUTC := start.UTC()
 	endUTC := end.UTC()
 	if !endUTC.After(startUTC) {
-		return errors.New("回填时间范围无效")
+		return ErrDashboardBackfillInvalidRange
 	}
 
 	cursor := truncateToDayUTC(startUTC)
@@ -332,18 +342,11 @@ func (s *DashboardAggregationService) backfillRange(ctx context.Context, start, 
 		cursor = windowEnd
 	}
 
-	updateErr := s.repo.UpdateAggregationWatermark(ctx, endUTC)
-	if updateErr != nil {
-		logger.LegacyPrintf("service.dashboard_aggregation", "[DashboardAggregation] 更新水位失败: %v", updateErr)
-	}
-	logger.LegacyPrintf("service.dashboard_aggregation", "[DashboardAggregation] 回填聚合完成 (start=%s end=%s duration=%s watermark_updated=%t)",
+	logger.LegacyPrintf("service.dashboard_aggregation", "[DashboardAggregation] 回填聚合完成 (start=%s end=%s duration=%s)",
 		startUTC.Format(time.RFC3339),
 		endUTC.Format(time.RFC3339),
 		time.Since(jobStart).String(),
-		updateErr == nil,
 	)
-
-	s.maybeCleanupRetention(ctx, endUTC)
 	return nil
 }
 

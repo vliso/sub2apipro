@@ -207,6 +207,11 @@ type UsageTokens struct {
 	ImageOutputTokens      int
 }
 
+// contextTokens 使用各网关归一后的输入、缓存创建和读取量，输出不参与区间匹配。
+func (u UsageTokens) contextTokens() int {
+	return u.InputTokens + u.CacheCreationTokens + u.CacheReadTokens
+}
+
 // CostBreakdown 费用明细
 type CostBreakdown struct {
 	InputCost                 float64 // 文本输入费用（不含图片输入，图片输入单独记入 ImageInputCost）
@@ -284,7 +289,7 @@ var ErrModelPricingUnavailable = errors.New("pricing not found")
 //	https://api-docs.deepseek.com/quick_start/pricing
 //
 // 高峰价 = 2× 低谷价；高峰时段 01:00–04:00 与 06:00–10:00 UTC（仅工作日），
-// 北京时间周六/周日全天低谷。时段判定见 deepseekPeakMultiplierAt。
+// 北京时间周末和法定节假日全天低谷。时段判定见 deepseekPeakMultiplierAt。
 const (
 	deepseekFlashOffPeakInputPrice  = 1.5e-7  // $0.15 per MTok (cache miss)
 	deepseekFlashOffPeakOutputPrice = 6.0e-7  // $0.60 per MTok
@@ -304,21 +309,42 @@ func isDeepSeekModel(model string) bool {
 	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(model)), "deepseek-")
 }
 
-// deepseekPeakMultiplierAt 返回指定时刻的 DeepSeek 官方峰谷定价因子。
-// 官方口径（2026-08-23 起生效）：高峰价 = 2× 低谷价；高峰时段为
-// 01:00–04:00 与 06:00–10:00 UTC（半开区间），仅工作日；
-// 周末（北京时间周六/周日）全天低谷。北京时间用固定 +8 偏移（无夏令时）。
+var deepseekBeijing = time.FixedZone("Asia/Shanghai", 8*3600)
+
+// 按《全国年节及纪念日放假办法》第二条的全体公民假日计算。
+// 农历节日与清明按北京时间每年核对。调休补班的周末始终按低谷计费。
+func deepseekStatutoryHoliday(beijing time.Time) bool {
+	year, month, day := beijing.Date()
+	if (month == time.January && day == 1) || (month == time.May && day <= 2) ||
+		(month == time.October && day <= 3) {
+		return true
+	}
+	// 春节（除夕至初三）、清明、端午、中秋。
+	switch year {
+	case 2026:
+		return (month == time.February && day >= 16 && day <= 19) ||
+			(month == time.April && day == 5) || (month == time.June && day == 19) ||
+			(month == time.September && day == 25)
+	case 2027:
+		return (month == time.February && day >= 5 && day <= 8) ||
+			(month == time.April && day == 5) || (month == time.June && day == 9) ||
+			(month == time.September && day == 15)
+	}
+	return false
+}
+
+// deepseekPeakMultiplierAt 按北京时间 09:00–12:00、14:00–18:00 两个半开区间
+// 应用高峰倍率。周末及中国法定节假日全天为低谷。
 func deepseekPeakMultiplierAt(now time.Time) float64 {
-	beijing := now.In(time.FixedZone("Asia/Shanghai", 8*3600))
-	switch beijing.Weekday() {
-	case time.Saturday, time.Sunday:
+	beijing := now.In(deepseekBeijing)
+	hour := beijing.Hour()
+	if !(hour >= 9 && hour < 12 || hour >= 14 && hour < 18) {
 		return 1.0
 	}
-	switch h := now.UTC().Hour(); {
-	case h >= 1 && h < 4, h >= 6 && h < 10:
-		return 2.0
+	if day := beijing.Weekday(); day == time.Saturday || day == time.Sunday || deepseekStatutoryHoliday(beijing) {
+		return 1.0
 	}
-	return 1.0
+	return 2.0
 }
 
 // isDeepSeekProModel 判断模型名是否归入 deepseek-v4-pro 档（含版本化名称，
@@ -798,7 +824,7 @@ func (s *BillingService) initFallbackPricing() {
 	// 其余 deepseek-*（含未知型号）统一按 flash 价兜底（见 getFallbackPricing），
 	// 避免计费中断。
 	// 以下均为官方低谷价；高峰价 = 2× 低谷价（高峰时段 01:00–04:00
-	// 与 06:00–10:00 UTC，仅工作日；北京时间周六/周日全天低谷），见 deepseekPeakMultiplierAt。
+	// 与 06:00–10:00 UTC，周末和中国法定节假日除外），见 deepseekPeakMultiplierAt。
 	s.fallbackPrices["deepseek-v4-pro"] = &ModelPricing{
 		InputPricePerToken:     deepseekProOffPeakInputPrice,  // $0.66 per MTok (cache miss, off-peak)
 		OutputPricePerToken:    deepseekProOffPeakOutputPrice, // $1.98 per MTok
@@ -2055,10 +2081,19 @@ func (s *BillingService) CalculateCostUnified(input CostInput) (*CostBreakdown, 
 		if input.LongContextBillingEnabled != nil {
 			applyLongContextBilling = *input.LongContextBillingEnabled
 		}
-		pricing, err := s.getModelPricingAt(input.Model, input.PricingAt)
+		pricingAt := input.PricingAt
+		if pricingAt.IsZero() {
+			pricingAt = timezone.Now()
+		}
+		pricing, err := s.getModelPricingAt(input.Model, pricingAt)
 		if err != nil {
 			return nil, err
 		}
+		policyModel := input.Model
+		if pricing.aliasTarget != "" {
+			policyModel = pricing.aliasTarget
+		}
+		pricing = applyDeepSeekPeakPricing(policyModel, pricing, pricingAt)
 		breakdown := s.computeTokenBreakdown(pricing, input.Tokens, input.RateMultiplier, input.ServiceTier, applyLongContextBilling && !input.DisableModelLongContextPricing)
 		applyCostBreakdownMultiplier(breakdown, reasoningEffortBillingMultiplier(input.ReasoningEffort, pricing.ReasoningEffortMultipliers))
 		return breakdown, nil
@@ -2101,7 +2136,7 @@ func (s *BillingService) CalculateCostUnified(input CostInput) (*CostBreakdown, 
 
 // calculateTokenCost 按 token 区间计费
 func (s *BillingService) calculateTokenCost(resolved *ResolvedPricing, input CostInput) (*CostBreakdown, error) {
-	totalContext := input.Tokens.InputTokens + input.Tokens.CacheCreationTokens + input.Tokens.CacheReadTokens
+	totalContext := input.Tokens.contextTokens()
 
 	// 分组开关是统一入口；账号 API 开关保留为额外开启能力，但 false 不否决分组配置。
 	contextTierPricingEnabled := resolved.longContextPricingEnabled
@@ -2135,23 +2170,11 @@ func (s *BillingService) calculateTokenCost(resolved *ResolvedPricing, input Cos
 	pricing = s.applyModelSpecificPricingPolicyEx(policyModel, pricing, resolved.Source == PricingSourceLiteLLM, pricingAt)
 
 	// DeepSeek 模型默认价卡按官方峰谷口径调整：高峰时段（01:00–04:00 与
-	// 06:00–10:00 UTC，仅工作日；北京时间周末全天低谷）按 2× 低谷价计费。
+	// 06:00–10:00 UTC，周末和中国法定节假日除外）按 2× 低谷价计费。
 	// 仅作用于默认价卡（Source=LiteLLM，无分组/渠道自定义定价）——分组/渠道
 	// 自定义定价及 override_file 显式覆盖的字段不叠加。先克隆再乘，避免污染共享价卡。
-	if resolved.Source == PricingSourceLiteLLM && isDeepSeekModel(policyModel) {
-		if mult := deepseekPeakMultiplierAt(pricingAt); mult > 1 {
-			cloned := *pricing
-			if !cloned.priceOverrides.input {
-				cloned.InputPricePerToken *= mult
-			}
-			if !cloned.priceOverrides.output {
-				cloned.OutputPricePerToken *= mult
-			}
-			if !cloned.priceOverrides.cacheRead {
-				cloned.CacheReadPricePerToken *= mult
-			}
-			pricing = &cloned
-		}
+	if resolved.Source == PricingSourceLiteLLM {
+		pricing = applyDeepSeekPeakPricing(policyModel, pricing, pricingAt)
 	}
 
 	// 官方长上下文阶梯仅在无区间定价时应用（区间定价已包含上下文分层）。
@@ -2369,15 +2392,14 @@ func (s *BillingService) calculatePerRequestCost(resolved *ResolvedPricing, inpu
 	}
 
 	// Only a missing price falls through to the next tier. Zero means free.
+	// Image/video modes are keyed strictly by SizeTier label and must never fall back
+	// to token-context interval matching (which would misprice e.g. 8K at a 1K tier).
 	var matched *float64
 	if input.SizeTier != "" {
 		matched = requestTierPrice(resolved, input.SizeTier)
 	}
 	if matched == nil {
-		totalContext := input.Tokens.InputTokens + input.Tokens.CacheCreationTokens + input.Tokens.CacheReadTokens
-		if iv := FindMatchingInterval(resolved.RequestTiers, totalContext); iv != nil {
-			matched = iv.PerRequestPrice
-		}
+		matched = requestContextPrice(resolved, input.Tokens.contextTokens())
 	}
 	unitPrice := resolved.DefaultPerRequestPrice
 	if matched != nil {
@@ -2391,6 +2413,48 @@ func (s *BillingService) calculatePerRequestCost(resolved *ResolvedPricing, inpu
 		TotalCost:  totalCost,
 		ActualCost: actualCost,
 	}, nil
+}
+
+func applyDeepSeekPeakPricing(policyModel string, pricing *ModelPricing, pricingAt time.Time) *ModelPricing {
+	if pricing == nil || !isDeepSeekModel(policyModel) {
+		return pricing
+	}
+	mult := deepseekPeakMultiplierAt(pricingAt)
+	if mult <= 1 {
+		return pricing
+	}
+	cloned := *pricing
+	if !cloned.priceOverrides.input {
+		cloned.InputPricePerToken *= mult
+	}
+	if !cloned.priceOverrides.output {
+		cloned.OutputPricePerToken *= mult
+	}
+	if !cloned.priceOverrides.cacheRead {
+		cloned.CacheReadPricePerToken *= mult
+	}
+	return &cloned
+}
+
+// resolvedHasConfiguredImagePrice reports whether a group/channel per_request or image
+// price card explicitly defines a price for sizeTier (or a matching context tier
+// in per_request mode, or an explicit flat/default per-request price). Existing 1K/2K/4K
+// cards without an 8K tier or default price return false so callers fall back to group or
+// system 8K pricing rather than silently billing $0 or mispricing at 1K.
+func resolvedHasConfiguredImagePrice(resolved *ResolvedPricing, sizeTier string, totalContext int) bool {
+	if resolved == nil {
+		return false
+	}
+	if sizeTier != "" && requestTierPrice(resolved, sizeTier) != nil {
+		return true
+	}
+	if requestContextPrice(resolved, totalContext) != nil {
+		return true
+	}
+	if resolved.channelPricing != nil {
+		return resolved.channelPricing.PerRequestPrice != nil
+	}
+	return resolved.DefaultPerRequestPrice > 0
 }
 
 // CalculateCost 计算使用费用

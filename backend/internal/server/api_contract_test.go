@@ -29,14 +29,14 @@ import (
 // Shared expected wire format, independent of the production default constructor.
 const websiteOptimizationContract = `{
 	"seo": {
-		"title": "", "description": "", "canonical": "", "keywords": [], "author": "",
+		"description": "", "canonical": "", "keywords": [], "author": "",
 		"template": "{page} - {site}", "schema": ["WebSite", "Organization", "BreadcrumbList"],
 		"pages": {
-			"/": {"title": "", "description": "", "canonical": ""},
-			"/pricing": {"title": "", "description": "", "canonical": ""},
-			"/quickstart": {"title": "", "description": "", "canonical": ""},
-			"/docs": {"title": "", "description": "", "canonical": ""},
-			"/status": {"title": "", "description": "", "canonical": ""}
+			"/": {"description": "", "canonical": ""},
+			"/pricing": {"description": "", "canonical": ""},
+			"/quickstart": {"description": "", "canonical": ""},
+			"/docs": {"description": "", "canonical": ""},
+			"/status": {"description": "", "canonical": ""}
 		}
 	},
 	"geo": {
@@ -766,6 +766,7 @@ func TestAPIContracts(t *testing.T) {
 					"promo_code_enabled": true,
 					"password_reset_enabled": false,
 						"frontend_url": "",
+						"frontend_url_allowlist": [],
 						"totp_enabled": false,
 						"totp_encryption_key_configured": false,
 						"passkey_enabled": false,
@@ -1151,6 +1152,7 @@ func TestAPIContracts(t *testing.T) {
 					"promo_code_enabled": true,
 					"password_reset_enabled": false,
 					"frontend_url": "",
+					"frontend_url_allowlist": [],
 						"invitation_code_enabled": false,
 						"totp_enabled": false,
 						"totp_encryption_key_configured": false,

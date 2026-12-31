@@ -36,6 +36,8 @@
 
 ## 部署和发布
 
+当前源码版本为 **v0.2.34**。升级时显式选择对应镜像版本，先备份数据库和配置。参阅 [版本切换、迁移和网站优化验收](docs/UPGRADE.md)。
+
 推荐宝塔 Docker 单容器。按 [部署手册](deploy/MANUAL_DEPLOY.md) 配置镜像、管理员和反代。模板 deploy/docker-compose.bt.yml 默认将 /www/wwwroot/sub2apipro 挂到 /data，内置 PostgreSQL 17 和 Redis。升级前验证备份恢复，保留原镜像摘要和配置。多容器和 Linux 二进制所需的外部服务见 [部署方式](deploy/README.md)。
 
 源码版本由 backend/cmd/server/VERSION 决定。使用 bash scripts/package-release.sh 生成平台二进制包、Docker 编排包及源码包。发布前对照 .github/workflows 核实版本标签、目标架构和镜像。开发与历史验收记录见 [文档索引](docs/README.md)。

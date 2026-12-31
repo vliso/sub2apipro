@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/optimization"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/gin-gonic/gin"
 	"golang.org/x/sync/singleflight"
@@ -220,15 +221,12 @@ func (s *FrontendServer) injectSettings(settingsJSON []byte) []byte {
 	escapedJSON := bytes.ReplaceAll(settingsJSON, []byte(NonceHTMLPlaceholder), []byte(`\u005f`+NonceHTMLPlaceholder[1:]))
 	script := []byte(`<script nonce="` + NonceHTMLPlaceholder + `">window.__APP_CONFIG__=` + string(escapedJSON) + `;</script>`)
 
-	// Inject before </head>
-	headClose := []byte("</head>")
-	result := bytes.Replace(s.baseHTML, headClose, append(script, headClose...), 1)
-
-	// Apply custom branding before the browser paints the static defaults.
-	result = injectSiteTitle(result, settingsJSON)
+	// Apply branding before appending the potentially large settings payload.
+	result := injectSiteTitle(s.baseHTML, settingsJSON)
 	result = injectSiteFavicon(result, settingsJSON)
 
-	return result
+	headClose := []byte("</head>")
+	return bytes.Replace(result, headClose, append(script, headClose...), 1)
 }
 
 // injectSiteFavicon replaces the static favicon with a configured, browser-safe image URL.
@@ -287,34 +285,16 @@ func safeImageURL(value string) string {
 	return trimmed
 }
 
-// injectSiteTitle replaces the static <title> in HTML with the configured site name.
-// This ensures the browser tab shows the correct title before JS executes.
+// injectSiteTitle supplies the initial title even for routes without published metadata.
 func injectSiteTitle(html, settingsJSON []byte) []byte {
 	var cfg struct {
 		SiteName     string `json:"site_name"`
 		SiteSubtitle string `json:"site_subtitle"`
 	}
-	if err := json.Unmarshal(settingsJSON, &cfg); err != nil || strings.TrimSpace(cfg.SiteName) == "" {
+	if err := json.Unmarshal(settingsJSON, &cfg); err != nil || (strings.TrimSpace(cfg.SiteName) == "" && strings.TrimSpace(cfg.SiteSubtitle) == "") {
 		return html
 	}
-
-	// Find and replace the existing <title>...</title>
-	titleStart := bytes.Index(html, []byte("<title>"))
-	titleEnd := bytes.Index(html, []byte("</title>"))
-	if titleStart == -1 || titleEnd == -1 || titleEnd <= titleStart {
-		return html
-	}
-
-	title := strings.TrimSpace(cfg.SiteName)
-	if subtitle := strings.TrimSpace(cfg.SiteSubtitle); subtitle != "" {
-		title += " - " + subtitle
-	}
-	newTitle := []byte("<title>" + htmlpkg.EscapeString(title) + "</title>")
-	var buf bytes.Buffer
-	buf.Write(html[:titleStart])
-	buf.Write(newTitle)
-	buf.Write(html[titleEnd+len("</title>"):])
-	return buf.Bytes()
+	return writePageHead(html, optimization.HomeTitle(cfg.SiteName, cfg.SiteSubtitle), "")
 }
 
 // replaceNoncePlaceholder replaces only exact HTML nonce attributes with the per-request CSP nonce.

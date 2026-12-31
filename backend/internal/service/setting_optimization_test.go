@@ -14,6 +14,7 @@ import (
 func TestWebsiteOptimizationPublicBoundary(t *testing.T) {
 	repo := &settingPublicRepoStub{values: map[string]string{
 		SettingKeySiteName:              "Portal",
+		SettingKeySiteSubtitle:          "统一模型服务",
 		SettingKeyFrontendURL:           "https://portal.example",
 		SettingKeyModelPlazaEnabled:     "true",
 		SettingKeyModelPlazaRequireAuth: "true",
@@ -25,13 +26,13 @@ func TestWebsiteOptimizationPublicBoundary(t *testing.T) {
 	require.NoError(t, err)
 	payload := result.(*PublicSettingsInjectionPayload)
 	pages, codes := payload.OptimizationHead()
-	require.Equal(t, "Welcome", pages["/"].Title)
+	require.Equal(t, "Portal - 统一模型服务", pages["/"].Title)
 	require.Equal(t, "https://portal.example/docs", pages["/docs"].Canonical)
 	require.Equal(t, "private-code", codes["test-verification"])
 	require.NotContains(t, pages, "/pricing")
 	raw, err := json.Marshal(payload)
 	require.NoError(t, err)
-	for _, str := range []string{"not for html", "private-code", "private pricing", "website_optimization", "optimization_fallback_origin"} {
+	for _, str := range []string{"Welcome", "not for html", "private-code", "private pricing", "website_optimization", "optimization_fallback_origin"} {
 		require.NotContains(t, string(raw), str)
 	}
 	repo.values[SettingKeyModelPlazaRequireAuth] = "false"

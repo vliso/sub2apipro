@@ -4,7 +4,7 @@
       <header class="px-4 pb-4 pt-5 sm:px-6">
         <div class="flex flex-wrap items-center gap-3">
           <h2 class="text-lg font-semibold">{{ l('网站优化', 'Website optimization') }}</h2>
-          <span v-if="dirty" class="text-xs font-medium text-amber-700 dark:text-amber-400">{{
+          <span v-if="hasDraft" class="text-xs font-medium text-amber-700 dark:text-amber-400">{{
             l('有未保存的修改', 'Unsaved changes')
           }}</span>
         </div>
@@ -21,22 +21,35 @@
           class="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs leading-5 text-gray-600 dark:text-dark-300"
           aria-live="polite"
         >
-          <span v-if="draftOrigin" class="min-w-0 break-all">
-            {{ l('保存后使用的公开域名', 'Public origin after saving') }} · {{ draftOrigin }}
+          <span v-if="draftOrigin" class="min-w-0 break-words [overflow-wrap:anywhere]">
+            {{ l('草稿域名', 'Draft origin') }} · {{ draftOrigin }}
+            {{ l('保存后生效。返回优化概览查看复检结果。', 'Save to apply, then return to Overview to check the published result.') }}
           </span>
           <template v-else>
-            <span>{{ l('网站地图需要规范域名或前端地址。', 'A sitemap requires a canonical domain or frontend URL.') }}</span>
+            <span class="w-full">
+              {{ model.indexing.sitemap && model.indexing.index
+                ? l('网站地图需要完整网址。缺少公开域名时，即使开关已打开，搜索引擎也无法从网站地图发现页面。',
+                  'Sitemap entries need absolute URLs. Without a public domain, crawlers cannot discover pages through the sitemap even when it is enabled.')
+                : l('缺少公开域名，无法自动生成规范网址和结构化数据。',
+                  'A public domain is needed to generate canonical URLs and structured data.') }}
+            </span>
             <button
               v-if="currentOrigin && !model.seo.canonical.trim() && !site.frontend_url?.trim()"
               type="button"
-              class="opt-action min-h-9 max-w-full flex-wrap break-all text-left"
+              class="btn btn-secondary btn-sm min-h-11 max-w-full !whitespace-normal break-all text-left"
               @click="useCurrentOrigin"
             >
               {{ l('使用当前域名', 'Use current origin') }} · {{ currentOrigin }}
             </button>
-            <span>{{ l('请确认这是公开站点地址，保存后生效。', 'Confirm this is the public site address before saving.') }}</span>
+            <span>{{ l('请确认这是对外地址。后台独立部署时，请手动填写公开站点的规范域名。',
+              'Confirm this is the public address. If the admin site is separate, enter the public domain manually.') }}</span>
           </template>
         </div>
+        <p v-if="section === 'verification' && savedOrigin && savedOrigin !== currentOrigin"
+          class="opt-hint [overflow-wrap:anywhere]">
+          {{ l('仅检查当前站点的首页标签，请另行确认公开站点', 'Only the current home page was checked. Verify the public site separately') }}
+          · {{ savedOrigin }}
+        </p>
       </header>
       <div class="px-4 pb-4 lg:hidden">
         <Select
@@ -77,6 +90,7 @@
       :checked="checked"
       :origin="savedOrigin"
       :current-origin="currentOrigin"
+      :has-draft="hasDraft"
       @refresh="refresh"
       @jump="jump"
     />
@@ -90,6 +104,8 @@
       :private-plaza="!site.model_plaza_enabled || !!site.model_plaza_require_auth"
       :backend-only="!!site.backend_mode_enabled"
       :origin="draftOrigin"
+      :has-draft="hasDraft"
+      @jump="jump"
     />
     <SiteVerification v-else v-model="model" :l="l" :output="output" />
   </div>
@@ -120,7 +136,10 @@ const section = defineModel<Section>('section', { required: true })
 const currentOrigin = getOrigin(window.location.origin)
 const savedOrigin = computed(() => publicOrigin(props.saved, props.savedSite))
 const draftOrigin = computed(() => publicOrigin(model.value, props.site))
+const hasDraft = computed(() => props.dirty || (Object.keys(props.site) as (keyof SiteDefaults)[])
+  .some((key) => props.site[key] !== props.savedSite[key]))
 function useCurrentOrigin() {
+  if (!currentOrigin || draftOrigin.value || model.value.seo.canonical.trim()) return
   model.value = { ...model.value, seo: { ...model.value.seo, canonical: currentOrigin } }
 }
 const { locale } = useI18n()
@@ -150,6 +169,8 @@ async function refresh() {
   const current = (active = new AbortController())
   const timeout = setTimeout(() => current.abort(), 12000)
   files.value = filesFor(props.saved, props.savedSite)
+  output.value = {}
+  issues.value = []
   busy.value = true
   checked.value = ''
   try {
@@ -192,7 +213,10 @@ async function jump(target: Section, id: string) {
   const details = el.closest('details')
   if (details) details.open = true
   el.scrollIntoView?.({ block: 'center' })
-  el.querySelector<HTMLElement>('input,textarea,button')?.focus({ preventScroll: true })
+  const control = el.matches('input,textarea,button,[tabindex]') ? el
+    : el.querySelector<HTMLElement>('input:not(:disabled),textarea:not(:disabled)') ??
+      el.querySelector<HTMLElement>('button:not(:disabled),summary')
+  control?.focus({ preventScroll: true })
   if (!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
     el.animate?.([{ opacity: 0.6 }, { opacity: 1 }], { duration: 420 })
 }

@@ -30,6 +30,29 @@ describe('管理员受限密钥配置', () => {
     expect(wrapper.get('[role="alert"]').text()).toBe('加载失败')
   })
 
+  it('Claude 重置次数查询仅授予选定分组的只读权限', async () => {
+    mocks.list.mockResolvedValueOnce({ items: [], permissions: [
+      { id: 'claude.resets.read', scope: 'account', category: 'Claude' },
+      { id: 'accounts.usage.read', scope: 'account', category: '账户' }
+    ] })
+    mocks.create.mockResolvedValue({ key: 'fixture', item: { id: '1' } })
+    const wrapper = mountSettings()
+    await flushPromises()
+    await wrapper.get('[data-test="create"]').trigger('click')
+    await wrapper.get('[data-test="name"]').setValue('Claude 查询')
+    await wrapper.get('[data-test="groups-0"]').setValue(['7'])
+    const read = wrapper.get('input[value="claude.resets.read"]')
+    expect(read.element.closest('label')?.textContent).toContain('查询 Claude 剩余重置次数（不消耗）')
+    await read.setValue(true)
+    await wrapper.get('[data-test="save"]').trigger('click')
+    await flushPromises()
+    const { policy } = mocks.create.mock.calls[0]![0]
+    expect(policy.rules).toEqual([expect.objectContaining({ group_ids: [7], permissions: ['claude.resets.read'] })])
+    expect(policy.full_access).not.toBe(true)
+    expect(policy.global_permissions).toEqual([])
+    wrapper.unmount()
+  })
+
   it('分组模型权限独立勾选并保留所选分组，不隐式授予账户或全站权限', async () => {
     mocks.list.mockResolvedValueOnce({ items: [], permissions: [
       { id: 'accounts.models.write', label: '账户模型', scope: 'account', category: '账户' },

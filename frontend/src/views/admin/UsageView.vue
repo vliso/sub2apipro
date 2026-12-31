@@ -217,6 +217,8 @@ import { useAppStore } from '@/stores/app'; import { adminAPI } from '@/api/admi
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
 import { formatReasoningEffort } from '@/utils/format'
 import { resolveUsageRequestType, requestTypeToLegacyStream } from '@/utils/usageRequestType'
+import { usageExportPages } from '@/utils/usageExport'
+import { createUsageWorkbook } from '@/utils/usageWorkbook'
 import InlineErrorRetry from '@/components/common/InlineErrorRetry.vue'
 import AppLayout from '@/components/layout/AppLayout.vue'; import VsvePageHeader from '@/components/console/VsvePageHeader.vue'; import Pagination from '@/components/common/Pagination.vue'; import Select from '@/components/common/Select.vue'; import DateRangePicker from '@/components/common/DateRangePicker.vue'
 import UsageStatsCards from '@/components/admin/usage/UsageStatsCards.vue'; import UsageFilters from '@/components/admin/usage/UsageFilters.vue'
@@ -640,12 +642,20 @@ const getRequestTypeLabel = (log: AdminUsageLog): string => {
 }
 
 const exportToExcel = async () => {
-  if (exporting.value) return; exporting.value = true; exportProgress.show = true
-  const exportParams = buildUsageListParams(1, 100, true)
-  const c = new AbortController(); exportAbortController = c
+  if (exporting.value) return
+  exporting.value = true
+  Object.assign(exportProgress, { show: true, progress: 0, current: 0, total: 0, estimatedTime: '' })
+  const pageSize = 100
+  const exportParams = buildUsageListParams(1, pageSize, true)
+  const c = new AbortController()
+  exportAbortController = c
+  let workbook: ReturnType<typeof createUsageWorkbook> | undefined
   try {
-    let p = 1; let total = pagination.total; let exportedCount = 0
-    const XLSX = await import('xlsx')
+    const pages = usageExportPages(
+      (page, size) => adminUsageAPI.list({ ...exportParams, page, page_size: size }, { signal: c.signal }),
+      pageSize,
+      c.signal
+    )
     const headers = [
       t('usage.time'), t('admin.usage.user'), t('admin.usage.username'), t('usage.apiKeyFilter'),
       t('admin.usage.account'), t('usage.requestedModel'), t('usage.sentUpstreamModel'), t('usage.upstreamResponseModel'), t('usage.upstreamModelMismatch'), t('usage.requestedReasoningEffort'), t('usage.reasoningEffort'), t('admin.usage.group'),
@@ -660,14 +670,19 @@ const exportToExcel = async () => {
       t('usage.firstToken'), t('usage.duration'),
       t('admin.usage.requestId'), t('admin.usage.upstreamRequestId'), t('usage.userAgent'), t('admin.usage.ipAddress')
     ]
-    const ws = XLSX.utils.aoa_to_sheet([headers])
-    while (true) {
-      const res = await adminUsageAPI.list(
-        { ...exportParams, page: p },
-        { signal: c.signal }
-      )
-      if (c.signal.aborted) break; if (p === 1) { total = res.total; exportProgress.total = total }
-      const rows = (res.items || []).map((log: AdminUsageLog) => [
+    for await (const { total, items } of pages) {
+      if (total === 0) {
+        appStore.showWarning(t('usage.noDataToExport'))
+        return
+      }
+      if (!workbook) {
+        // One worksheet holds at most 1,048,576 rows, including the header.
+        if (total > 1_048_575) throw new Error('Usage export exceeds the Excel row limit')
+        exportProgress.total = total
+        workbook = createUsageWorkbook(c.signal)
+        await workbook.append([headers])
+      }
+      const rows = items.map((log) => [
         log.created_at, log.user?.email || '', log.user?.username?.trim() || '', log.api_key?.name || '', log.account?.name || '', log.model,
         log.upstream_model || log.model, log.upstream_response_model || '', log.upstream_model_mismatch == null ? '' : t(log.upstream_model_mismatch ? 'common.yes' : 'common.no'), formatReasoningEffort(log.reasoning_effort), formatReasoningEffort(log.upstream_reasoning_effort || log.reasoning_effort), log.group?.name || '',
         log.inbound_endpoint || '', log.upstream_endpoint || '', getRequestTypeLabel(log),
@@ -675,27 +690,34 @@ const exportToExcel = async () => {
         log.input_cost ?? 0, log.output_cost ?? 0,
         log.image_input_cost ?? 0, log.image_output_cost ?? 0,
         log.cache_read_cost ?? 0, log.cache_creation_cost ?? 0,
-        log.rate_multiplier?.toPrecision(4) || '1.00', (log.account_rate_multiplier ?? 1).toPrecision(4),
-        log.total_cost?.toFixed(6) || '0.000000', log.actual_cost?.toFixed(6) || '0.000000',
-        ((log.account_stats_cost ?? log.total_cost) * (log.account_rate_multiplier ?? 1)).toFixed(6), log.first_token_ms ?? '', log.duration_ms,
+        log.rate_multiplier ?? 1, log.account_rate_multiplier ?? 1,
+        log.total_cost ?? 0, log.actual_cost ?? 0,
+        (log.account_stats_cost ?? log.total_cost ?? 0) * (log.account_rate_multiplier ?? 1),
+        log.first_token_ms ?? '', log.duration_ms ?? '',
         log.request_id || '', log.upstream_request_id || '', log.user_agent || '', log.ip_address || ''
       ])
-      if (rows.length) {
-        XLSX.utils.sheet_add_aoa(ws, rows, { origin: -1 })
-      }
-      exportedCount += rows.length
-      exportProgress.current = exportedCount
-      exportProgress.progress = total > 0 ? Math.min(100, Math.round(exportedCount / total * 100)) : 0
-      if (exportedCount >= total || res.items.length < 100) break; p++
+      await workbook.append(rows)
+      exportProgress.current += rows.length
+      exportProgress.progress = Math.min(99, Math.floor(exportProgress.current / total * 100))
     }
-    if(!c.signal.aborted) {
-      const wb = XLSX.utils.book_new()
-      XLSX.utils.book_append_sheet(wb, ws, 'Usage')
-      saveAs(new Blob([XLSX.write(wb, { bookType: 'xlsx', type: 'array' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `usage_${exportParams.start_date}_to_${exportParams.end_date}.xlsx`)
-      appStore.showSuccess(t('usage.exportSuccess'))
+    if (!workbook || c.signal.aborted) return
+    const blob = await workbook.finish()
+    if (c.signal.aborted) return
+    saveAs(blob, `usage_${exportParams.start_date}_to_${exportParams.end_date}.xlsx`)
+    exportProgress.progress = 100
+    appStore.showSuccess(t('usage.exportSuccess'))
+  } catch (error) {
+    if (c.signal.aborted) return
+    console.error('Failed to export:', error)
+    appStore.showError(t('usage.exportFailed'))
+  } finally {
+    workbook?.close()
+    if (exportAbortController === c) {
+      exportAbortController = null
+      exporting.value = false
+      exportProgress.show = false
     }
-  } catch (error) { console.error('Failed to export:', error); appStore.showError('Export Failed') }
-  finally { if(exportAbortController === c) { exportAbortController = null; exporting.value = false; exportProgress.show = false } }
+  }
 }
 
 // Column visibility

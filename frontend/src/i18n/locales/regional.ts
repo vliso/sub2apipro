@@ -1,3 +1,18 @@
+import { regionalWelcome } from './regionalWelcome'
+import { regionalPayment } from './regionalPayment'
+import { regionalPortal } from './regionalPortal'
+import { regionalShowcase } from './regionalShowcase'
+import { regionalProfile } from './regionalProfile'
+
+// Key-based translations take priority over generic short phrases.
+export const regionalByKey = {
+  ...regionalPortal,
+  ...regionalProfile,
+  ...regionalPayment,
+  ...regionalShowcase,
+  ...regionalWelcome,
+}
+
 // Exact UI phrases only. Keep English for untranslated messages, including variables and markup.
 const columns = { ja: 0, ko: 1, de: 2, ru: 3, vi: 4 } as const
 const phrases: Record<string, [string, string, string, string, string]> = {
@@ -85,11 +100,19 @@ const phrases: Record<string, [string, string, string, string, string]> = {
   'No data': ['データなし', '데이터 없음', 'Keine Daten', 'Нет данных', 'Không có dữ liệu']
 }
 
-function mapMessages(value: unknown, translate: (text: string) => string): unknown {
-  if (typeof value === 'string') return translate(value)
-  if (Array.isArray(value)) return value.map(item => mapMessages(item, translate))
+function mapMessages(
+  value: unknown,
+  translate: (text: string, key: string) => string,
+  path = ''
+): unknown {
+  if (typeof value === 'string') return translate(value, path)
+  if (Array.isArray(value)) {
+    return value.map((item, index) => mapMessages(item, translate, `${path}.${index}`))
+  }
   if (value && typeof value === 'object') {
-    return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, mapMessages(child, translate)]))
+    return Object.fromEntries(Object.entries(value).map(([key, child]) => [
+      key, mapMessages(child, translate, path ? `${path}.${key}` : key)
+    ]))
   }
   return value
 }
@@ -98,8 +121,11 @@ export async function localizedMessages(code: keyof typeof columns | 'zh-Hant') 
   if (code === 'zh-Hant') {
     const [{ Converter }, { default: zh }] = await Promise.all([import('opencc-js/cn2t'), import('./zh')])
     const convert = Converter({ from: 'cn', to: 'tw' })
-    return mapMessages(zh, convert) as Record<string, unknown>
+    return mapMessages(zh, text => convert(text)) as Record<string, unknown>
   }
   const { default: en } = await import('./en')
-  return mapMessages(en, text => phrases[text]?.[columns[code]] ?? text) as Record<string, unknown>
+  const column = columns[code]
+  return mapMessages(en, (text, path) =>
+    regionalByKey[path]?.[column] ?? phrases[text]?.[column] ?? text
+  ) as Record<string, unknown>
 }

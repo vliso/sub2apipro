@@ -1,6 +1,7 @@
 export default {
   portal: {
     nav: {
+      languageError: '切换语言失败，请重试。',
       home: '首页',
       console: '控制台',
       models: '模型',
@@ -20,6 +21,9 @@ export default {
       notifications: '系统通知',
     },
     hero: {
+      titleStart: '一个密钥，',
+      titleMiddle: '直连全球',
+      titleEnd: '主流大模型',
       badge: '统一 AI 模型 API 网关',
       title: '一个密钥，直连全球主流大模型',
       subtitle:

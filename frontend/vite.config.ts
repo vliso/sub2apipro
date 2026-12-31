@@ -38,8 +38,8 @@ function injectBranding(
   path: string
 ): string {
   let brandedHtml = html
-  const title = config.optimization_pages?.[path]?.title?.trim() ||
-    [config.site_name?.trim() || 'VSVE', config.site_subtitle?.trim()].filter(Boolean).join(' - ')
+  const home = [config.site_name?.trim() || 'VSVE', config.site_subtitle?.trim()].filter(Boolean).join(' - ')
+  const title = path === '/' || path === '/home' ? home : config.optimization_pages?.[path]?.title?.trim() || home
   brandedHtml = brandedHtml.replace(/<title>[^<]*<\/title>/i, () => `<title>${escapeHtml(title)}</title>`)
 
   const faviconCandidate = config.site_favicon?.trim() || config.site_logo?.trim()
@@ -93,6 +93,9 @@ export default defineConfig(({ mode }) => {
   const devPort = Number(env.VITE_DEV_PORT || 3000)
 
   return {
+    // The worker is discovered only on export. Pre-bundle its dependency so
+    // the first export after a cold dev start is not interrupted by a reload.
+    optimizeDeps: { include: ['write-excel-file/universal-single-thread'] },
     plugins: [
       vue(),
       checker({
@@ -130,7 +133,7 @@ export default defineConfig(({ mode }) => {
             }
 
             // UI 工具库（较大，单独分离）
-            if (id.includes('/@vueuse/') || id.includes('/xlsx/')) {
+            if (id.includes('/@vueuse/')) {
               return 'vendor-ui'
             }
 

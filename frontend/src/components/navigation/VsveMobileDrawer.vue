@@ -93,7 +93,7 @@
               <span class="text-xs font-medium text-gray-500 dark:text-dark-400">
                 {{ t('portal.nav.languageLabel') }}
               </span>
-              <LocaleSwitcher />
+              <LocaleSwitcher placement="top" />
             </div>
 
             <!-- Primary Full-Width Pill CTA -->

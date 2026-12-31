@@ -40,6 +40,7 @@ const routes: RouteRecordRaw[] = [
   },
   {
     path: '/home',
+    alias: '/index.html',
     redirect: (to) => ({ path: '/', query: to.query, hash: to.hash })
   },
   {

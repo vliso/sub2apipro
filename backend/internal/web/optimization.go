@@ -46,6 +46,38 @@ func spaStatus(path string) int {
 	return http.StatusNotFound
 }
 
+// Keep the title and metadata together, ahead of inline icons and app settings.
+// A private route gets the already escaped title from the shared template.
+func writePageHead(base []byte, title, tags string) []byte {
+	before, rest, found := bytes.Cut(base, []byte("<title>"))
+	rawTitle, after, closed := bytes.Cut(rest, []byte("</title>"))
+	if !found || !closed {
+		if tags == "" {
+			return base
+		}
+		return bytes.Replace(base, []byte("</head>"), []byte(tags+"</head>"), 1)
+	}
+	if title != "" {
+		rawTitle = []byte(html.EscapeString(title))
+	}
+	// Older builds place the icon before the title. A data URL can be hundreds
+	// of kilobytes, so keep it behind the metadata even with that template.
+	pos := len(before)
+	if icon := bytes.Index(before, []byte(`<link rel="icon"`)); icon >= 0 {
+		pos = icon
+	}
+	var out bytes.Buffer
+	out.Grow(len(base) + len(rawTitle) + len(tags))
+	out.Write(before[:pos])
+	out.WriteString("<title>")
+	out.Write(rawTitle)
+	out.WriteString("</title>")
+	out.WriteString(tags)
+	out.Write(before[pos:])
+	out.Write(after)
+	return out.Bytes()
+}
+
 func renderHead(base []byte, page optimization.PublishedPage, codes map[string]string) []byte {
 	var head strings.Builder
 	escape := html.EscapeString
@@ -53,24 +85,14 @@ func renderHead(base []byte, page optimization.PublishedPage, codes map[string]s
 		if value == "" {
 			return
 		}
-		head.WriteString(`<meta data-optimization ` + attr + `="` + escape(name) + `" content="` + escape(value) + `">`)
-	}
-	if page.Title != "" {
-		start := bytes.Index(base, []byte("<title>"))
-		end := bytes.Index(base, []byte("</title>"))
-		if start >= 0 && end > start {
-			result := make([]byte, 0, len(base)+len(page.Title))
-			result = append(result, base[:start+7]...)
-			result = append(result, escape(page.Title)...)
-			base = append(result, base[end:]...)
-		}
+		head.WriteString(`<meta ` + attr + `="` + escape(name) + `" content="` + escape(value) + `" data-optimization>`)
 	}
 	meta("name", "robots", page.Robots)
 	meta("name", "description", page.Description)
 	meta("name", "keywords", page.Keywords)
 	meta("name", "author", page.Author)
 	if page.Canonical != "" {
-		head.WriteString(`<link data-optimization rel="canonical" href="` + escape(page.Canonical) + `">`)
+		head.WriteString(`<link rel="canonical" href="` + escape(page.Canonical) + `" data-optimization>`)
 	}
 	if page.OG {
 		meta("property", "og:type", "website")
@@ -87,15 +109,15 @@ func renderHead(base []byte, page optimization.PublishedPage, codes map[string]s
 	}
 	for _, name := range slices.Sorted(maps.Keys(codes)) {
 		if optimization.ValidVerification(name, codes[name]) {
-			head.WriteString(`<meta data-optimization-verification name="` + escape(name) + `" content="` + escape(codes[name]) + `">`)
+			head.WriteString(`<meta name="` + escape(name) + `" content="` + escape(codes[name]) + `" data-optimization-verification>`)
 		}
 	}
 	for _, node := range page.Schema {
 		if raw, err := json.Marshal(node); err == nil {
-			head.WriteString(`<script data-optimization type="application/ld+json" nonce="` + NonceHTMLPlaceholder + `">` + string(raw) + `</script>`)
+			head.WriteString(`<script type="application/ld+json" nonce="` + NonceHTMLPlaceholder + `" data-optimization>` + string(raw) + `</script>`)
 		}
 	}
-	return bytes.Replace(base, []byte("</head>"), []byte(head.String()+"</head>"), 1)
+	return writePageHead(base, page.Title, head.String())
 }
 
 func renderRoute(entry *CachedHTML, r *http.Request) ([]byte, int) {

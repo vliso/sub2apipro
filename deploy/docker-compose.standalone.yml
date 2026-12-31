@@ -12,7 +12,7 @@
 
 services:
   sub2apipro:
-    image: ${IMAGE_REPO:-ghcr.io/vliso/sub2apipro}:${IMAGE_TAG:-2.1.0}
+    image: ${IMAGE_REPO:-ghcr.io/vliso/sub2apipro}:${IMAGE_TAG:-0.2.34}
     pull_policy: always
     container_name: sub2apipro
     restart: unless-stopped

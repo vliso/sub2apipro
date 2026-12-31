@@ -9,6 +9,20 @@ registries=("ghcr.io/${owner}/${image_name}")
 if [[ ${SIMPLE_RELEASE:-false} != true && ${DOCKERHUB_USERNAME:-skip} != skip ]]; then
   registries+=("${DOCKERHUB_USERNAME}/${image_name}")
 fi
+# Publish mutable aliases only once the release and its assets have succeeded.
+if [[ ${1:-build} == promote ]]; then
+  if [[ ${DRY_RUN:-false} == true || $RELEASE_VERSION == *-* ]]; then exit 0; fi
+  major=${RELEASE_VERSION%%.*}
+  minor=${RELEASE_VERSION#*.}; minor=${minor%%.*}
+  for registry in "${registries[@]}"; do
+    tags=(--tag "$registry:latest")
+    if [[ ${SIMPLE_RELEASE:-false} != true ]]; then
+      tags+=(--tag "$registry:$major.$minor" --tag "$registry:$major")
+    fi
+    docker buildx imagetools create --prefer-index=false "${tags[@]}" "$registry:$RELEASE_VERSION"
+  done
+  exit 0
+fi
 arches=(amd64 arm64)
 if [[ ${SIMPLE_RELEASE:-false} == true ]]; then arches=(amd64); fi
 for arch in "${arches[@]}"; do
@@ -20,7 +34,7 @@ for arch in "${arches[@]}"; do
   for registry in "${registries[@]}"; do
     args+=(--tag "$registry:$RELEASE_VERSION-$arch")
     if [[ ${SIMPLE_RELEASE:-false} == true ]]; then
-      args+=(--tag "$registry:$RELEASE_VERSION" --tag "$registry:latest")
+      args+=(--tag "$registry:$RELEASE_VERSION")
     fi
   done
   if [[ ${DRY_RUN:-false} == true ]]; then
@@ -31,12 +45,9 @@ for arch in "${arches[@]}"; do
   docker buildx build "${args[@]}" ".release-context/$arch"
 done
 if [[ ${DRY_RUN:-false} != true && ${SIMPLE_RELEASE:-false} != true ]]; then
-  major=${RELEASE_VERSION%%.*}
-  minor=${RELEASE_VERSION#*.}; minor=${minor%%.*}
   for registry in "${registries[@]}"; do
     docker buildx imagetools create \
-      --tag "$registry:$RELEASE_VERSION" --tag "$registry:latest" \
-      --tag "$registry:$major.$minor" --tag "$registry:$major" \
+      --tag "$registry:$RELEASE_VERSION" \
       "$registry:$RELEASE_VERSION-amd64" "$registry:$RELEASE_VERSION-arm64"
   done
 fi

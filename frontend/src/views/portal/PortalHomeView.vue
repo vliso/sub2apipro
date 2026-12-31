@@ -582,17 +582,16 @@ import { useAuthModal } from '@/composables/useAuthModal'
 import { useAppStore, useAuthStore } from '@/stores'
 
 const router = useRouter()
-const { t, locale } = useI18n()
+const { t } = useI18n()
 const appStore = useAppStore()
 const authStore = useAuthStore()
 const { openAuthModal } = useAuthModal()
 
-const heroTitleSegments = computed<string[]>(() => {
-  if (String(locale.value || '').toLowerCase().startsWith('zh')) {
-    return ['一个密钥，', '直连全球', '主流大模型']
-  }
-  return ['One API Key', 'for Every', 'Frontier Model']
-})
+const heroTitleSegments = computed(() => [
+  t('portal.hero.titleStart'),
+  t('portal.hero.titleMiddle'),
+  t('portal.hero.titleEnd'),
+])
 
 const heroSubtitleHighlights = [
   'OpenAI',

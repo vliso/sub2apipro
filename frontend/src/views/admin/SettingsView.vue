@@ -50,7 +50,7 @@
           v-model="optimization"
           v-model:section="optimizationSection"
           :saved="publishedOptimization"
-          :site="siteDefaults(form)"
+          :site="draftSite"
           :saved-site="publishedSite"
           :dirty="optimizationDirty"
         />
@@ -1699,6 +1699,36 @@
                 <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
                   {{ t("admin.settings.registration.frontendUrlHint") }}
                 </p>
+                <div class="mt-4">
+                  <label
+                    for="frontend-url-allowlist"
+                    class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
+                  >
+                    {{ t("admin.settings.registration.frontendUrlAllowlist") }}
+                  </label>
+                  <textarea
+                    id="frontend-url-allowlist"
+                    v-model="frontendUrlAllowlistInput"
+                    :aria-invalid="!!frontendUrlAllowlistError"
+                    aria-describedby="frontend-url-allowlist-hint"
+                    spellcheck="false"
+                    autocapitalize="off"
+                    @input="frontendUrlAllowlistError = ''"
+                    rows="3"
+                    class="input font-mono text-sm"
+                    data-testid="frontend-url-allowlist-input"
+                    :placeholder="
+                      t(
+                        'admin.settings.registration.frontendUrlAllowlistPlaceholder',
+                      )
+                    "
+                  />
+                  <p id="frontend-url-allowlist-hint" class="mt-1.5 text-xs"
+                    :class="frontendUrlAllowlistError ? 'text-red-600 dark:text-red-400' : 'text-gray-500 dark:text-gray-400'"
+                  >
+                    {{ frontendUrlAllowlistError || t("admin.settings.registration.frontendUrlAllowlistHint") }}
+                  </p>
+                </div>
               </div>
 
               <!-- TOTP 2FA -->
@@ -6752,35 +6782,41 @@
 	              <div class="grid grid-cols-1 gap-6 md:grid-cols-2">
                 <div>
                   <label
+                    for="settings-site-name"
                     class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
                   >
                     {{ t("admin.settings.site.siteName") }}
                   </label>
                   <input
+                    id="settings-site-name"
                     v-model="form.site_name"
+                    aria-describedby="settings-site-name-hint"
                     type="text"
                     class="input"
                     :placeholder="t('admin.settings.site.siteNamePlaceholder')"
                   />
-                  <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                  <p id="settings-site-name-hint" class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
                     {{ t("admin.settings.site.siteNameHint") }}
                   </p>
                 </div>
                 <div>
                   <label
+                    for="settings-site-subtitle"
                     class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300"
                   >
                     {{ t("admin.settings.site.siteSubtitle") }}
                   </label>
                   <input
+                    id="settings-site-subtitle"
                     v-model="form.site_subtitle"
+                    aria-describedby="settings-site-subtitle-hint"
                     type="text"
                     class="input"
                     :placeholder="
                       t('admin.settings.site.siteSubtitlePlaceholder')
                     "
                   />
-                  <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                  <p id="settings-site-subtitle-hint" class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
                     {{ t("admin.settings.site.siteSubtitleHint") }}
                   </p>
                 </div>
@@ -9612,6 +9648,7 @@ import { syncSiteChangesSummary } from "@/composables/useSiteChangesState";
 import { extractApiErrorMessage, extractI18nErrorMessage } from "@/utils/apiError";
 import { formatBalanceRechargeMultiplier } from "@/utils/rechargeBonus";
 import { useAppStore } from "@/stores";
+import { notifyPublicSettingsSaved } from "@/utils/publicSettingsSync";
 import { useAdminSettingsStore } from "@/stores/adminSettings";
 import {
   isRegistrationEmailSuffixDomainValid,
@@ -9657,11 +9694,17 @@ const publishedOptimization = ref(normalize());
 const publishedSite = ref<SiteDefaults>({site_name:"",site_subtitle:"",api_base_url:"",frontend_url:""});
 const optimizationWarning = ref("");
 const publishedJSON = computed(() => JSON.stringify(publishedOptimization.value));
-const optimizationDirty = computed(() => JSON.stringify(optimization.value) !== publishedJSON.value);
-function rememberOptimization(value?: Optimization) {
+const optimizationConfigDirty = computed(() => JSON.stringify(optimization.value) !== publishedJSON.value);
+const draftSite = computed(() => siteDefaults(form));
+// General settings affect the preview, but have their own fields in the save request.
+const optimizationDirty = computed(() =>
+  optimizationConfigDirty.value ||
+  (!loading.value && !loadFailed.value && JSON.stringify(draftSite.value) !== JSON.stringify(publishedSite.value))
+);
+function rememberOptimization(value?: Optimization, site = draftSite.value) {
   publishedOptimization.value = normalize(value);
   optimization.value = normalize(value);
-  publishedSite.value = siteDefaults(form);
+  publishedSite.value = site;
 }
 function confirmOptimization() {
   optimizationWarning.value = "";
@@ -9795,6 +9838,8 @@ const registrationEmailSuffixWhitelistTags = ref<string[]>([]);
 const registrationEmailSuffixWhitelistDraft = ref("");
 const forwardedClientIpHeaderDraft = ref("");
 const tablePageSizeOptionsInput = ref("10, 20, 50, 100");
+const frontendUrlAllowlistInput = ref("");
+const frontendUrlAllowlistError = ref("");
 
 // Admin API Key 状态
 const adminApiKeyLoading = ref(true);
@@ -10527,6 +10572,7 @@ const form = reactive<SettingsForm>({
     description: string;
   }>,
   frontend_url: "",
+  frontend_url_allowlist: [],
   smtp_host: "",
   smtp_port: 587,
   smtp_username: "",
@@ -11451,6 +11497,41 @@ function handleForwardedClientIpHeaderPaste(event: ClipboardEvent) {
   }
 }
 
+function formatFrontendUrlAllowlist(urls: string[] | null | undefined): string {
+  if (!Array.isArray(urls)) {
+    return "";
+  }
+  return urls
+    .map((entry) => String(entry || "").trim())
+    .filter((entry) => entry.length > 0)
+    .join("\n");
+}
+
+// Match config.ValidateFrontendBaseURL, including ports that the URL parser normalizes.
+function parseFrontendUrlAllowlist(raw: string) {
+  const urls = new Set<string>();
+  for (const [index, line] of raw.split(/\r?\n/).entries()) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const authority = /^https?:\/\/([^/]+)/i.exec(trimmed)?.[1];
+    if (
+      !authority ||
+      /[?#\s\\]/.test(trimmed) ||
+      /[^\x21-\x7e]|[@*%]|:$|:0\d*$/.test(authority) ||
+      /%(?![0-9a-f]{2})/i.test(trimmed)
+    ) {
+      return { invalidLine: index + 1 };
+    }
+    try {
+      new URL(trimmed);
+    } catch {
+      return { invalidLine: index + 1 };
+    }
+    urls.add(trimmed.replace(/\/+$/, ""));
+  }
+  return { urls: Array.from(urls) };
+}
+
 // Quota notify email helpers
 const addQuotaNotifyEmail = () => {
   if (!form.account_quota_notify_emails) {
@@ -11820,11 +11901,11 @@ async function loadSettings() {
       settings.payment_load_balance_strategy || "round-robin";
     // Only assign non-null values from backend (null means unconfigured, keep defaults)
     for (const [key, value] of Object.entries(settings)) {
+      if (key === "website_optimization") continue;
       if (value !== null && value !== undefined) {
         (form as Record<string, unknown>)[key] = value;
       }
     }
-    rememberOptimization(settings.website_optimization);
     // For this optional override, null explicitly selects per-account rates.
     if (settings.openai_oauth_scheduling_rate_multiplier === null) {
       form.openai_oauth_scheduling_rate_multiplier = null;
@@ -11896,6 +11977,12 @@ async function loadSettings() {
       settings.forwarded_client_ip_headers,
     );
     forwardedClientIpHeaderDraft.value = "";
+    form.frontend_url_allowlist = Array.isArray(settings.frontend_url_allowlist)
+      ? [...settings.frontend_url_allowlist]
+      : [];
+    frontendUrlAllowlistInput.value = formatFrontendUrlAllowlist(
+      form.frontend_url_allowlist,
+    );
     tablePageSizeOptionsInput.value = formatTablePageSizeOptions(
       Array.isArray(settings.table_page_size_options)
         ? settings.table_page_size_options
@@ -11990,6 +12077,7 @@ async function loadSettings() {
       openaiFastPolicyLoaded.value = true;
     }
 
+    rememberOptimization(settings.website_optimization);
     rememberSecuritySwitches();
   } catch (error: unknown) {
     loadFailed.value = true;
@@ -12091,7 +12179,7 @@ async function saveSettings(confirmed: boolean | Event = false) {
   if (saving.value || loading.value || loadFailed.value) {
     return;
   }
-  if (optimizationDirty.value) {
+  if (optimizationConfigDirty.value) {
     const problem = validateConfig(optimization.value, localText);
     if (problem) {
       activeTab.value = "optimization";
@@ -12240,6 +12328,19 @@ async function saveSettings(confirmed: boolean | Event = false) {
     // Optional URL fields: auto-clear invalid values so they don't cause backend 400 errors
     if (!isValidHttpUrl(form.frontend_url)) form.frontend_url = "";
     if (!isValidHttpUrl(form.doc_url)) form.doc_url = "";
+    const submittedAllowlist = frontendUrlAllowlistInput.value;
+    const allowlistChanged = submittedAllowlist !== formatFrontendUrlAllowlist(form.frontend_url_allowlist);
+    const allowlist = allowlistChanged ? parseFrontendUrlAllowlist(submittedAllowlist) : undefined;
+    if (allowlist?.invalidLine && form.email_verify_enabled && form.password_reset_enabled) {
+      frontendUrlAllowlistError.value = t("admin.settings.registration.frontendUrlAllowlistInvalid", {
+        line: allowlist.invalidLine,
+      });
+      appStore.showError(frontendUrlAllowlistError.value);
+      activeTab.value = "security";
+      await nextTick();
+      document.getElementById("frontend-url-allowlist")?.focus();
+      return;
+    }
     syncWeChatConnectMode();
     const wechatStoredMode = deriveWeChatConnectStoredMode(
       form.wechat_connect_open_enabled,
@@ -12269,7 +12370,7 @@ async function saveSettings(confirmed: boolean | Event = false) {
     }
 
     const payload: UpdateSettingsRequest = {
-      ...(optimizationDirty.value ? { website_optimization: normalize(optimization.value) } : {}),
+      ...(optimizationConfigDirty.value ? { website_optimization: normalize(optimization.value) } : {}),
       registration_enabled: form.registration_enabled,
       email_verify_enabled: form.email_verify_enabled,
       registration_email_suffix_whitelist:
@@ -12341,6 +12442,7 @@ async function saveSettings(confirmed: boolean | Event = false) {
       custom_menu_items: form.custom_menu_items,
       custom_endpoints: form.custom_endpoints,
       frontend_url: form.frontend_url,
+      ...(allowlist?.urls ? { frontend_url_allowlist: allowlist.urls } : {}),
       smtp_host: form.smtp_host,
       smtp_port: form.smtp_port,
       smtp_username: form.smtp_username,
@@ -12671,11 +12773,14 @@ async function saveSettings(confirmed: boolean | Event = false) {
       }
     }
 
+    const submittedSite = draftSite.value;
     const updated = await settingsStepUp.run(() =>
       adminAPI.settings.updateSettings(payload),
     );
+    const savedSite = siteDefaults({ ...submittedSite, ...updated });
     for (const [key, value] of Object.entries(updated)) {
-      if (key === "openai_fast_policy_settings") continue;
+      if (key === "openai_fast_policy_settings" || key === "website_optimization") continue;
+      if (key in submittedSite && draftSite.value[key as keyof SiteDefaults] !== submittedSite[key as keyof SiteDefaults]) continue;
       if (value !== null && value !== undefined) {
         (form as Record<string, unknown>)[key] = value;
       }
@@ -12683,10 +12788,10 @@ async function saveSettings(confirmed: boolean | Event = false) {
     // Retain edits made while the settings request was in flight.
     const saved = updated.website_optimization ?? payload.website_optimization ?? publishedOptimization.value;
     if (JSON.stringify(optimization.value) === JSON.stringify(payload.website_optimization ?? publishedOptimization.value)) {
-      rememberOptimization(saved);
+      rememberOptimization(saved, savedSite);
     } else {
       publishedOptimization.value = normalize(saved);
-      publishedSite.value = siteDefaults(form);
+      publishedSite.value = savedSite;
     }
     rememberSecuritySwitches();
     if (updated.openai_oauth_scheduling_rate_multiplier === null) {
@@ -12705,6 +12810,11 @@ async function saveSettings(confirmed: boolean | Event = false) {
       updated.forwarded_client_ip_headers,
     );
     forwardedClientIpHeaderDraft.value = "";
+    form.frontend_url_allowlist = updated.frontend_url_allowlist ?? allowlist?.urls ?? form.frontend_url_allowlist;
+    if (frontendUrlAllowlistInput.value === submittedAllowlist) {
+      frontendUrlAllowlistInput.value = formatFrontendUrlAllowlist(form.frontend_url_allowlist);
+      frontendUrlAllowlistError.value = "";
+    }
     tablePageSizeOptionsInput.value = formatTablePageSizeOptions(
       Array.isArray(updated.table_page_size_options)
         ? updated.table_page_size_options
@@ -12768,6 +12878,7 @@ async function saveSettings(confirmed: boolean | Event = false) {
     // Refresh cached settings so sidebar/header/currency update immediately
     clearUserDisplayCurrencyOverride();
     syncServerSiteCurrency(form.site_currency, form.site_currency_rate);
+    notifyPublicSettingsSaved();
     const refreshed = await appStore.fetchPublicSettings("after-save");
     await adminSettingsStore.fetch(true);
     if (refreshed === null) {

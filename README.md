@@ -36,9 +36,11 @@
 
 ## Deployment and releases
 
+The source version is **v0.2.34**. Back up the database and configuration and explicitly select the matching image tag. See the [upgrade and site verification guide](docs/UPGRADE.md) (Chinese).
+
 Use the [deployment guide](deploy/MANUAL_DEPLOY.md) with deploy/docker-compose.bt.yml for Baota. The default container includes PostgreSQL 17 and Redis and mounts /www/wwwroot/sub2apipro at /data. Keep a tested backup and record the running image digest before upgrading. Standard Compose and native binaries use separate services.
 
-The source version comes from backend/cmd/server/VERSION. Run bash scripts/package-release.sh to package binaries, Compose templates and sources. Match release tags to the source version and check .github/workflows for current build targets. See the [documentation index](docs/README.md) for development guides and historical reviews.
+The source version comes from backend/cmd/server/VERSION. Run bash scripts/package-release.sh to package binaries, Compose templates and sources. Match release tags to the source version and check .github/workflows for current build targets. See the [documentation index](docs/README.md) for development and release guides.
 
 ## Documentation Index
 

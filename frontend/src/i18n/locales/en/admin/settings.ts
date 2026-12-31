@@ -226,6 +226,10 @@ export default {
         frontendUrl: 'Frontend URL',
         frontendUrlPlaceholder: 'https://example.com',
         frontendUrlHint: 'Used to generate password reset links in emails. Example: https://example.com',
+        frontendUrlAllowlist: 'Additional Frontend URLs (Allowlist)',
+        frontendUrlAllowlistPlaceholder: 'https://mirror.example.com\nhttps://alt.example.com',
+        frontendUrlAllowlistHint: 'Optional, one http(s) URL per line. When a password reset request Origin matches an allowlisted entry, that configured URL is used instead of the default Frontend URL.',
+        frontendUrlAllowlistInvalid: 'Invalid frontend URL on line {line}. Enter a full HTTP or HTTPS URL with a valid host and port, without credentials, a query or a fragment.',
         totp: 'Two-Factor Authentication (2FA)',
         totpHint: 'Allow users to use authenticator apps like Google Authenticator',
         totpKeyNotConfigured:
@@ -729,7 +733,7 @@ export default {
           'Disables user registration, public site, and self-service features. Only admin can log in and manage the platform.',
         siteName: 'Site Name',
         siteNamePlaceholder: 'VSVE',
-        siteNameHint: 'Displayed in navbar, emails, and page titles',
+        siteNameHint: 'Shown in the navigation bar, in emails and at the start of the home page title.',
         defaultThemeMode: 'Default Theme Mode',
         defaultThemeModeHint: 'Initial theme for first-time visitors (users can still switch manually)',
         themeLight: 'Light (Default)',
@@ -752,7 +756,7 @@ export default {
         siteFaviconHint: 'Browser tab .ico or square PNG URL (defaults to /favicon.ico)',
         siteSubtitle: 'Site Subtitle',
         siteSubtitlePlaceholder: 'Unified AI Model API Gateway',
-        siteSubtitleHint: 'Shown on sign-in, registration and in the footer. The default home title adds this after the site name. Leave blank to use the site name alone.',
+        siteSubtitleHint: 'Shown on sign-in, registration and in the footer. The home page title uses “Site Name - Site Subtitle”. Leave blank to show only the site name.',
         apiBaseUrl: 'API Base URL',
         apiBaseUrlPlaceholder: 'https://api.example.com',
         apiBaseUrlHint:

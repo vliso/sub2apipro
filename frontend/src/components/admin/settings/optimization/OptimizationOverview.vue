@@ -2,20 +2,22 @@
   <div class="space-y-6">
     <section class="card">
       <header class="opt-head flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2>{{ l('配置检查', 'Configuration checks') }}</h2>
+        <div class="min-w-0 flex-1 basis-64 [overflow-wrap:anywhere]">
+          <h2>{{ l('实际生效检查', 'Publication checks') }}</h2>
           <p>
-            {{
-              l(
-                '匿名读取本站首页和公开文件，检查已保存的配置。',
-                'Checks saved settings using anonymous requests to this site.'
-              )
-            }}
+            {{ l('匿名读取公开页面的原始 HTML 和公开文件，与已保存的设置核对。',
+              'Compares anonymous HTML and public files with saved settings.') }}
+            <span v-if="hasDraft">{{ l('本次检查不使用未保存的草稿。', 'Unsaved edits are excluded.') }}</span>
+          </p>
+          <p v-if="differentOrigin">
+            {{ l('仅检查当前站点', 'Checked on this site only') }} · {{ currentOrigin }}<br />
+            {{ l('公开域名尚未验证，请单独访问', 'Public origin unverified. Open it separately') }}
+            <a :href="origin + '/'" class="underline underline-offset-2" target="_blank" rel="noopener noreferrer">{{ origin }}</a>
           </p>
         </div>
         <button
           type="button"
-          class="btn btn-secondary !px-3 !py-2 !text-xs"
+          class="btn btn-secondary min-h-11 !px-3 !py-2 !text-xs"
           :disabled="busy"
           @click="$emit('refresh')"
         >
@@ -41,23 +43,28 @@
                 :class="row.status === 'error' ? 'text-red-500' : 'text-amber-500'"
                 class="mt-0.5 shrink-0"
               />
-              <div class="min-w-0 break-words">
+              <div class="min-w-0 [overflow-wrap:anywhere]">
                 <h3 class="font-medium">{{ row.label }}</h3>
                 <p class="opt-hint">{{ row.detail }}</p>
               </div>
             </div>
-            <button type="button" class="opt-action" @click="$emit('jump', row.section, row.targetId ?? row.id)">
-              {{ l('去设置', 'Edit') }} <Icon name="arrowRight" size="xs" />
+            <button type="button" class="opt-action min-h-11" @click="$emit('jump', row.section, row.targetId ?? row.id)">
+              {{ row.id === 'opt-home-title' ? l('查看规则', 'View rule') : l('去设置', 'Edit') }}
+              <Icon name="arrowRight" size="xs" />
             </button>
           </div>
           <div
-            v-if="!problems.length"
+            v-if="!problems.length && passed.length"
             class="flex items-center gap-2 border-b border-gray-100 py-4 dark:border-dark-700"
           >
             <Icon name="checkCircle" size="sm" class="text-emerald-600" />{{
-              l('本站已启用的检查均已通过。', 'All enabled checks passed on this site.')
+              differentOrigin ? l('当前站点检查通过，公开域名待验证。', 'Local checks passed. The public origin remains unverified.')
+                : l('本站已启用的检查均已通过。', 'All enabled checks passed on this site.')
             }}
           </div>
+          <p v-else-if="!problems.length" class="py-4 text-gray-500 dark:text-dark-400">
+            {{ l('没有可检查的公开页面或文件。', 'No public pages or files to check.') }}
+          </p>
           <details v-if="passed.length" class="py-4">
             <summary class="cursor-pointer text-gray-500 dark:text-gray-400">
               {{ l('已通过的检查', 'Passed checks') }}
@@ -67,8 +74,8 @@
                 v-for="row in passed"
                 :key="row.label"
                 type="button"
-                class="flex items-center gap-2 py-1 text-left text-sm hover:underline"
-                @click="$emit('jump', row.section, row.id)"
+                class="flex min-h-11 items-center gap-2 py-1 text-left text-sm hover:underline"
+                @click="$emit('jump', row.section, row.targetId ?? row.id)"
               >
                 <Icon name="check" class="shrink-0 text-emerald-600" size="sm" /><span class="break-all">{{
                   row.label
@@ -82,24 +89,23 @@
     <section class="card">
       <header class="opt-head">
         <h2>{{ l('公开文件', 'Public files') }}</h2>
-        <p v-if="differentOrigin" class="break-all">
-          {{ l('仅检查当前站点', 'Checked on this site only') }} · {{ currentOrigin }}<br />
-          {{ l('公开域名需单独访问确认', 'Open the public site separately to verify publication') }} · {{ origin }}
-        </p>
         <p>
           {{
-            l('预览和下载使用最近一次检查的响应。', 'Preview and download use the last checked response.')
+            differentOrigin
+              ? l('预览和下载来自当前站点，复制链接和访问指向已保存的公开域名。',
+                'Preview and download use local responses. Links open the saved public origin.')
+              : l('预览和下载使用最近一次检查的响应。', 'Preview and download use the last checked response.')
           }}
           <span v-if="checked">{{ l('检查时间', 'Checked') }} {{ checked }}</span>
         </p>
       </header>
       <div class="divide-y divide-gray-100 px-4 sm:px-6 dark:divide-dark-700">
         <div v-for="f in files" :key="f.name" class="flex flex-wrap items-center justify-between gap-3 py-4">
-          <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+          <div class="flex min-w-0 flex-1 basis-56 flex-wrap items-center gap-x-3 gap-y-1">
             <span class="w-28 font-mono text-[13px] font-medium">{{ f.name }}</span>
-            <span class="flex items-center gap-1.5 text-xs text-gray-500 dark:text-dark-400">
+            <span class="flex min-w-0 items-center gap-1.5 text-xs leading-5 text-gray-500 dark:text-dark-400">
               <span
-                class="h-1.5 w-1.5 rounded-full"
+                class="h-1.5 w-1.5 shrink-0 rounded-full"
                 :class="!f.enabled || busy ? 'bg-gray-400' : f.error ? 'bg-red-500' : 'bg-emerald-500'"
               ></span>
               {{ fileStatus(f) }}
@@ -108,7 +114,7 @@
               size(f.content)
             }}</span>
           </div>
-          <div v-if="f.enabled && (f.content || differentOrigin)" class="flex max-w-full flex-wrap items-center gap-3 sm:gap-4">
+          <div v-if="f.enabled && (f.content || differentOrigin)" class="flex max-w-full flex-wrap items-center gap-x-3 sm:gap-x-4 [&>.opt-action]:min-h-11">
             <button v-if="f.content" type="button" class="opt-action" @click="selected = f">{{ l('预览', 'Preview') }}</button>
             <button type="button" class="opt-action" @click="copyToClipboard(url(f))">
               {{ l('复制链接', 'Copy link') }}
@@ -121,7 +127,7 @@
           <button
             v-else-if="!busy || !f.enabled"
             type="button"
-            class="opt-action"
+            class="opt-action min-h-11"
             @click="editFile(f)"
           >
             {{ l('去设置', 'Edit') }}<Icon name="arrowRight" size="xs" />
@@ -165,6 +171,7 @@ const props = defineProps<{
   checked: string
   origin: string
   currentOrigin: string
+  hasDraft: boolean
 }>()
 const emit = defineEmits<{ jump: [section: Section, id: string]; refresh: [] }>()
 const selected = ref<PublicFile>()
@@ -172,6 +179,7 @@ watch(() => props.files, () => { selected.value = undefined })
 const differentOrigin = computed(() => !!props.origin && props.origin !== props.currentOrigin)
 function fileStatus(file: PublicFile) {
   const l = props.l
+  if (file.blocked === 'origin') return l('已开启，缺少公开域名，暂未发布', 'Enabled but unpublished. Missing public origin.')
   if (file.blocked) return blockedReason(file.blocked, l)
   if (!file.enabled) return l('未启用', 'Off')
   if (props.busy) return l('检查中', 'Checking')

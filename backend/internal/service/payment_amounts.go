@@ -40,7 +40,7 @@ func hasExcessPaymentPrecision(value float64) bool {
 }
 
 func calculateGatewayRefundAmount(orderAmount, payAmount, refundAmount float64, currency string) float64 {
-	if orderAmount <= 0 || payAmount <= 0 || refundAmount <= 0 {
+	if !isValidProviderAmount(orderAmount) || !isValidProviderAmount(payAmount) || !isValidProviderAmount(refundAmount) || refundAmount > orderAmount {
 		return 0
 	}
 	fractionDigits := int32(payment.CurrencyMaxFractionDigits(currency))

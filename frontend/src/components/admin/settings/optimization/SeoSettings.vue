@@ -3,19 +3,12 @@
     <section class="card">
       <header class="border-b border-gray-100 px-4 py-4 dark:border-dark-700 sm:px-6">
         <h3 class="text-lg font-semibold text-gray-900 dark:text-white">{{ localText('base') }}</h3>
-        <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">{{ localText('baseHint') }}</p>
+        <p id="opt-home-title" tabindex="-1" class="mt-1 scroll-mt-28 text-sm text-gray-500 dark:text-gray-400">
+          {{ localText('baseHint') }}
+        </p>
       </header>
       <div class="grid min-w-0 gap-6 p-4 sm:p-6 lg:grid-cols-2">
         <div class="min-w-0 space-y-5">
-          <ContentField
-            v-model="seo.title"
-            anchor="opt-title"
-            :label="localText('home')"
-            :limit="256"
-            :guide="60"
-            :placeholder="home.inheritedHomeTitle"
-            :inherited="localText('site')"
-          />
           <ContentField
             v-model="seo.description"
             anchor="opt-description"
@@ -23,7 +16,7 @@
             :limit="2000"
             :guide="160"
             :rows="3"
-            :placeholder="site.site_subtitle"
+            :placeholder="site.site_subtitle?.trim()"
             :inherited="localText('subtitle')"
           />
           <OptimizationTags v-model="seo.keywords" :label="localText('keywords')" />
@@ -32,20 +25,21 @@
             anchor="opt-canonical"
             :label="localText('domain')"
             :limit="2048"
-              :placeholder="getOrigin(site.frontend_url || site.optimization_fallback_origin || '') || 'https://example.com'"
+            :placeholder="inheritedOrigin || 'https://example.com'"
             :hint="localText('urlHint')"
-            :inherited="localText('frontend')"
+            :inherited="inheritedOrigin ? localText(site.frontend_url?.trim() ? 'frontend' : 'server') : ''"
             url
           />
           <ContentField
             v-model="seo.template"
+            anchor="opt-template"
             :label="localText('template')"
             :limit="256"
             placeholder="{page} - {site}"
             :hint="localText('templateHint', { page: '{page}', site: '{site}' })"
           />
           <p class="!mt-1.5 break-words text-xs text-gray-500 dark:text-gray-400">
-            {{ localText('example') }} · {{ preview('/pricing').defaultTitle }}
+            {{ localText('example') }} · {{ preview('/pricing').title }}
           </p>
         </div>
         <SeoPreview :page="home" :indexed="isIndexed('/')" />
@@ -53,6 +47,7 @@
     </section>
 
     <PageOverrides
+      id="opt-page-overrides"
       :title="localText('pages')"
       :hint="localText('override')"
       :paths="publicPaths"
@@ -60,14 +55,6 @@
     >
       <template #default="{ path }">
         <div class="min-w-0 space-y-4">
-          <ContentField
-            v-model="seo.pages[path].title"
-            :limit="256"
-            :guide="60"
-            :label="localText('title')"
-            :placeholder="preview(path).defaultTitle"
-            :inherited="localText('auto')"
-          />
           <ContentField
             v-model="seo.pages[path].description"
             :limit="2000"
@@ -135,31 +122,35 @@ const seo = computed(() => settings.value.seo)
 const schemaTypes = ['WebSite', 'Organization', 'BreadcrumbList']
 const preview = (path: PagePath) => contentPreview(settings.value, props.site, path)
 const home = computed(() => preview('/'))
+const inheritedOrigin = computed(() =>
+  getOrigin(props.site.frontend_url?.trim() || props.site.optimization_fallback_origin || '')
+)
 const isIndexed = (path: PagePath) =>
   !props.site.backend_mode_enabled &&
   (path !== '/pricing' || (!!props.site.model_plaza_enabled && !props.site.model_plaza_require_auth)) &&
   settings.value.indexing.index && settings.value.indexing.pages[path].index
-const customized = (path: PagePath) => Object.values(seo.value.pages[path]).some((v) => v.trim() !== '')
+const customized = (path: PagePath) => {
+  const { description, canonical } = seo.value.pages[path]
+  return !!(description.trim() || canonical.trim())
+}
 const { t: localText } = useI18n({
   useScope: 'local',
   messages: {
     zh: {
       base: '基础 SEO',
-      baseHint: '留空使用站点默认信息。标题和描述旁的数字是建议长度，超出后仍可保存。',
-      home: '首页标题',
-      title: '页面标题',
+      baseHint: '首页标题由「通用设置」中的站点名称和副标题自动生成。副标题留空时只显示站点名称。',
       desc: '页面描述',
-      site: '继承站点名称和副标题',
       subtitle: '继承站点副标题',
       keywords: '网站关键词（可选）',
       domain: '规范域名',
       frontend: '继承前端地址',
+      server: '继承服务端配置',
       urlHint: '填写协议和域名，不加路径。网站地图和公开链接将使用此地址。',
       template: '页面标题模板',
       templateHint: '{page} 表示页面名称，{site} 表示站点名称。模板用于首页以外的公开页面。',
       example: '示例',
       pages: '页面独立 SEO',
-      override: '单页设置优先于上方默认值。自定义标题按原文展示。收录策略请在「收录管理」修改。',
+      override: '可单独设置各页的描述和规范网址，留空时沿用默认值。收录策略请在「收录管理」修改。',
       canonical: '规范网址',
       auto: '自动生成',
       advanced: '作者与结构化数据',
@@ -172,15 +163,13 @@ const { t: localText } = useI18n({
     en: {
       base: 'SEO defaults',
       baseHint:
-        'Leave fields empty to inherit site defaults. Title and description counts are guidelines only.',
-      home: 'Home title',
-      title: 'Page title',
+        'The home page title uses the site name and subtitle from General. Leave the subtitle blank to show only the site name.',
       desc: 'Description',
-      site: 'From site name and subtitle',
       subtitle: 'From site subtitle',
       keywords: 'Keywords (optional)',
       domain: 'Canonical domain',
       frontend: 'From frontend URL',
+      server: 'From server settings',
       urlHint: 'Use a scheme and domain without a path. This address powers the sitemap and public links.',
       template: 'Page title template',
       templateHint:
@@ -188,7 +177,7 @@ const { t: localText } = useI18n({
       example: 'Example',
       pages: 'Page SEO',
       override:
-        'Page overrides take precedence. Custom titles appear as written. Manage page visibility under Indexing.',
+        'Set a description and canonical URL for each page, or leave them blank to use the defaults. Manage visibility under Indexing.',
       canonical: 'Canonical URL',
       auto: 'Automatic',
       advanced: 'Author and structured data',

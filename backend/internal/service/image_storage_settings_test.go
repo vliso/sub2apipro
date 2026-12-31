@@ -181,13 +181,14 @@ func TestImageStorageSettingsReuseBackupCredentials(t *testing.T) {
 	require.NotContains(t, raw, "enc:")
 }
 
+// Stub clients do not contact S3. Use a documentation address so credential tests need no DNS.
 func TestImageStorageSettingsOwnCredentialsAreEncryptedAndMasked(t *testing.T) {
 	svc, repo, built := newImageStorageFixture(t, config.ImageStorageConfig{})
 	ctx := context.Background()
 
 	saved, err := svc.Update(ctx, ImageStorageSettings{
 		Enabled: true, Bucket: "my-images",
-		Endpoint:    "https://acct.r2.cloudflarestorage.com",
+		Endpoint:    "https://192.0.2.10",
 		AccessKeyID: "ak", SecretAccessKey: "super-secret",
 	})
 	require.NoError(t, err)
@@ -210,7 +211,7 @@ func TestImageStorageSettingsOwnCredentialsAreEncryptedAndMasked(t *testing.T) {
 	// An update that omits the secret keeps the stored one rather than wiping it.
 	_, err = svc.Update(ctx, ImageStorageSettings{
 		Enabled: true, Bucket: "my-images",
-		Endpoint: "https://acct.r2.cloudflarestorage.com", AccessKeyID: "ak",
+		Endpoint: "https://192.0.2.10", AccessKeyID: "ak",
 	})
 	require.NoError(t, err)
 	svc.resolve()
@@ -227,7 +228,7 @@ func TestImageStorageSettingsRejectSecretWithEphemeralKey(t *testing.T) {
 
 	_, err := svc.Update(ctx, ImageStorageSettings{
 		Enabled: true, Bucket: "my-images",
-		Endpoint:    "https://acct.r2.cloudflarestorage.com",
+		Endpoint:    "https://192.0.2.10",
 		AccessKeyID: "ak", SecretAccessKey: "super-secret",
 	})
 	require.ErrorIs(t, err, ErrSecretEncryptionKeyNotConfigured)
@@ -238,7 +239,7 @@ func TestImageStorageSettingsRejectSecretWithEphemeralKey(t *testing.T) {
 
 	// Reusing backup credentials does not persist a secret, so it stays allowed.
 	seedBackupS3(t, repo, BackupS3Config{
-		Endpoint: "https://acct.r2.cloudflarestorage.com", Region: "auto",
+		Endpoint: "https://192.0.2.10", Region: "auto",
 		Bucket: "backup-bucket", AccessKeyID: "ak", SecretAccessKey: "sk", Prefix: "backups/",
 	})
 	_, err = svc.Update(ctx, ImageStorageSettings{Enabled: true, ReuseBackupS3: true})
@@ -261,7 +262,7 @@ func TestImageStorageSettingsIncompleteStaysDisabled(t *testing.T) {
 // working after the setting moves into the database.
 func TestImageStorageSettingsFallBackToConfigFile(t *testing.T) {
 	svc, _, built := newImageStorageFixture(t, config.ImageStorageConfig{
-		Enabled: true, Endpoint: "https://acct.r2.cloudflarestorage.com", Region: "auto",
+		Enabled: true, Endpoint: "https://192.0.2.10", Region: "auto",
 		Bucket: "yaml-bucket", AccessKeyID: "yaml-ak", SecretAccessKey: "yaml-sk",
 		Prefix: "images/", MaxDownloadByte: 1024,
 	})

@@ -401,6 +401,7 @@ const baseSettingsResponse = {
   custom_menu_items: [],
   custom_endpoints: [],
   frontend_url: "",
+  frontend_url_allowlist: [],
   smtp_host: "",
   smtp_port: 587,
   smtp_username: "",
@@ -564,7 +565,7 @@ function mountView() {
         ConfirmDialog: true,
         WebsiteOptimization: {
           name: "WebsiteOptimization",
-          props: ["modelValue", "savedSite", "saved", "dirty"],
+          props: ["modelValue", "site", "savedSite", "saved", "dirty"],
           template: "<div />",
         },
         PaymentProviderList: true,
@@ -865,6 +866,83 @@ describe("admin SettingsView payment visible method controls", () => {
       site_subtitle: "",
     });
     expect(updateSettings.mock.calls[1][0]).not.toHaveProperty("optimization_fallback_origin");
+    expect(editor.props("saved")).toEqual(draft);
+    expect(editor.props("dirty")).toBe(false);
+    wrapper.unmount();
+  });
+
+  it("previews unsaved site fields, keeps newer edits and saves without a public origin or an optimization rewrite", async () => {
+    getSettings.mockResolvedValueOnce({ ...baseSettingsResponse, frontend_url: "" });
+    const wrapper = mountView();
+    await flushPromises();
+    await wrapper.get("#settings-site-name").setValue("First name");
+    await wrapper.get("#settings-site-subtitle").setValue("Preview subtitle");
+    await wrapper.get("#settings-tab-optimization").trigger("click");
+    await flushPromises();
+    const editor = wrapper.getComponent({ name: "WebsiteOptimization" });
+    expect(editor.props("site")).toMatchObject({ site_name: "First name", site_subtitle: "Preview subtitle" });
+    expect(editor.props("savedSite")).toMatchObject({ site_name: baseSettingsResponse.site_name, site_subtitle: "" });
+    expect(editor.props("dirty")).toBe(true);
+    let finishSave!: () => void;
+    updateSettings.mockImplementationOnce((payload) => new Promise((resolve) => {
+      finishSave = () => resolve({ ...baseSettingsResponse, ...payload });
+    }));
+    await wrapper.get("form").trigger("submit.prevent");
+    await flushPromises();
+    expect(updateSettings).toHaveBeenCalledTimes(1);
+    const payload = updateSettings.mock.calls[0][0];
+    expect(payload).toMatchObject({ site_name: "First name", site_subtitle: "Preview subtitle", frontend_url: "" });
+    expect(payload).not.toHaveProperty("website_optimization");
+    await wrapper.get("#settings-site-name").setValue("Second name");
+    await wrapper.get("#settings-site-subtitle").setValue("");
+    finishSave();
+    await flushPromises();
+    expect(editor.props("site")).toMatchObject({ site_name: "Second name", site_subtitle: "" });
+    expect(editor.props("savedSite")).toMatchObject({ site_name: "First name", site_subtitle: "Preview subtitle" });
+    expect(editor.props("dirty")).toBe(true);
+    await wrapper.get("form").trigger("submit.prevent");
+    await flushPromises();
+    expect(updateSettings.mock.calls[1][0]).not.toHaveProperty("website_optimization");
+    expect(editor.props("savedSite")).toMatchObject({ site_name: "Second name", site_subtitle: "" });
+    expect(editor.props("dirty")).toBe(false);
+    wrapper.unmount();
+  });
+
+  it("keeps legacy SEO titles out of the draft and retried save without losing share titles or page settings", async () => {
+    const settings = normalize();
+    Object.assign(settings.seo, { title: "Old home" });
+    Object.assign(settings.seo.pages["/"], { title: "Old landing", description: "Intro" });
+    Object.assign(settings.seo.pages["/docs"], { title: "Old docs", canonical: "https://example.test/docs" });
+    settings.social.title = "Share";
+    settings.social.pages["/docs"].title = "Share docs";
+    const initial = { ...baseSettingsResponse, frontend_url: "", website_optimization: settings };
+    getSettings.mockResolvedValueOnce(initial);
+    const wrapper = mountView();
+    await flushPromises();
+    await wrapper.get("#settings-tab-optimization").trigger("click");
+    await flushPromises();
+    const editor = wrapper.getComponent({ name: "WebsiteOptimization" });
+    expect(editor.props("dirty")).toBe(false);
+    expect(editor.props("modelValue").seo).not.toHaveProperty("title");
+    expect(editor.props("saved").seo.pages["/"]).not.toHaveProperty("title");
+    const draft = normalize(editor.props("modelValue"));
+    draft.seo.template = "{site} | {page}";
+    editor.vm.$emit("update:modelValue", draft);
+    await flushPromises();
+    updateSettings.mockRejectedValueOnce(new Error("Save failed"));
+    await wrapper.get("form").trigger("submit.prevent");
+    await flushPromises();
+    expect(editor.props("dirty")).toBe(true);
+    expect(editor.props("modelValue").seo.template).toBe("{site} | {page}");
+    await wrapper.get("form").trigger("submit.prevent");
+    await flushPromises();
+    expect(updateSettings).toHaveBeenCalledTimes(2);
+    for (const [payload] of updateSettings.mock.calls) {
+      expect(payload.website_optimization.seo).not.toHaveProperty("title");
+      expect(payload.website_optimization.seo.pages["/"]).toEqual({ description: "Intro", canonical: "" });
+      expect(payload.website_optimization.seo.pages["/docs"]).toEqual({ description: "", canonical: "https://example.test/docs" });
+      expect(payload.website_optimization.social).toEqual(settings.social);
+    }
     expect(editor.props("saved")).toEqual(draft);
     expect(editor.props("dirty")).toBe(false);
     wrapper.unmount();
@@ -1267,6 +1345,79 @@ describe("admin SettingsView payment visible method controls", () => {
         forwarded_client_ip_headers: ["Cf-Connecting-Ip", "X-Client-Ip"],
       }),
     );
+  });
+
+  it("loads, validates, and saves frontend_url_allowlist under password reset settings", async () => {
+    getSettings.mockResolvedValueOnce({
+      ...baseSettingsResponse,
+      email_verify_enabled: true,
+      password_reset_enabled: true,
+      frontend_url: "https://main.example.com",
+      frontend_url_allowlist: [
+        "https://mirror.example.com",
+        "https://alt.example.com/portal",
+      ],
+    });
+    const wrapper = mountView();
+
+    await flushPromises();
+    await openSecurityTab(wrapper);
+
+    const textarea = wrapper.get('[data-testid="frontend-url-allowlist-input"]');
+    expect((textarea.element as HTMLTextAreaElement).value).toBe(
+      "https://mirror.example.com\nhttps://alt.example.com/portal",
+    );
+
+    // Unchanged entries must not overwrite other administrators' changes.
+    await wrapper.find("form").trigger("submit.prevent");
+    await flushPromises();
+    expect(updateSettings.mock.calls[0][0]).not.toHaveProperty("frontend_url_allowlist");
+    updateSettings.mockClear();
+
+    for (const entry of [
+      "https://user:pass@example.com",
+      "https://example.com:0",
+      "https://example.com:0443",
+      "https://example.com:65536",
+      "https://example.com/path?",
+      "https://*.example.com",
+      "https://example.com/#",
+    ]) {
+      showError.mockClear();
+      await textarea.setValue("https://mirror.example.com\n" + entry);
+      await wrapper.find("form").trigger("submit.prevent");
+      await flushPromises();
+      expect(showError).toHaveBeenCalledTimes(1);
+      expect(showError.mock.calls[0][0]).not.toContain(entry);
+      expect(textarea.attributes("aria-invalid")).toBe("true");
+      expect(updateSettings).not.toHaveBeenCalled();
+    }
+
+    // Valid entries trim trailing slashes, skip blank lines, and deduplicate
+    showError.mockClear();
+    await textarea.setValue(
+      "  https://mirror.example.com/ \n\nhttps://mirror.example.com\nhttps://new.example.com:8443/sub/\nhttp://[::1]:8080/",
+    );
+    await wrapper.find("form").trigger("submit.prevent");
+    await flushPromises();
+
+    expect(showError).not.toHaveBeenCalled();
+    expect(updateSettings).toHaveBeenCalledWith(
+      expect.objectContaining({
+        frontend_url: "https://main.example.com",
+        frontend_url_allowlist: [
+          "https://mirror.example.com",
+          "https://new.example.com:8443/sub",
+          "http://[::1]:8080",
+        ],
+      }),
+    );
+    expect(textarea.attributes("aria-invalid")).toBe("false");
+    await textarea.setValue("");
+    await wrapper.find("form").trigger("submit.prevent");
+    await flushPromises();
+    expect(updateSettings).toHaveBeenLastCalledWith(expect.objectContaining({ frontend_url_allowlist: [] }));
+    wrapper.unmount();
   });
 
   it("loads, edits, and saves recharge bonus tiers and the notice", async () => {

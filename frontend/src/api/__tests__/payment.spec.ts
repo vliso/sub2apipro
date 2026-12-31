@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 
 const { get, post } = vi.hoisted(() => ({
   get: vi.fn(),
@@ -23,7 +23,9 @@ describe('payment api', () => {
   })
 
   it('keeps legacy public out_trade_no verification for upgrade compatibility', async () => {
-    await paymentAPI.verifyOrderPublic('legacy-order-no')
+    const { data } = await paymentAPI.verifyOrderPublic('legacy-order-no')
+    expectTypeOf(data).toHaveProperty('paid')
+    expectTypeOf(data).not.toHaveProperty('order_type')
 
     expect(post).toHaveBeenCalledWith('/payment/public/orders/verify', {
       out_trade_no: 'legacy-order-no',
@@ -31,7 +33,12 @@ describe('payment api', () => {
   })
 
   it('keeps signed public resume-token resolve endpoint', async () => {
-    await paymentAPI.resolveOrderPublicByResumeToken('resume-token-123')
+    const { data } = await paymentAPI.resolveOrderPublicByResumeToken('resume-token-123')
+    expectTypeOf(data.order_type).toEqualTypeOf<'balance' | 'subscription'>()
+    expectTypeOf(data.currency).toEqualTypeOf<string>()
+    expectTypeOf(data.refund_requested_by).toEqualTypeOf<string | undefined>()
+    expectTypeOf(data).not.toHaveProperty('user_id')
+    expectTypeOf(data).not.toHaveProperty('paid')
 
     expect(post).toHaveBeenCalledWith('/payment/public/orders/resolve', {
       resume_token: 'resume-token-123',

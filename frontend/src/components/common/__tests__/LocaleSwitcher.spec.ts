@@ -13,7 +13,7 @@ vi.mock('@/i18n', () => ({
   ]
 }))
 
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ locale: { value: 'zh' } }) }))
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ locale: { value: 'zh' }, t: (key: string) => key }) }))
 
 const reload = vi.fn()
 
@@ -29,7 +29,7 @@ const choose = async (wrapper: ReturnType<typeof mountSwitcher>, name: string) =
 
 describe('LocaleSwitcher', () => {
   beforeEach(() => {
-    setLocale.mockReset().mockResolvedValue(undefined)
+    setLocale.mockReset().mockResolvedValue('saved')
     reload.mockReset()
     vi.stubGlobal('location', { ...window.location, reload })
   })
@@ -55,6 +55,33 @@ describe('LocaleSwitcher', () => {
     await choose(wrapper, '中文')
 
     expect(setLocale).not.toHaveBeenCalled()
+    expect(reload).not.toHaveBeenCalled()
+  })
+
+  it('opens above the mobile drawer control and supports keyboard dismissal', async () => {
+    const wrapper = mountSwitcher()
+    await wrapper.setProps({ placement: 'top' })
+    const toggle = wrapper.get('button')
+    await toggle.trigger('click')
+    expect(wrapper.get('.vsve-glass-popover').classes()).toContain('bottom-full')
+    await toggle.trigger('keydown', { key: 'Escape' })
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+  })
+
+  it('keeps the current content when loading fails and allows another attempt', async () => {
+    setLocale.mockRejectedValueOnce(new Error('unavailable'))
+    const wrapper = mountSwitcher()
+    await choose(wrapper, 'English')
+    expect(wrapper.get('[role="alert"]').text()).toBe('portal.nav.languageError')
+    expect(reload).not.toHaveBeenCalled()
+    await wrapper.findAll('button')[1].trigger('click')
+    await flushPromises()
+    expect(reload).toHaveBeenCalledOnce()
+  })
+
+  it.each(['temporary', 'ignored'])('does not reload for a %s selection', async result => {
+    setLocale.mockResolvedValue(result)
+    await choose(mountSwitcher(), 'English')
     expect(reload).not.toHaveBeenCalled()
   })
 })

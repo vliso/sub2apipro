@@ -1,6 +1,7 @@
 export default {
   portal: {
     nav: {
+      languageError: 'Could not switch languages. Please try again.',
       home: 'Home',
       console: 'Console',
       models: 'Models',
@@ -20,6 +21,9 @@ export default {
       notifications: 'Notifications',
     },
     hero: {
+      titleStart: 'One API Key',
+      titleMiddle: 'for Every',
+      titleEnd: 'Frontier Model',
       badge: 'Unified AI Model API Gateway',
       title: 'One API Key for Every Frontier Model',
       subtitle:

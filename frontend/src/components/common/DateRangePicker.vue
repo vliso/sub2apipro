@@ -220,7 +220,7 @@ const displayValue = computed(() => {
 
 const formatDate = (dateStr: string): string => {
   const date = new Date(dateStr + 'T00:00:00')
-  const dateLocale = locale.value === 'zh' ? 'zh-CN' : 'en-US'
+  const dateLocale = locale.value
   return date.toLocaleDateString(dateLocale, { month: 'short', day: 'numeric' })
 }
 

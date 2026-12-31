@@ -61,24 +61,10 @@ func (r *dashboardAggregationRepository) AggregateRange(ctx context.Context, sta
 	if r == nil || r.sql == nil {
 		return nil
 	}
-	loc := timezone.Location()
-	startLocal := start.In(loc)
-	endLocal := end.In(loc)
-	if !endLocal.After(startLocal) {
+	if !end.After(start) {
 		return nil
 	}
-
-	hourStart := startLocal.Truncate(time.Hour)
-	hourEnd := endLocal.Truncate(time.Hour)
-	if endLocal.After(hourEnd) {
-		hourEnd = hourEnd.Add(time.Hour)
-	}
-
-	dayStart := truncateToDay(startLocal)
-	dayEnd := truncateToDay(endLocal)
-	if endLocal.After(dayEnd) {
-		dayEnd = dayEnd.Add(24 * time.Hour)
-	}
+	hourStart, hourEnd, dayStart, dayEnd := dashboardBucketBounds(start, end, timezone.Location())
 
 	if db, ok := r.sql.(*sql.DB); ok {
 		tx, err := db.BeginTx(ctx, nil)
@@ -116,24 +102,10 @@ func (r *dashboardAggregationRepository) RecomputeRange(ctx context.Context, sta
 	if r == nil || r.sql == nil {
 		return nil
 	}
-	loc := timezone.Location()
-	startLocal := start.In(loc)
-	endLocal := end.In(loc)
-	if !endLocal.After(startLocal) {
+	if !end.After(start) {
 		return nil
 	}
-
-	hourStart := startLocal.Truncate(time.Hour)
-	hourEnd := endLocal.Truncate(time.Hour)
-	if endLocal.After(hourEnd) {
-		hourEnd = hourEnd.Add(time.Hour)
-	}
-
-	dayStart := truncateToDay(startLocal)
-	dayEnd := truncateToDay(endLocal)
-	if endLocal.After(dayEnd) {
-		dayEnd = dayEnd.Add(24 * time.Hour)
-	}
+	hourStart, hourEnd, dayStart, dayEnd := dashboardBucketBounds(start, end, timezone.Location())
 
 	// 分组日桶从 start 所在自然日起失效，由后台同步重建；失效语句独立提交，不与看板重算共享事务。
 	if err := invalidateGroupUsageRollupsAt(ctx, r.sql, start); err != nil {
@@ -174,7 +146,8 @@ func (r *dashboardAggregationRepository) recomputeRangeInTx(ctx context.Context,
 	if err := r.insertHourlyActiveUsers(ctx, hourStart, hourEnd); err != nil {
 		return err
 	}
-	if err := r.insertDailyActiveUsers(ctx, hourStart, hourEnd); err != nil {
+	// 日活表按整日清空，须从同一日的所有小时桶重建。
+	if err := r.insertDailyActiveUsers(ctx, dayStart, dayEnd); err != nil {
 		return err
 	}
 	if err := r.upsertHourlyAggregates(ctx, hourStart, hourEnd); err != nil {
@@ -329,7 +302,7 @@ func (r *dashboardAggregationRepository) insertHourlyActiveUsers(ctx context.Con
 	query := `
 		INSERT INTO usage_dashboard_hourly_users (bucket_start, user_id)
 		SELECT DISTINCT
-			date_trunc('hour', created_at AT TIME ZONE $3) AT TIME ZONE $3 AS bucket_start,
+			date_trunc('hour', created_at, $3) AS bucket_start,
 			user_id
 		FROM usage_logs
 		WHERE created_at >= $1 AND created_at < $2
@@ -359,7 +332,7 @@ func (r *dashboardAggregationRepository) upsertHourlyAggregates(ctx context.Cont
 	query := `
 		WITH hourly AS (
 			SELECT
-				date_trunc('hour', created_at AT TIME ZONE $3) AT TIME ZONE $3 AS bucket_start,
+				date_trunc('hour', created_at, $3) AS bucket_start,
 				COUNT(*) AS total_requests,
 				COALESCE(SUM(input_tokens), 0) AS input_tokens,
 				COALESCE(SUM(output_tokens), 0) AS output_tokens,
@@ -642,8 +615,23 @@ func (r *dashboardAggregationRepository) createUsageLogsPartition(ctx context.Co
 	return err
 }
 
-func truncateToDay(t time.Time) time.Time {
-	return timezone.StartOfDay(t)
+// dashboardBucketBounds 将半开区间对齐到统计时区，与 SQL 的 date_trunc 保持一致。
+func dashboardBucketBounds(start, end time.Time, loc *time.Location) (hourStart, hourEnd, dayStart, dayEnd time.Time) {
+	start, end = start.In(loc), end.In(loc)
+	// 用当前偏移量舍去分秒，保留夏令时结束时重复出现的两个小时，并兼容非整点时区。
+	floorHour := func(t time.Time) time.Time {
+		return t.Truncate(time.Minute).Add(-time.Duration(t.Minute()) * time.Minute)
+	}
+	hourStart, hourEnd = floorHour(start), floorHour(end)
+	if end.After(hourEnd) {
+		hourEnd = hourEnd.Add(time.Hour)
+	}
+	dayStart = time.Date(start.Year(), start.Month(), start.Day(), 0, 0, 0, 0, loc)
+	dayEnd = time.Date(end.Year(), end.Month(), end.Day(), 0, 0, 0, 0, loc)
+	if end.After(dayEnd) {
+		dayEnd = dayEnd.AddDate(0, 0, 1)
+	}
+	return hourStart, hourEnd, dayStart, dayEnd
 }
 
 func truncateToMonthUTC(t time.Time) time.Time {

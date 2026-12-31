@@ -33,31 +33,37 @@ export function publicOrigin(settings: Optimization, site: SiteDefaults) {
   return getOrigin(settings.seo.canonical.trim() || site.frontend_url?.trim() || site.optimization_fallback_origin || '')
 }
 
+// Same as Site.pageCanonical. Normalize the authority without re-encoding the path or query.
+export function pageCanonical(value: string, fallback: string) {
+  const raw = value.trim()
+  if (!raw) return fallback
+  const origin = getOrigin(raw)
+  if (!origin) return raw
+  const tail = raw.replace(/^https?:\/\/[^/?#]*/i, '')
+  return origin + (tail.startsWith('/') ? tail : '/' + tail)
+}
+
 export function contentPreview(settings: Optimization, site: SiteDefaults, path: PagePath) {
   const { seo, social } = settings
   const name = site.site_name?.trim() || 'VSVE'
-  const inheritedHomeTitle = defaultHomeTitle(name, site.site_subtitle)
   const origin = publicOrigin(settings, site)
   const page = seo.pages[path]
   const share = social.pages[path]
-  const defaultTitle =
+  const title =
     path === '/'
-      ? seo.title.trim() || inheritedHomeTitle
+      ? defaultHomeTitle(name, site.site_subtitle)
       : (seo.template.trim() || '{page} - {site}').replace(/\{(site|page)\}/g, (_, key) =>
           key === 'site' ? name : serverLabels[path]
         )
   const defaultDescription = seo.description.trim() || site.site_subtitle?.trim() || ''
   const defaultCanonical = origin ? origin + path : ''
-  const title = page.title.trim() || defaultTitle
   const description = page.description.trim() || defaultDescription
-  const canonical = page.canonical.trim() || defaultCanonical
+  const canonical = pageCanonical(page.canonical, defaultCanonical)
   const shareTitle = social.title.trim() || title
   const shareDescription = social.description.trim() || description
   return {
     name,
-    inheritedHomeTitle,
     origin,
-    defaultTitle,
     defaultDescription,
     defaultCanonical,
     title,

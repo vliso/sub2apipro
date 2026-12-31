@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -70,6 +71,7 @@ func (s *dashboardAggregationRepoTestStub) GetAggregationWatermark(ctx context.C
 }
 
 func (s *dashboardAggregationRepoTestStub) UpdateAggregationWatermark(ctx context.Context, aggregatedAt time.Time) error {
+	s.watermark = aggregatedAt
 	return nil
 }
 
@@ -116,6 +118,7 @@ func TestDashboardAggregationService_RunScheduledAggregation_EpochUsesRetentionS
 	require.Equal(t, 1, repo.aggregateCalls)
 	require.False(t, repo.lastEnd.IsZero())
 	require.Equal(t, truncateToDayUTC(repo.lastEnd.AddDate(0, 0, -1)), repo.lastStart)
+	require.Equal(t, repo.lastEnd, repo.watermark)
 }
 
 func TestDashboardAggregationService_RunScheduledAggregationSyncsGroupUsageRollups(t *testing.T) {
@@ -294,4 +297,43 @@ func TestDashboardAggregationService_TriggerBackfill_TooLarge(t *testing.T) {
 	err := svc.TriggerBackfill(start, end)
 	require.ErrorIs(t, err, ErrDashboardBackfillTooLarge)
 	require.Equal(t, 0, repo.aggregateCalls)
+}
+
+func TestDashboardAggregationService_BackfillKeepsScheduledProgress(t *testing.T) {
+	cursor := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name   string
+		offset int
+		err    error
+	}{
+		{"historical", -10, nil},
+		{"crosses cursor", 1, nil},
+		{"failed", -10, errors.New("aggregation failed")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &dashboardAggregationRepoTestStub{watermark: cursor, aggregateErr: tc.err}
+			svc := &DashboardAggregationService{repo: repo, cfg: config.DashboardAggregationConfig{Enabled: true}}
+			end := cursor.AddDate(0, 0, tc.offset)
+			err := svc.backfillRange(context.Background(), end.AddDate(0, 0, -2), end)
+			require.ErrorIs(t, err, tc.err)
+			require.Equal(t, cursor, repo.watermark)
+			require.Zero(t, repo.cleanupAggregateCalls)
+			require.Nil(t, svc.lastRetentionCleanup.Load())
+			require.Zero(t, atomic.LoadInt32(&svc.running))
+		})
+	}
+}
+
+func TestDashboardAggregationService_TriggerBackfillBusy(t *testing.T) {
+	repo := &dashboardAggregationRepoTestStub{}
+	svc := &DashboardAggregationService{repo: repo, running: 1, cfg: config.DashboardAggregationConfig{BackfillEnabled: true}}
+	start := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
+	require.ErrorIs(t, svc.TriggerBackfill(start, start), ErrDashboardBackfillInvalidRange)
+	require.ErrorIs(t, svc.TriggerBackfill(start, start.Add(time.Hour)), ErrDashboardAggregationRunning)
+	require.Equal(t, int32(1), atomic.LoadInt32(&svc.running))
+	require.Zero(t, repo.aggregateCalls)
+	atomic.StoreInt32(&svc.running, 0)
+	require.NoError(t, svc.TriggerBackfill(start, start.Add(time.Hour)))
+	require.Eventually(t, func() bool { return atomic.LoadInt32(&svc.running) == 0 }, time.Second, time.Millisecond)
+	require.Equal(t, 1, repo.aggregateCalls)
 }

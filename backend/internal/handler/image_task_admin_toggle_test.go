@@ -111,7 +111,7 @@ func TestAsyncImageEnablesWithoutRestart(t *testing.T) {
 	// The admin saves the setting — no restart, same process.
 	_, err := settings.Update(context.Background(), service.ImageStorageSettings{
 		Enabled: true, Bucket: "my-images",
-		Endpoint: "https://acct.r2.cloudflarestorage.com", AccessKeyID: "ak", SecretAccessKey: "sk",
+		Endpoint: "https://192.0.2.10", AccessKeyID: "ak", SecretAccessKey: "sk",
 	})
 	require.NoError(t, err)
 

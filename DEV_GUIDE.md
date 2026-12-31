@@ -1,6 +1,6 @@
 # VSVE 开发与架构指南 (DEV_GUIDE)
 
-> 本文档说明 VSVE 的目录、构建与开发约定。最新反馈修复与验收见 [12 月 26 日反馈记录](./docs/FEEDBACK_2026_12_26.md) 与 [上线反馈评审与回归记录](./docs/ONLINE_FEEDBACK_REVIEW_CN.md)；**代码推送与发布必须严格执行 [推送与发布标准操作流程（SOP）](./docs/PUSH_AND_RELEASE_SOP.md)**；分组/渠道/账号命名与智能体对接上游遵循 [平台命名规范与智能体上游对接手册](./docs/operations/NAMING_AND_UPSTREAM_SPEC.md)；完整索引见 [文档索引](./docs/README.md)。
+> 本文档说明 VSVE 的目录、构建与开发约定。当前升级步骤见 [版本与网站优化](./docs/UPGRADE.md)。**代码推送与发布必须严格执行 [推送与发布标准操作流程（SOP）](./docs/PUSH_AND_RELEASE_SOP.md)**；分组/渠道/账号命名与智能体对接上游遵循 [平台命名规范与智能体上游对接手册](./docs/operations/NAMING_AND_UPSTREAM_SPEC.md)；完整索引见 [文档索引](./docs/README.md)。
 
 ---
 
@@ -63,7 +63,7 @@
 - **后台拖拽排序体系（双路径，避免混淆）**：
   - 通用表格拖拽能力：`frontend/src/components/common/DataTable.vue`（`rowDraggable` / `dragHandleSelector` / `@reorder` / `resetSort`）
   - **账号列表**（`AccountsView.vue`）：使用独立字段 `accounts.sort_order`（迁移 `255_add_account_sort_order.sql`）与接口 `PUT /api/v1/admin/accounts/sort-order`，首列展示连续序号与 `⋮⋮` 手柄，默认隐藏真实数据库 `账号ID`（列设置中仍可勾选排查）；自动刷新菜单通过 `Teleport` 与视口边界定位防遮挡
-  - **分组 / 用户 / 渠道 / 代理列表**（`GroupsView.vue`、`UsersView.vue`、`ChannelsView.vue`、`ProxiesView.vue`）：共用 `frontend/src/composables/useDisplayOrder.ts`，调用 `PUT /api/v1/admin/{groups|users|channels|proxies}/display-order`（`backend/internal/handler/admin/display_order.go`、`backend/internal/repository/display_order.go`）；分组沿用 `groups.sort_order`，其余三表使用迁移 `256_admin_display_order.sql` 的 `display_order`，仅在可见行槽位间交换并校验过期顺序（409）；`UsersView.vue` 在非手动排序态提供一键「开启拖拽排序」按钮。**旧版 `PUT /api/v1/admin/groups/sort-order` 及分组排序弹窗已于 v2.1.4 移除**
+  - **分组 / 用户 / 渠道 / 代理列表**（`GroupsView.vue`、`UsersView.vue`、`ChannelsView.vue`、`ProxiesView.vue`）：共用 `frontend/src/composables/useDisplayOrder.ts`，调用 `PUT /api/v1/admin/{groups|users|channels|proxies}/display-order`（`backend/internal/handler/admin/display_order.go`、`backend/internal/repository/display_order.go`）；分组沿用 `groups.sort_order`，其余三表使用迁移 `256_admin_display_order.sql` 的 `display_order`，仅在可见行槽位间交换并校验过期顺序（409）；`UsersView.vue` 在非手动排序态提供一键「开启拖拽排序」按钮。**旧版 `PUT /api/v1/admin/groups/sort-order` 及分组排序弹窗已移除**
 - **备份管理与恢复加固**：`backend/internal/service/backup_service.go`、`backend/internal/handler/admin/backup_handler.go`、`backend/internal/repository/backup_pg_dumper.go`、`frontend/src/views/admin/BackupView.vue`、`frontend/src/api/admin/backup.ts`
   - 未配置 S3 时自动回退至 `config.GetDataDir()/backups` 本地存储（`GET /api/v1/admin/backups/:id/download`，需 step-up 2FA）；S3 配置不完整时拒绝创建备份并返回 `BACKUP_S3_CONFIG_INCOMPLETE`；S3 接口通过 `secret_configured` 明确告知前端密钥状态
   - PostgreSQL 恢复强制 `--single-transaction -v ON_ERROR_STOP=1`，SQL 报错即完整回滚；备份与恢复互斥，重启自动清理本地临时文件与孤立归档；前端 `frontend/src/api/client.ts` 支持解析 Blob 响应中的 JSON 错误信封以识别 `STEP_UP_REQUIRED`
@@ -73,7 +73,7 @@
 - **设计令牌、全局海绵宝宝指针与 Apple HIG 动效系统**：`frontend/src/styles/tokens.css`（定义 15 态 `--vsve-cursor-*` PNG 指针令牌，资源位于 `frontend/public/cursors/spongebob/*.png`，`.vsve-target-cursor` 仅在细指针设备悬停交互控件时渲染四角锁定准星，设为 `z-index: 2147483647` 高于所有浮层与引导气泡）、`frontend/src/style.css`（零权重 `:where(...)` 全局指针映射，不覆盖 Tailwind `cursor-*` 工具类）、`frontend/src/components/common/VsveTargetCursor.vue`、`frontend/src/composables/useJellyScroll.ts`
 - **Meta Balls 液态融球**：`frontend/src/components/common/VsveMetaBalls.vue`（原生 WebGL + SVG 降级）
 - **启动与导航**：首页及其别名跳过首屏加载与导航指示。其他页面保留原有启动动画、弱网遮罩、顶部进度条和 `/loading` 预览。
-- **网站优化**：生产入口由 Go 嵌入服务按访问路径写入初始 HTML，`App.vue` 在前端导航和设置刷新时同步元信息。首页标题按页面覆盖、SEO 首页标题、站名与副标题的顺序选取。公开页的无脚本摘要取自同一份公开元数据。仅发布静态 dist 不会生成这些动态响应，反向代理应将 HTML 和公开文件路径交给应用。[配置与验收](docs/ONLINE_FEEDBACK_REVIEW_CN.md#网站优化与首屏验收)
+- **网站优化**：生产入口由 Go 嵌入服务按访问路径写入初始 HTML，`App.vue` 在前端导航和设置刷新时同步元信息。首页标题统一使用通用设置里的站名和非空副标题，其他公开页使用标题模板。分享标题独立配置。公开页的无脚本摘要取自同一份公开元数据。仅发布静态 dist 不会生成这些动态响应，反向代理应将 HTML 和公开文件路径交给应用。[配置与验收](docs/UPGRADE.md#网站优化与首屏验收)
 - **专属无卡片毛玻璃错误页**：`frontend/src/views/ErrorStatusView.vue` + `NotFoundView.vue`（路由 `/error/:code(403|404|500|503)` 与 `/:pathMatch(.*)*`，均设为 `requiresAuth: false`）
 - **悬浮返回顶部**：`frontend/src/components/common/VsveBackToTop.vue`（同时挂载在 `PortalLayout.vue` 与 `AppLayout.vue`，自动避让设置页底部保存栏与客服按钮）
 
@@ -101,6 +101,8 @@
 ## 三、常用构建、测试与开发命令
 
 ### 前端（必须使用 `pnpm`）
+
+前端、CI 和两个 Docker 构建统一使用 pnpm 9.15.9。安装前用 `corepack enable` 和 `corepack prepare pnpm@9.15.9 --activate` 选择版本，再在 frontend 内确认 `pnpm --version`。若已有全局版本优先于 Corepack，可在 frontend 内用 `corepack pnpm` 运行下列命令。升级时同步维护 packageManager、工作流与 Dockerfile，保留冻结锁文件校验。
 
 ```bash
 # 安装依赖

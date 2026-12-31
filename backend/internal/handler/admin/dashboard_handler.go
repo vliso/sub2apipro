@@ -3,6 +3,7 @@ package admin
 import (
 	"encoding/json"
 	"errors"
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -191,6 +192,14 @@ func (h *DashboardHandler) BackfillAggregation(c *gin.Context) {
 		}
 		if errors.Is(err, service.ErrDashboardBackfillTooLarge) {
 			response.BadRequest(c, "Backfill range too large")
+			return
+		}
+		if errors.Is(err, service.ErrDashboardBackfillInvalidRange) {
+			response.BadRequest(c, "Invalid backfill range")
+			return
+		}
+		if errors.Is(err, service.ErrDashboardAggregationRunning) {
+			response.Error(c, http.StatusConflict, "Dashboard aggregation is busy")
 			return
 		}
 		response.InternalError(c, "Failed to trigger backfill")

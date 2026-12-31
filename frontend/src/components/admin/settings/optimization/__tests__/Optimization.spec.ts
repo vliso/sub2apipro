@@ -1,9 +1,10 @@
+import { webcrypto } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import { normalize, impacts, parseVerification, siteDefaults, validateConfig } from '../config'
 import { filesFor, inspect } from '../checks'
-import { publicOrigin } from '../contentPreview'
+import { contentPreview, publicOrigin } from '../contentPreview'
 import WebsiteOptimization from '../WebsiteOptimization.vue'
 import { createPinia } from 'pinia'
 const site = {
@@ -35,6 +36,22 @@ const stub = (home: string, xml = sitemap('/', '/pricing', '/quickstart', '/docs
 }
 afterEach(() => vi.unstubAllGlobals())
 describe('website optimization', () => {
+  it('normalizes canonical origins and empty paths for raw HTML and sitemap checks', async () => {
+    const c = normalize()
+    c.seo.canonical = 'https://EXAMPLE.test:443'
+    c.seo.pages['/'].canonical = 'https://Example.test'
+    c.seo.pages['/docs'].canonical = 'https://Example.test:443/Guide%2FDocs?x=ABC'
+    c.seo.pages['/status'].canonical = 'https://example.test:8443/status'
+    expect(contentPreview(c, site, '/').canonical).toBe('https://example.test/')
+    expect(contentPreview(c, site, '/docs').canonical).toBe('https://example.test/Guide%2FDocs?x=ABC')
+    expect(contentPreview(c, site, '/status').canonical).toBe('https://example.test:8443/status')
+    stub('<head><link rel="canonical" href="https://example.test/"></head>',
+      sitemap('/', '/pricing', '/quickstart', '/Guide%2FDocs?x=ABC'))
+    const result = await inspect(c, site, l, new AbortController().signal)
+    expect(result.files.find((f) => f.name === 'sitemap.xml')?.content).toContain('https://example.test/</loc>')
+    expect(result.issues.find((issue) => issue.label === 'Canonical link')?.status).toBe('ok')
+  })
+
   it('keeps the server fallback separate from editable addresses', () => {
     const c = normalize()
     const defaults = siteDefaults({ ...site, frontend_url: '', optimization_fallback_origin: 'https://fallback.test' })
@@ -158,7 +175,8 @@ describe('website optimization', () => {
     const result = await inspect(c, site, l, new AbortController().signal)
     expect(result.output['msvalidate.01']).toBe('Code')
     expect(result.files.find((f) => f.name === 'llms-full.txt')?.error).toContain('Unexpected format')
-    expect(result.issues.some((i) => i.id === 'opt-title' && i.status === 'error')).toBe(true)
+    expect(result.issues.find((i) => i.id === 'opt-home-title' && i.status === 'error')?.detail).toContain('older server')
+    expect(result.issues.some((i) => i.targetId === 'opt-title')).toBe(false)
     expect(result.issues.some((i) => i.id === 'opt-schema')).toBe(false)
     expect(fn).not.toHaveBeenCalledWith('/sitemap.xml', expect.anything())
     expect(fn).toHaveBeenCalledWith('/', expect.objectContaining({ credentials: 'omit' }))
@@ -218,6 +236,170 @@ describe('website optimization', () => {
       .get('#verification-google-site-verification')
       .setValue('<meta name="google-site-verification" content="Abc123"/>')
     expect(wrap.props('modelValue').verification['google-site-verification']).toBe('Abc123')
+    wrap.unmount()
+  })
+})
+
+// Fixed anonymous output following the Go embed renderer. Avoid building the
+// fixture with contentPreview, so a broken title generator cannot verify itself.
+function published() {
+  const c = normalize()
+  c.social.image = 'https://cdn.test/cover.png'
+  c.verification['msvalidate.01'] = 'Abc123'
+  c.indexing.bots.ClaudeBot = 'allow'
+  c.geo.full = true
+  const labels: Record<string, string> = {
+    '/': '首页', '/pricing': '模型广场', '/quickstart': '快速接入', '/docs': '接口文档', '/status': '服务状态'
+  }
+  const origin = site.frontend_url
+  const responses: Record<string, string> = {}
+  for (const [path, label] of Object.entries(labels)) {
+    const title = path === '/' ? 'VSVE - Portal' : label + ' - VSVE'
+    const schema = path === '/'
+      ? { '@type': ['Organization', 'WebSite'], url: origin + '/', name: 'VSVE' }
+      : { '@type': 'BreadcrumbList', itemListElement: [{ item: origin + '/' }, { item: origin + path }] }
+    responses[path] = [
+      '<!doctype html><html><head><title>' + title + '</title>',
+      '<meta name="robots" content="index, follow">',
+      '<meta name="description" content="Portal">',
+      '<link rel="canonical" href="' + origin + path + '">',
+      '<meta property="og:type" content="website">',
+      '<meta property="og:url" content="' + origin + path + '">',
+      '<meta name="twitter:card" content="summary_large_image">',
+      ...['og', 'twitter'].flatMap((kind) => [
+        '<meta name="' + kind + ':title" content="' + title + '">',
+        '<meta name="' + kind + ':description" content="Portal">',
+        '<meta name="' + kind + ':image" content="https://cdn.test/cover.png">'
+      ]),
+      path === '/' ? '<meta data-optimization-verification name="msvalidate.01" content="Abc123">' : '',
+      '<script type="application/ld+json">' + JSON.stringify(schema) + '</script>',
+      '</HEAD><body><title>Ignored body</title></body></html>'
+    ].join('')
+  }
+  responses['/sitemap.xml'] = sitemap(...Object.keys(labels))
+  responses['/robots.txt'] = [
+    ...['*', 'OAI-SearchBot', 'Claude-SearchBot', 'PerplexityBot', 'ClaudeBot'].map((agent) => 'User-agent: ' + agent + '\nAllow: /'),
+    ...['Google-Extended', 'GPTBot'].map((agent) => 'User-agent: ' + agent + '\nDisallow: /'),
+    'Sitemap: ' + origin + '/sitemap.xml'
+  ].join('\n\n')
+  responses['/llms.txt'] = '# VSVE\n\n> Portal\n\n## 官方资源\n\n' + Object.entries(labels)
+    .map(([path, label]) => '- [' + label + '](' + origin + path + ')').join('\n') + '\n'
+  responses['/llms-full.txt'] = responses['/llms.txt'] + '\n## 快速接入\n\nGuide\n\n## 接口文档\n\nDocs\n'
+  const fetcher = vi.fn(async (path: string) => {
+    const type = path.endsWith('.txt') ? 'text/plain' : path.endsWith('.xml') ? 'application/xml' : 'text/html'
+    return { ok: true, status: 200, headers: new Headers({ 'Content-Type': type }), text: async () => responses[path] }
+  })
+  vi.stubGlobal('fetch', fetcher)
+  return { c, responses, fetcher }
+}
+
+describe('anonymous publication checks', () => {
+  it.each([
+    ['8a37c75fc31bfff9', true, 'ok'],
+    ['0000000000000000', true, 'error'],
+    ['8a37c75fc31bfff9', false, 'warning']
+  ] as const)('checks uploaded cover version %s with Web Crypto available=%s', async (version, available, status) => {
+    const { c, responses } = published()
+    vi.stubGlobal('crypto', available ? webcrypto : {})
+    c.social.pages['/'].image = 'data:image/png;base64,AQID'
+    responses['/'] = responses['/'].replaceAll('https://cdn.test/cover.png',
+      'https://example.test/optimization/share-image?path=%2F&v=' + version)
+    const { issues } = await inspect(c, site, l, new AbortController().signal)
+    const problems = issues.filter((row) => row.status !== 'ok')
+    if (status === 'ok') expect(problems).toEqual([])
+    else expect(problems).toEqual([expect.objectContaining({ status, id: 'opt-image' })])
+    if (!available) expect(problems[0].detail).toContain('not verified')
+  })
+
+  it('verifies public pages and enabled documents without credentials, redirects or cross-origin requests', async () => {
+    const { c, fetcher, responses } = published()
+    const result = await inspect(c, site, l, new AbortController().signal)
+    expect(result.issues.filter((row) => row.status !== 'ok')).toEqual([])
+    expect(result.output['msvalidate.01']).toBe('Abc123')
+    expect(fetcher.mock.calls.map(([path]) => path).sort()).toEqual(Object.keys(responses).sort())
+    expect(fetcher).toHaveBeenCalledWith('/docs', expect.objectContaining({
+      mode: 'same-origin', cache: 'no-store', credentials: 'omit', redirect: 'error'
+    }))
+  })
+
+  it('finds old title overrides on both the home and secondary pages, skipping a private plaza', async () => {
+    const { c, responses, fetcher } = published()
+    responses['/'] = responses['/'].replace('<title>VSVE - Portal', '<title>Old title')
+    responses['/docs'] = responses['/docs'].replace('<title>接口文档 - VSVE', '<title>Legacy')
+    const result = await inspect(c, { ...site, model_plaza_require_auth: true }, l, new AbortController().signal)
+    const errors = result.issues.filter((row) => row.status === 'error')
+    expect(errors.find((row) => row.targetId === 'opt-home-title')?.detail).toContain('Old title')
+    expect(errors.find((row) => row.targetId === 'opt-template')?.detail).toContain('/docs')
+    expect(fetcher).not.toHaveBeenCalledWith('/pricing', expect.anything())
+  })
+
+  it.each([
+    ['/', 'name="description" content="Portal"', 'name="description" content="Old"', 'opt-description'],
+    ['/docs', 'rel="canonical"', 'rel="alternate"', 'opt-page-overrides'],
+    ['/docs', 'BreadcrumbList', 'Organization', 'opt-schema'],
+    ['/', 'twitter:image', 'old:image', 'opt-image'],
+    ['/status', 'og:description', 'old:description', 'opt-image'],
+    ['/', 'Abc123', 'Stale', 'verify-msvalidate.01'],
+    ['/', '<title>', '<title>duplicate</title><title>', 'opt-home-title'],
+    ['/robots.txt', 'ClaudeBot\nAllow', 'ClaudeBot\nDisallow', 'opt-robots'],
+    ['/llms.txt', '# VSVE', '# Old brand', 'opt-llms'],
+    ['/llms-full.txt', '/docs)', '/old)', 'opt-full']
+  ])('flags stale %s content at %s', async (path, from, to, id) => {
+    const { c, responses } = published()
+    responses[path] = responses[path].replace(from, to)
+    const { issues } = await inspect(c, site, l, new AbortController().signal)
+    expect(issues.filter((row) => row.status === 'error').map((row) => row.id)).toEqual([id])
+  })
+
+  it('does not mark an unvisited public origin as verified, and retries using the saved settings', async () => {
+    const { c, responses, fetcher } = published()
+    const draft = normalize(c)
+    draft.seo.canonical = 'https://draft.test'
+    const wrap = mount(WebsiteOptimization, {
+      props: { modelValue: draft, section: 'overview', saved: c, site, savedSite: site, dirty: true },
+      global: { plugins: [createPinia(), createI18n({ legacy: false, locale: 'en', messages: { en: {} } })] }
+    })
+    await flushPromises()
+    expect(wrap.text()).toContain('Public origin unverified')
+    expect(wrap.text()).toContain('Unsaved edits are excluded')
+    expect(wrap.text()).not.toContain('All enabled checks passed')
+    responses['/'] = responses['/'].replace('VSVE - Portal', 'Cached title')
+    await wrap.get('section header button').trigger('click')
+    await flushPromises()
+    expect(wrap.text()).toContain('Cached title')
+    expect(fetcher.mock.calls.filter(([path]) => path === '/')).toHaveLength(2)
+    wrap.unmount()
+  })
+
+  it('explains missing origin, focuses the canonical input and rechecks only after saving', async () => {
+    const { c, fetcher } = published()
+    const missing = { ...site, frontend_url: '' }
+    const draft = normalize(c)
+    const wrap = mount(WebsiteOptimization, {
+      attachTo: document.body,
+      props: {
+        modelValue: draft, section: 'indexing', saved: c, site: missing, savedSite: missing, dirty: false,
+        'onUpdate:section': (section) => wrap.setProps({ section }),
+        'onUpdate:modelValue': (modelValue) => wrap.setProps({ modelValue, dirty: true })
+      },
+      global: { plugins: [createPinia(), createI18n({ legacy: false, locale: 'zh', messages: { zh: {} } })] }
+    })
+    expect(wrap.text()).toContain('缺少公开域名')
+    await wrap.get('#opt-sitemap .opt-action').trigger('click')
+    await flushPromises()
+    expect(document.activeElement).toBe(wrap.get('#opt-canonical input').element)
+    await wrap.get('[data-section="overview"]').trigger('click')
+    await flushPromises()
+    expect(wrap.text()).toContain('暂未发布')
+    await wrap.findAll('button').find((button) => button.text().includes('使用当前域名'))!.trigger('click')
+    await flushPromises()
+    expect(wrap.text()).toContain('草稿域名')
+    expect(fetcher).not.toHaveBeenCalledWith('/sitemap.xml', expect.anything())
+    expect(c.seo.canonical).toBe('')
+    await wrap.setProps({ saved: normalize(wrap.props('modelValue')), dirty: false })
+    await flushPromises()
+    expect(fetcher).toHaveBeenCalledWith('/sitemap.xml', expect.anything())
+    expect(wrap.text()).not.toContain('草稿域名')
     wrap.unmount()
   })
 })

@@ -9,6 +9,7 @@ import Icon from '@/components/icons/Icon.vue'
 import { opsAPI, type AlertEventsQuery } from '@/api/admin/ops'
 import type { AlertEvent } from '../types'
 import { formatDateTime } from '../utils/opsFormatters'
+import { emailSeverityOptions } from '../utils/emailSeverity'
 
 const { t } = useI18n()
 const appStore = useAppStore()
@@ -39,11 +40,12 @@ const historyRangeOptions = computed(() => [
 ])
 
 const silenceDuration = ref('1h')
-const silenceDurationOptions = computed(() => [
-  { value: '1h', label: t('admin.ops.timeRange.1h') },
-  { value: '24h', label: t('admin.ops.timeRange.24h') },
-  { value: '7d', label: t('admin.ops.timeRange.7d') }
-])
+// These are future durations, unlike the dashboard's retrospective time ranges.
+const silenceDurationOptions = ['1h', '24h', '7d'].map(value => ({ value, label: value }))
+
+const emailSeverityLegend = computed(() =>
+  emailSeverityOptions(t).filter(option => option.value).map(option => option.label).join(' · ')
+)
 
 // Filters
 const timeRange = ref('24h')
@@ -373,11 +375,12 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
       <div>
         <h3 class="text-sm font-bold text-gray-900 dark:text-white">{{ t('admin.ops.alertEvents.title') }}</h3>
         <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ t('admin.ops.alertEvents.description') }}</p>
+        <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">{{ emailSeverityLegend }}</p>
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
         <Select :model-value="timeRange" :options="timeRangeOptions" class="w-[120px]" @change="timeRange = String($event || '24h')" />
-        <Select :model-value="severity" :options="severityOptions" class="w-[88px]" @change="severity = String($event || '')" />
+        <Select :model-value="severity" :options="severityOptions" class="w-[110px]" @change="severity = String($event || '')" />
         <Select :model-value="status" :options="statusOptions" class="w-[110px]" @change="status = String($event || '')" />
         <Select :model-value="emailSent" :options="emailSentOptions" class="w-[110px]" @change="emailSent = String($event || '')" />
         <button
@@ -592,12 +595,13 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
             </div>
 
             <div class="flex flex-wrap gap-2">
-              <div class="flex items-center gap-2 rounded-lg bg-white px-2 py-1 ring-1 ring-gray-200 dark:bg-dark-800 dark:ring-dark-700">
+              <div class="flex max-w-full flex-wrap items-center gap-2 rounded-lg bg-white px-2 py-1 ring-1 ring-gray-200 dark:bg-dark-800 dark:ring-dark-700">
                 <span class="text-[11px] font-bold text-gray-600 dark:text-gray-300">{{ t('admin.ops.alertEvents.detail.silence') }}</span>
                 <Select
                   :model-value="silenceDuration"
                   :options="silenceDurationOptions"
-                  class="w-[110px]"
+                  :aria-label="t('admin.ops.alertEvents.detail.silence')"
+                  class="w-[104px]"
                   @change="silenceDuration = String($event || '1h')"
                 />
                 <button type="button" class="btn btn-secondary btn-sm" :disabled="detailActionLoading" @click="silenceAlert">

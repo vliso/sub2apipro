@@ -1,18 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { onUnmounted } from 'vue'
 import { useTableLoader } from '@/composables/useTableLoader'
-
-// Mock @vueuse/core 的 useDebounceFn
-vi.mock('@vueuse/core', () => ({
-  useDebounceFn: (fn: Function, ms: number) => {
-    let timer: ReturnType<typeof setTimeout> | null = null
-    const debounced = (...args: any[]) => {
-      if (timer) clearTimeout(timer)
-      timer = setTimeout(() => fn(...args), ms)
-    }
-    debounced.cancel = () => { if (timer) clearTimeout(timer) }
-    return debounced
-  },
-}))
 
 // Mock Vue 的 onUnmounted（composable 外使用时会报错）
 vi.mock('vue', async () => {
@@ -228,6 +216,35 @@ describe('useTableLoader', () => {
       // 第二次请求的结果生效
       expect(fetchFn).toHaveBeenCalledTimes(2)
     })
+  })
+
+  it('cancels pending and active requests on unmount', async () => {
+    let finish!: (value: unknown) => void
+    const fetchFn = vi.fn().mockImplementation(() => new Promise(resolve => { finish = resolve }))
+    const { load, debouncedReload, items } = useTableLoader({ fetchFn })
+    const pending = load()
+    debouncedReload()
+    vi.mocked(onUnmounted).mock.calls[0][0]()
+    await vi.advanceTimersByTimeAsync(400)
+    expect(fetchFn).toHaveBeenCalledTimes(1)
+    expect(fetchFn.mock.calls[0][3].signal.aborted).toBe(true)
+    finish({ items: [{ id: 1 }], total: 1, pages: 1 })
+    await pending
+    expect(items.value).toEqual([])
+  })
+
+  it('ignores stale responses even when the transport ignores AbortSignal', async () => {
+    let finish!: (value: unknown) => void
+    const fetchFn = vi.fn()
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+      .mockResolvedValueOnce({ items: [{ id: 2 }], total: 2, pages: 2 })
+    const { load, items, pagination } = useTableLoader({ fetchFn })
+    const stale = load()
+    await load()
+    finish({ items: [{ id: 1 }], total: 1, pages: 1 })
+    await stale
+    expect(items.value).toEqual([{ id: 2 }])
+    expect(pagination.total).toBe(2)
   })
 
   // --- 错误处理 ---

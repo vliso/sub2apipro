@@ -226,6 +226,10 @@ export default {
         frontendUrl: '前端地址',
         frontendUrlPlaceholder: 'https://example.com',
         frontendUrlHint: '用于生成邮件中的密码重置链接，例如 https://example.com',
+        frontendUrlAllowlist: '允许的前端地址白名单（多域名）',
+        frontendUrlAllowlistPlaceholder: 'https://mirror.example.com\nhttps://alt.example.com',
+        frontendUrlAllowlistHint: '可选，每行填写一个 http(s) URL。忘记密码请求的 Origin 精确匹配白名单中的某一项时，将使用该项配置地址生成重置链接，否则回退到默认前端地址。',
+        frontendUrlAllowlistInvalid: '前端地址白名单第 {line} 行无效。请使用完整的 HTTP 或 HTTPS 地址和有效端口，去掉认证信息、查询参数和锚点。',
         totp: '双因素认证 (2FA)',
         totpHint: '允许用户使用 Google Authenticator 等应用进行二次验证',
         totpKeyNotConfigured:
@@ -721,7 +725,7 @@ export default {
         backendModeDescription:
           '禁用用户注册、公开页面和自助服务功能。仅管理员可以登录和管理平台。',
         siteName: '站点名称',
-        siteNameHint: '显示在顶栏、邮件和浏览器标题中',
+        siteNameHint: '显示在顶栏和邮件中，也是首页标题的第一部分。',
         siteNamePlaceholder: 'VSVE',
         defaultThemeMode: '默认主题模式',
         defaultThemeModeHint: '新访客首次打开站点时的默认配色模式（用户仍可在顶栏手动切换）',
@@ -744,7 +748,7 @@ export default {
         siteFavicon: '浏览器 Favicon 图标路径或数据',
         siteFaviconHint: '浏览器标签页 .ico 或正方形 PNG 路径（默认 /favicon.ico）',
         siteSubtitle: '站点副标题',
-        siteSubtitleHint: '显示在登录、注册页和页脚。未单独设置首页标题时，副标题会跟在站点名称后，留空仅显示站点名称。',
+        siteSubtitleHint: '显示在登录、注册页和页脚。首页标题自动按「站点名称 - 站点副标题」生成，留空时只显示站点名称。',
         siteSubtitlePlaceholder: '订阅转 API 转换平台',
         apiBaseUrl: 'API 端点地址',
         apiBaseUrlHint: '用于"使用密钥"、"导入到 CC Switch"和回调地址建议，留空则使用当前站点地址',

@@ -218,7 +218,7 @@ import Icon from '@/components/icons/Icon.vue'
 import PlatformIcon from '@/components/common/PlatformIcon.vue'
 import { platformLabel } from '@/utils/platformColors'
 
-interface LocalEntry extends GroupRPMOverrideEntry {}
+type LocalEntry = GroupRPMOverrideEntry
 
 const props = defineProps<{
   show: boolean

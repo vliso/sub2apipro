@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/servertiming"
@@ -150,6 +151,10 @@ func metricDuration(t *testing.T, header, metric string) float64 {
 }
 
 func TestServerTimingConnectorRecordsDriverCallsWithoutRowLifetime(t *testing.T) {
+	synctest.Test(t, checkServerTimingDriverCalls)
+}
+
+func checkServerTimingDriverCalls(t *testing.T) {
 	startedAt := time.Now()
 	collector := servertiming.New(startedAt)
 	ctx := servertiming.WithCollector(context.Background(), collector)
@@ -177,13 +182,26 @@ func TestServerTimingConnectorRecordsDriverCallsWithoutRowLifetime(t *testing.T)
 	}
 
 	// Application work between row reads must remain app time.
-	time.Sleep(30 * time.Millisecond)
+	const gap = 30 * time.Millisecond
+	checkDB := func(calls int) {
+		t.Helper()
+		header := collector.HeaderValue(time.Now(), "bypass")
+		want := float64(calls) * float64(fakeDriverDelay) / float64(time.Millisecond)
+		if got := metricDuration(t, header, "db"); got != want {
+			t.Fatalf("after %d driver calls: db=%.1fms, want %.1fms, header=%q", calls, got, want, header)
+		}
+	}
+	checkDB(4) // Connect, Exec, Query, Next
+	time.Sleep(gap)
+	checkDB(4)
 	if err := rows.Next(values); err != io.EOF {
 		t.Fatalf("rows.Next() = %v, want EOF", err)
 	}
+	checkDB(5)
 	if err := rows.Close(); err != nil {
 		t.Fatal(err)
 	}
+	checkDB(6)
 
 	header := collector.HeaderValue(time.Now(), "bypass")
 	if !strings.Contains(header, `queries=2`) {
@@ -192,8 +210,8 @@ func TestServerTimingConnectorRecordsDriverCallsWithoutRowLifetime(t *testing.T)
 	if strings.Contains(header, "sensitive") {
 		t.Fatalf("SQL text leaked into header: %q", header)
 	}
-	if app, db := metricDuration(t, header, "app"), metricDuration(t, header, "db"); app <= db {
-		t.Fatalf("row processing gap was counted as DB time: app=%.1fms db=%.1fms header=%q", app, db, header)
+	if app := metricDuration(t, header, "app"); app != float64(gap.Milliseconds()) {
+		t.Fatalf("row processing gap: app=%.1fms, want %v, header=%q", app, gap, header)
 	}
 }
 
