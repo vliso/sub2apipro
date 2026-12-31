@@ -338,7 +338,7 @@ func deepseekStatutoryHoliday(beijing time.Time) bool {
 func deepseekPeakMultiplierAt(now time.Time) float64 {
 	beijing := now.In(deepseekBeijing)
 	hour := beijing.Hour()
-	if !(hour >= 9 && hour < 12 || hour >= 14 && hour < 18) {
+	if hour < 9 || (hour >= 12 && hour < 14) || hour >= 18 {
 		return 1.0
 	}
 	if day := beijing.Weekday(); day == time.Saturday || day == time.Sunday || deepseekStatutoryHoliday(beijing) {
