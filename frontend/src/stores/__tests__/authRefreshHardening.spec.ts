@@ -29,10 +29,9 @@ describe('useAuthStore token refresh hardening (F-03)', () => {
     vi.useFakeTimers()
     localStorage.clear()
     refreshTokenMock.mockReset()
+    // 与 getCurrentUser 返回的 Axios 响应一致，确保刷新定时器是在成功读取用户资料后验证的。
     getCurrentUserMock.mockReset().mockResolvedValue({
-      id: 1,
-      email: 'u@example.com',
-      role: 'user',
+      data: { id: 1, email: 'u@example.com', role: 'user', run_mode: 'simple' },
     })
     setActivePinia(createPinia())
   })
@@ -51,6 +50,7 @@ describe('useAuthStore token refresh hardening (F-03)', () => {
     const store = useAuthStore()
     store.checkAuth()
     await vi.advanceTimersByTimeAsync(500)
+    expect(store.runMode).toBe('simple')
     // Corrupted NaN timestamp must not trigger an immediate refresh storm
     expect(refreshTokenMock).not.toHaveBeenCalled()
 

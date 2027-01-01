@@ -20,7 +20,8 @@ import (
 type DashboardHandler struct {
 	dashboardService   *service.DashboardService
 	aggregationService *service.DashboardAggregationService
-	startTime          time.Time // Server start time for uptime calculation
+	startTime          time.Time              // Server start time for uptime calculation
+	realtime           gatewayRealtimeMetrics // 仅记录当前实例的网关 HTTP 请求
 }
 
 // NewDashboardHandler creates a new admin dashboard handler
@@ -214,13 +215,8 @@ func (h *DashboardHandler) BackfillAggregation(c *gin.Context) {
 // GetRealtimeMetrics handles getting real-time system metrics
 // GET /api/v1/admin/dashboard/realtime
 func (h *DashboardHandler) GetRealtimeMetrics(c *gin.Context) {
-	// Return mock data for now
-	response.Success(c, gin.H{
-		"active_requests":       0,
-		"requests_per_minute":   0,
-		"average_response_time": 0,
-		"error_rate":            0.0,
-	})
+	// 本实例的当前并发数和最近 60 秒完成的请求，耗时单位为毫秒，错误率为百分比。
+	response.Success(c, h.realtime.snapshot(h.realtimeSecond()))
 }
 
 // GetUsageTrend handles getting usage trend data

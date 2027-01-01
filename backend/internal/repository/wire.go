@@ -83,6 +83,8 @@ var ProviderSet = wire.NewSet(
 	NewAnnouncementRepository,
 	NewAnnouncementReadRepository,
 	NewUsageLogRepository,
+	// 复用应用现有的数据库与网关连接池，避免为统计创建独立的客户端。
+	NewAdminStatsRepository,
 	NewUsageBillingRepository,
 	NewBatchImageRepository,
 	NewGeminiCachedContentRepository,

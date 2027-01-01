@@ -158,6 +158,18 @@ export default defineConfig(({ mode }) => {
               return 'vendor-airwallex'
             }
 
+            // HTTP 客户端、Markdown 和繁体转换词典的加载时机不同。
+            // 词典只在切换繁体时加载，避免首页因共享其他工具库而提前下载它。
+            if (id.includes('/marked/') || id.includes('/dompurify/')) {
+              return 'vendor-markdown'
+            }
+            if (id.includes('/opencc-js/')) {
+              return 'vendor-locale'
+            }
+            if (id.includes('/axios/')) {
+              return 'vendor-http'
+            }
+
             // 其他小型第三方库合并
             return 'vendor-misc'
           }

@@ -1,5 +1,6 @@
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { nextTick, reactive } from 'vue'
+import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import MCPOAuthAuthorizeView from '../MCPOAuthAuthorizeView.vue'
 import type { MCPAuthorization, MCPConsent } from '@/api/mcp'
@@ -32,7 +33,10 @@ const redirectURL = `${request.redirect_uri}&code=opaque-code&state=encoded-stat
 const originalLocation = window.location
 const mounted: ReturnType<typeof mount>[] = []
 function render() {
-  const wrapper = mount(MCPOAuthAuthorizeView, { global: { stubs: { Icon: true, RouterLink: true } } })
+  // 品牌组件从应用上下文读取站点配置，每次挂载独立的 Pinia，避免共用上个用例的状态。
+  const wrapper = mount(MCPOAuthAuthorizeView, {
+    global: { plugins: [createPinia()], stubs: { Icon: true, RouterLink: true } }
+  })
   mounted.push(wrapper)
   return wrapper
 }

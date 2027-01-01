@@ -135,15 +135,22 @@ func TestOllamaCloudPlatform_EntersOpenAISchedulerCandidatePool(t *testing.T) {
 	require.Equal(t, int64(77022), openAISelection.Account.ID, "openai 分组不得命中 ollama_cloud 账号")
 }
 
-// C10：TestCredentials 的 default 分支会返回 unsupported platform → 管理端
-// 「测试凭证」对新平台必定失败。
-func TestOllamaCloudPlatform_TestCredentialsSupported(t *testing.T) {
+// C10：走管理端同一条探测路径。缺少凭证必须报错，不能仅凭平台受支持就通过。
+func TestOllamaCloudPlatform_MissingCredentialsFailProbe(t *testing.T) {
 	t.Parallel()
 
-	svc := &AccountService{
+	svc := &AccountTestService{
 		accountRepo: schedulerTestOpenAIAccountRepo{accounts: []Account{
-			{ID: 77031, Platform: PlatformOllamaCloud, Type: AccountTypeAPIKey},
+			{
+				ID:          77031,
+				Platform:    PlatformOllamaCloud,
+				Type:        AccountTypeAPIKey,
+				Credentials: map[string]any{"api_protocol": APIProtocolChatCompletions},
+			},
 		}},
 	}
-	require.NoError(t, svc.TestCredentials(context.Background(), 77031))
+	result, err := svc.RunTestBackground(context.Background(), 77031, "gpt-oss:120b")
+	require.NoError(t, err)
+	require.Equal(t, "failed", result.Status)
+	require.Contains(t, result.ErrorMessage, "No API key available")
 }

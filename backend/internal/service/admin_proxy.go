@@ -217,11 +217,18 @@ func (s *adminServiceImpl) TestProxy(ctx context.Context, id int64) (*ProxyTestR
 	if err != nil {
 		return nil, err
 	}
+	return s.probeProxyLatency(ctx, proxy), nil
+}
 
-	proxyURL := proxy.URL()
-	exitInfo, latencyMs, err := s.proxyProber.ProbeProxy(ctx, proxyURL)
+// 手动测试和新建代理后的后台测速共用一次探测与缓存写入逻辑。
+// 本地缺少探测器时无法判断代理状态，返回失败并保留上次实测结果。
+func (s *adminServiceImpl) probeProxyLatency(ctx context.Context, proxy *Proxy) *ProxyTestResult {
+	if proxy == nil || s.proxyProber == nil {
+		return &ProxyTestResult{Success: false, Message: "代理探测服务未配置"}
+	}
+	exitInfo, latencyMs, err := s.proxyProber.ProbeProxy(ctx, proxy.URL())
 	if err != nil {
-		s.saveProxyLatency(ctx, id, &ProxyLatencyInfo{
+		s.saveProxyLatency(ctx, proxy.ID, &ProxyLatencyInfo{
 			Success:   false,
 			Message:   err.Error(),
 			UpdatedAt: time.Now(),
@@ -229,13 +236,12 @@ func (s *adminServiceImpl) TestProxy(ctx context.Context, id int64) (*ProxyTestR
 		return &ProxyTestResult{
 			Success: false,
 			Message: err.Error(),
-		}, nil
+		}
 	}
 
-	latency := latencyMs
-	s.saveProxyLatency(ctx, id, &ProxyLatencyInfo{
+	s.saveProxyLatency(ctx, proxy.ID, &ProxyLatencyInfo{
 		Success:     true,
-		LatencyMs:   &latency,
+		LatencyMs:   &latencyMs,
 		Message:     "Proxy is accessible",
 		IPAddress:   exitInfo.IP,
 		Country:     exitInfo.Country,
@@ -253,7 +259,7 @@ func (s *adminServiceImpl) TestProxy(ctx context.Context, id int64) (*ProxyTestR
 		Region:      exitInfo.Region,
 		Country:     exitInfo.Country,
 		CountryCode: exitInfo.CountryCode,
-	}, nil
+	}
 }
 
 func (s *adminServiceImpl) CheckProxyQuality(ctx context.Context, id int64) (*ProxyQualityCheckResult, error) {
@@ -521,34 +527,6 @@ func (s *adminServiceImpl) saveProxyQualitySnapshot(ctx context.Context, proxyID
 		info.City = exitInfo.City
 	}
 	s.saveProxyLatency(ctx, proxyID, info)
-}
-
-func (s *adminServiceImpl) probeProxyLatency(ctx context.Context, proxy *Proxy) {
-	if s.proxyProber == nil || proxy == nil {
-		return
-	}
-	exitInfo, latencyMs, err := s.proxyProber.ProbeProxy(ctx, proxy.URL())
-	if err != nil {
-		s.saveProxyLatency(ctx, proxy.ID, &ProxyLatencyInfo{
-			Success:   false,
-			Message:   err.Error(),
-			UpdatedAt: time.Now(),
-		})
-		return
-	}
-
-	latency := latencyMs
-	s.saveProxyLatency(ctx, proxy.ID, &ProxyLatencyInfo{
-		Success:     true,
-		LatencyMs:   &latency,
-		Message:     "Proxy is accessible",
-		IPAddress:   exitInfo.IP,
-		Country:     exitInfo.Country,
-		CountryCode: exitInfo.CountryCode,
-		Region:      exitInfo.Region,
-		City:        exitInfo.City,
-		UpdatedAt:   time.Now(),
-	})
 }
 
 func (s *adminServiceImpl) attachProxyLatency(ctx context.Context, proxies []ProxyWithAccountCount) {

@@ -1,9 +1,17 @@
 #!/bin/bash
 set -euo pipefail
 
+# 安装脚本要求 Bash 4+，macOS 系统自带 Bash 3.2 时跳过执行，避免把环境限制误报成安装器失败。
+if (( BASH_VERSINFO[0] < 4 )); then
+    echo "install pricing archive checks skipped: Bash 4+ is required"
+    exit 0
+fi
+
 ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 WORK_DIR=$(mktemp -d)
 trap 'rm -rf "$WORK_DIR"' EXIT
+
+# 用 POSIX sed 删除安装脚本末行，避免 macOS 不支持 head -n -1。
 price_file=model_prices_and_context_window.json
 archive=sub2apipro_0.2.34_linux_amd64.tar.gz
 
@@ -22,7 +30,7 @@ for layout in resources/model-pricing backend/resources/model-pricing; do
     (cd "$WORK_DIR" && sha256sum "$archive" > checksums.txt)
 
     (
-        source <(head -n -1 "$ROOT_DIR/deploy/install.sh")
+        source /dev/stdin <<< "$(sed '$d' "$ROOT_DIR/deploy/install.sh")"
         INSTALL_DIR="$WORK_DIR/install"
         LATEST_VERSION=v0.2.34
         OS=linux

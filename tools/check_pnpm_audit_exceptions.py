@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# 延迟解析类型注解，兼容 macOS 常见的 Python 3.9 运行环境。
+from __future__ import annotations
+
 import argparse
 import json
 import sys
@@ -147,6 +150,17 @@ def main() -> int:
 
     with open(args.audit, "r", encoding="utf-8") as handle:
         audit = json.load(handle)
+
+    # pnpm 在网络或审计服务失败时会输出顶层 error。此前只遍历漏洞字段，
+    # 这类失败可能被误判为“没有漏洞”，因此必须让 CI 明确失败。
+    audit_error = audit.get("error")
+    if audit_error:
+        if isinstance(audit_error, dict):
+            detail = audit_error.get("summary") or audit_error.get("message") or str(audit_error)
+        else:
+            detail = str(audit_error)
+        sys.stderr.write(f"pnpm audit failed: {detail}\n")
+        return 1
 
     # 读取异常清单并建立索引，便于快速匹配包名 + advisory。
     exceptions = parse_exceptions(args.exceptions)

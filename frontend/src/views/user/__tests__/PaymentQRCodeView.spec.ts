@@ -61,6 +61,9 @@ beforeEach(() => {
   draw.mockReset().mockResolvedValue(undefined)
   push.mockReset()
   cancelOrder.mockReset()
+  // jsdom 没有二维画布，模拟浏览器无法绘制附加图标时仍能正常轮询的分支。
+  const getContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+  return () => getContext.mockRestore()
 })
 afterEach(() => {
   window.localStorage.clear()
@@ -136,6 +139,7 @@ it('draws once and ignores an in-flight success after expiry', async () => {
   const view = mountView()
   await vi.advanceTimersByTimeAsync(4999)
   expect(draw).toHaveBeenCalledTimes(1)
+  expect(HTMLCanvasElement.prototype.getContext).toHaveBeenCalledWith('2d')
   expect(view.find('canvas').exists()).toBe(true)
   await vi.advanceTimersByTimeAsync(1)
   finish({ status: 'PAID' })

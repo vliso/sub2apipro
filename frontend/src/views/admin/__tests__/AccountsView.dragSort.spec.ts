@@ -53,7 +53,8 @@ const DataTableStub = {
         <span v-for="column in columns" :key="column.key" :data-column="column.key" />
       </div>
       <div v-for="(row, index) in data" :key="row.id" :data-row-id="row.id">
-        <slot name="cell-sort_order" :row="row" :value="row.sort_order" :index="index" />
+        <!-- 序号列已移除，拖拽手柄随名称列渲染。 -->
+        <slot name="cell-name" :row="row" :value="row.name" :index="index" />
         <span data-test="row-name">{{ row.name }}</span>
       </div>
       <button data-test="trigger-reorder" @click="$emit('reorder', { oldIndex: 2, newIndex: 0 })" />
@@ -124,7 +125,7 @@ describe('admin AccountsView drag-and-drop sort_order', () => {
     })
   })
 
-  it('hides raw DB id by default, requests sort_order asc, and displays continuous 1..N numbers', async () => {
+  it('hides raw DB id and visible sequence column while retaining manual sort requests', async () => {
     const wrapper = mountView()
     await flushPromises()
 
@@ -135,12 +136,9 @@ describe('admin AccountsView drag-and-drop sort_order', () => {
       expect.any(Object)
     )
     expect(wrapper.find('[data-column="id"]').exists()).toBe(false)
-    expect(wrapper.find('[data-column="sort_order"]').exists()).toBe(true)
+    expect(wrapper.find('[data-column="sort_order"]').exists()).toBe(false)
     expect(wrapper.get('[data-test="data-table"]').attributes('data-draggable')).toBe('true')
-
-    // Even with gapped DB IDs (2, 5, 9), UI shows clean continuous 1, 2, 3
-    const numbers = wrapper.findAll('[data-test="account-seq-number"]').map(el => el.text().trim())
-    expect(numbers).toEqual(['1', '2', '3'])
+    expect(wrapper.findAll('[data-test="account-drag-handle"]')).toHaveLength(3)
   })
 
   it('optimistically reorders rows and persists sequential sort_order values', async () => {

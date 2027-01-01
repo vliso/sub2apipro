@@ -16,6 +16,7 @@ import (
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/timezone"
 )
 
 // User management implementations
@@ -710,13 +711,34 @@ func (s *adminServiceImpl) GetUserRPMStatus(ctx context.Context, userID int64) (
 }
 
 func (s *adminServiceImpl) GetUserUsageStats(ctx context.Context, userID int64, period string) (any, error) {
-	// Return mock data for now
+	// 与管理端用量筛选保持同一时段口径。所有聚合共用一个结束时间，
+	// 由仓储按用户 ID 和左闭右开的时间窗口过滤，不在内存中加载明细。
+	end := timezone.Now()
+	var start time.Time
+	switch period {
+	case "today":
+		start = timezone.StartOfDay(end)
+	case "week":
+		start = end.AddDate(0, 0, -7)
+	case "month":
+		start = end.AddDate(0, -1, 0)
+	default:
+		return nil, infraerrors.BadRequest("INVALID_USAGE_PERIOD", "period must be today, week or month")
+	}
+	if _, err := s.userRepo.GetByID(ctx, userID); err != nil {
+		return nil, err
+	}
+	stats, err := s.statsRepo.GetUserStatsAggregated(ctx, userID, start, end)
+	if err != nil {
+		return nil, err
+	}
+	// total_cost 与用量报表同为标准费用，不将其混同为实际扣款。
 	return map[string]any{
 		"period":          period,
-		"total_requests":  0,
-		"total_cost":      0.0,
-		"total_tokens":    0,
-		"avg_duration_ms": 0,
+		"total_requests":  stats.TotalRequests,
+		"total_cost":      stats.TotalCost,
+		"total_tokens":    stats.TotalTokens,
+		"avg_duration_ms": stats.AverageDurationMs,
 	}, nil
 }
 

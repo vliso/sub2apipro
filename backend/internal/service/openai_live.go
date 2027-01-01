@@ -144,8 +144,7 @@ func (s *OpenAIGatewayService) CreateLiveCall(
 	}
 
 	excluded := make(map[int64]struct{})
-	// Live 按通话时长计费，不属于 token 利润门的语义范围：显式豁免，避免
-	// 防御性装门按文本 D 过滤 Live 账号池且门与计费时刻不同源。
+	// Live 目前只记录会话时长，未按 token 计费。跳过文本利润门，避免按文本售价过滤 Live 账号。
 	ctx = WithOpenAIProfitControlSuppressed(ctx)
 	var lastErr error
 	for attempt := 0; attempt <= 3; attempt++ {
@@ -815,12 +814,18 @@ func (s *OpenAIGatewayService) finalizeLiveCall(record *LiveCallRecord) {
 		return
 	}
 	s.releaseLiveLease(record.AccountID, record.UserID, record.APIKeyID, record.LeaseID)
-	if s.usageLogRepo == nil {
-		return
-	}
 	duration := int(time.Since(record.CreatedAt).Milliseconds())
 	if duration < 0 {
 		duration = 0
+	}
+	// 仅首次关闭时记录零扣费事件，便于按分组核对未计费时长。日志中不包含会话标识、用户信息和通话内容。
+	logger.L().Info("openai_live_unbilled",
+		zap.Int64("group_id", record.GroupID),
+		zap.Int("duration_ms", duration),
+		zap.Bool("subscription", record.SubscriptionID > 0),
+	)
+	if s.usageLogRepo == nil {
+		return
 	}
 	inboundEndpoint := record.InboundEndpoint
 	upstreamEndpoint := "/backend-api/codex/realtime/calls"
@@ -830,11 +835,8 @@ func (s *OpenAIGatewayService) finalizeLiveCall(record *LiveCallRecord) {
 	if record.SubscriptionID > 0 {
 		billingType = BillingTypeSubscription
 	}
-	// TODO(billing): Live 会话目前不计费：TotalCost/ActualCost 恒为 0，完全绕过
-	// recordUsageCore/applyUsageBilling，余额模式下极低余额也能反复开启最长
-	// liveMaxSessionDuration 的会话。若确认按时长计费，应在此接入计费管道；
-	// 若确认有意免费，删除本注释即可（零值行为由
-	// TestFinalizeLiveCallIsIdempotentAndWritesZeroUsage 锁定）。
+	// BillingType 仅标明用量归属。Live 尚无独立定价，余额与订阅均保留零费用，
+	// 不扣减余额或套餐额度，也不套用 Grok Voice 的分组单价。
 	//
 	// 这是该会话唯一一次落库机会（MarkLiveCallClosed 已标记 first），失败即永久
 	// 丢失，因此走带日志与同步兜底的 writeUsageLogBestEffort（issue #3656）。

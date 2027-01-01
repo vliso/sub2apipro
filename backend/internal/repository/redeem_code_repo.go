@@ -18,6 +18,9 @@ type redeemCodeRepository struct {
 	client *dbent.Client
 }
 
+// 构造函数只暴露基础仓储接口，编译时额外检查管理端需要的统计能力。
+var _ service.RedeemCodeStatsRepository = (*redeemCodeRepository)(nil)
+
 func NewRedeemCodeRepository(client *dbent.Client) service.RedeemCodeRepository {
 	return &redeemCodeRepository{client: client}
 }
@@ -163,6 +166,55 @@ func (r *redeemCodeRepository) ListWithFilters(ctx context.Context, params pagin
 	outCodes := redeemCodeEntitiesToService(codes)
 
 	return outCodes, paginationResultFromTotal(int64(total), params), nil
+}
+
+// AggregateRedeemCodes 按类型一次聚合，避免分页拉取兑换码和关联用户，也让各状态共用同一份快照。
+func (r *redeemCodeRepository) AggregateRedeemCodes(ctx context.Context, now time.Time) (service.RedeemCodeStats, error) {
+	// 与列表的筛选规则保持一致，只有未使用的码会自然过期。禁用码仍计入总数和类型分布。
+	// 金额只累计正面额余额码，避免混入并发数、订阅天数、人工调账和扣减记录。
+	const query = `
+		SELECT type, COUNT(*),
+		       COUNT(*) FILTER (WHERE status = $1 AND (expires_at IS NULL OR expires_at > $2)),
+		       COUNT(*) FILTER (WHERE status = $3),
+		       COUNT(*) FILTER (WHERE status = $4 OR (status = $1 AND expires_at <= $2)),
+		       COALESCE(SUM(value) FILTER (WHERE type = $5 AND value > 0), 0),
+		       COALESCE(SUM(value) FILTER (WHERE type = $5 AND value > 0 AND status = $3), 0)
+		FROM redeem_codes
+		GROUP BY type`
+	rows, err := clientFromContext(ctx, r.client).QueryContext(ctx, query,
+		service.StatusUnused, now, service.StatusUsed, service.StatusExpired, service.RedeemTypeBalance)
+	if err != nil {
+		return service.RedeemCodeStats{}, err
+	}
+	defer func() { _ = rows.Close() }()
+
+	// 空表也提供前端约定的四类计数，并兼容旧客户端读取的 trial 字段。
+	stats := service.RedeemCodeStats{ByType: map[string]int64{
+		service.RedeemTypeBalance:      0,
+		service.RedeemTypeConcurrency:  0,
+		service.RedeemTypeSubscription: 0,
+		service.RedeemTypeInvitation:   0,
+		"trial":                        0,
+	}}
+	for rows.Next() {
+		var codeType string
+		var total, active, used, expired int64
+		var value, distributed float64
+		if err := rows.Scan(&codeType, &total, &active, &used, &expired, &value, &distributed); err != nil {
+			return service.RedeemCodeStats{}, err
+		}
+		stats.ByType[codeType] = total
+		stats.TotalCodes += total
+		stats.ActiveCodes += active
+		stats.UsedCodes += used
+		stats.ExpiredCodes += expired
+		stats.TotalValue += value
+		stats.TotalValueDistributed += distributed
+	}
+	if err := rows.Err(); err != nil {
+		return service.RedeemCodeStats{}, err
+	}
+	return stats, nil
 }
 
 func redeemCodeListOrder(params pagination.PaginationParams) []func(*entsql.Selector) {

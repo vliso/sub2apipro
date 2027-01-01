@@ -693,20 +693,43 @@ func (s *RedeemService) Delete(ctx context.Context, id int64) error {
 	return nil
 }
 
-// GetStats 获取兑换码统计信息
-func (s *RedeemService) GetStats(ctx context.Context) (map[string]any, error) {
-	// TODO: 实现统计逻辑
-	// 统计未使用、已使用的兑换码数量
-	// 统计总面值等
+// RedeemCodeStats 区分全部余额码面值和实际发放金额，保留管理端现有响应字段。
+type RedeemCodeStats struct {
+	TotalCodes            int64            `json:"total_codes"`
+	ActiveCodes           int64            `json:"active_codes"`
+	UsedCodes             int64            `json:"used_codes"`
+	ExpiredCodes          int64            `json:"expired_codes"`
+	TotalValueDistributed float64          `json:"total_value_distributed"`
+	ByType                map[string]int64 `json:"by_type"`
+	TotalValue            float64          `json:"-"`
+}
 
-	stats := map[string]any{
-		"total_codes":  0,
-		"unused_codes": 0,
-		"used_codes":   0,
-		"total_value":  0.0,
+// RedeemCodeStatsRepository 只约束统计查询，兑换和核销流程无需依赖聚合能力。
+type RedeemCodeStatsRepository interface {
+	AggregateRedeemCodes(ctx context.Context, now time.Time) (RedeemCodeStats, error)
+}
+
+// GetAdminStats 统一使用同一个截止时间，查询不可用时返回错误，避免误报为没有兑换码。
+func (s *RedeemService) GetAdminStats(ctx context.Context) (RedeemCodeStats, error) {
+	repo, ok := s.redeemRepo.(RedeemCodeStatsRepository)
+	if !ok {
+		return RedeemCodeStats{}, errors.New("redeem code statistics not configured")
 	}
+	return repo.AggregateRedeemCodes(ctx, time.Now())
+}
 
-	return stats, nil
+// GetStats 复用管理端聚合结果，兼容原服务的 unused_codes 和 total_value 字段。
+func (s *RedeemService) GetStats(ctx context.Context) (map[string]any, error) {
+	stats, err := s.GetAdminStats(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"total_codes":  stats.TotalCodes,
+		"unused_codes": stats.ActiveCodes,
+		"used_codes":   stats.UsedCodes,
+		"total_value":  stats.TotalValue,
+	}, nil
 }
 
 // GetUserHistory 获取用户的兑换历史

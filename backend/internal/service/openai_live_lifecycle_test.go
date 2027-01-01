@@ -310,6 +310,48 @@ func TestFinalizeLiveCallIsIdempotentAndWritesZeroUsage(t *testing.T) {
 	require.Zero(t, log.ActualCost)
 }
 
+// 观察器、代理和超时回收可能同时关闭同一会话。订阅用量应只记一次，且不扣费。
+func TestFinalizeLiveCallConcurrentSubscription(t *testing.T) {
+	record := &LiveCallRecord{
+		CallHash:       hashLiveCallID("call_subscription"),
+		AccountID:      11,
+		APIKeyID:       22,
+		UserID:         33,
+		GroupID:        44,
+		SubscriptionID: 55,
+		LeaseID:        "lease-subscription",
+		CreatedAt:      time.Now().Add(-time.Second),
+		ExpiresAt:      time.Now().Add(time.Hour),
+		Controller:     LiveControllerPending,
+	}
+	store := &liveTestStore{}
+	require.NoError(t, store.SaveLiveCall(context.Background(), record, time.Hour))
+	cache := &liveTestConcurrencyCache{}
+	usage := &liveTestUsageRepo{}
+	svc := &OpenAIGatewayService{
+		cache:              store,
+		concurrencyService: NewConcurrencyService(cache),
+		usageLogRepo:       usage,
+	}
+
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() { svc.finalizeLiveCall(record) })
+	}
+	wg.Wait()
+
+	require.Equal(t, 1, cache.releases)
+	require.Len(t, usage.logs, 1)
+	log := usage.logs[0]
+	require.Equal(t, BillingTypeSubscription, log.BillingType)
+	require.Equal(t, &record.SubscriptionID, log.SubscriptionID)
+	require.Equal(t, &record.GroupID, log.GroupID)
+	require.NotNil(t, log.DurationMs)
+	require.GreaterOrEqual(t, *log.DurationMs, 1000)
+	require.Zero(t, log.TotalCost)
+	require.Zero(t, log.ActualCost)
+}
+
 func TestGetLiveCallForIdentityRejectsMismatchedCaller(t *testing.T) {
 	groupID := int64(44)
 	record := &LiveCallRecord{

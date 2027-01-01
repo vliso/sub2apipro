@@ -21,7 +21,7 @@ import (
 
 // RegisterGatewayRoutes 注册 API 网关路由（Claude/OpenAI/Gemini 兼容）
 func RegisterGatewayRoutes(
-	r *gin.Engine,
+	engine *gin.Engine,
 	h *handler.Handlers,
 	apiKeyAuth middleware.APIKeyAuthMiddleware,
 	apiKeyService *service.APIKeyService,
@@ -31,6 +31,12 @@ func RegisterGatewayRoutes(
 	compositeResolver *service.CompositeRouteResolver,
 	cfg *config.Config,
 ) {
+	// 所有网关入口和根路径别名共用这一层，鉴权前的拒绝也计入；不统计管理端轮询及静态资源。
+	r := engine.Group("")
+	if h != nil && h.Admin != nil && h.Admin.Dashboard != nil {
+		r.Use(h.Admin.Dashboard.TrackGatewayRequest)
+	}
+
 	bodyMemoryBudget := pkghttputil.NewBodyMemoryBudget(cfg.Gateway.RequestBodyMemoryBudgetBytes)
 	bodyLimit := middleware.RequestBodyLimit(cfg.Gateway.MaxBodySize, bodyMemoryBudget)
 	textBodyLimit := middleware.RequestBodyLimit(cfg.Gateway.TextMaxBodySize, bodyMemoryBudget)

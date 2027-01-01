@@ -556,11 +556,6 @@ func (s *stubAdminService) DeleteAccount(ctx context.Context, id int64) error {
 	return nil
 }
 
-func (s *stubAdminService) RefreshAccountCredentials(ctx context.Context, id int64) (*service.Account, error) {
-	account := service.Account{ID: id, Name: "account", Status: service.StatusActive}
-	return &account, nil
-}
-
 func (s *stubAdminService) ClearAccountError(ctx context.Context, id int64) (*service.Account, error) {
 	account := service.Account{ID: id, Name: "account", Status: service.StatusActive}
 	return &account, nil
@@ -859,3 +854,12 @@ func (s *stubAdminService) CreateShadow(ctx context.Context, parentID int64, opt
 
 // Ensure stub implements interface.
 var _ service.AdminService = (*stubAdminService)(nil)
+
+// 用非零且随 ID 变化的结果校验路由传参，防止占位响应再次通过冒烟测试。
+func (s *stubAdminService) GetGroupStats(_ context.Context, id int64) (*service.AdminGroupStats, error) {
+	return &service.AdminGroupStats{TotalAPIKeys: id, TotalRequests: 35, TotalCost: 1.5}, nil
+}
+
+func (s *stubAdminService) GetProxyStats(_ context.Context, id int64) (*service.AdminProxyStats, error) {
+	return &service.AdminProxyStats{TotalAccounts: id, TotalRequests: 40, SuccessRate: 75}, nil
+}

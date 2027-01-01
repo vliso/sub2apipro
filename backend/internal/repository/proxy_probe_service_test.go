@@ -93,6 +93,42 @@ func (s *ProxyProbeServiceSuite) TestProbeProxy_Success_IPifyFallback() {
 	require.Equal(s.T(), "5.6.7.8", info.IP)
 }
 
+// 探测站点即使返回 200 和 success，缺少出口 IP 也必须尝试下一站。
+func (s *ProxyProbeServiceSuite) TestProbeProxy_MissingIPUsesFallback() {
+	s.setupProxyServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.RequestURI, "ip-api.com") {
+			_, _ = io.WriteString(w, `{"status":"success"}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"ip":"2001:db8::5"}`)
+	}))
+	info, _, err := s.prober.ProbeProxy(s.ctx, s.proxySrv.URL)
+	require.NoError(s.T(), err)
+	require.Equal(s.T(), "2001:db8::5", info.IP)
+}
+
+// 各种格式的错误页都不得被缓存为成功的代理出口。
+func (s *ProxyProbeServiceSuite) TestProbeProxy_InvalidExitIP() {
+	s.setupProxyServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/json":
+			_, _ = io.WriteString(w, `{"status":"success","query":"unknown"}`)
+		case "/ip":
+			_, _ = io.WriteString(w, `{"ip":"unavailable"}`)
+		case "/trace":
+			_, _ = io.WriteString(w, "ip=unavailable\n")
+		}
+	}))
+	s.prober.configuredProbeURLs = []configuredProbeTarget{
+		{url: "http://probe.example/json", parser: "ip-api"},
+		{url: "http://probe.example/ip", parser: "ipify"},
+		{url: "http://probe.example/trace", parser: "chatgpt-trace"},
+	}
+	info, _, err := s.prober.ProbeProxy(s.ctx, s.proxySrv.URL)
+	require.ErrorContains(s.T(), err, "invalid exit IP")
+	require.Nil(s.T(), info)
+}
+
 func (s *ProxyProbeServiceSuite) TestProbeProxy_AllFailed() {
 	s.setupProxyServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)

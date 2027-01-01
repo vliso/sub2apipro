@@ -3,6 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Channel, CreateChannelRequest, UpdateChannelRequest } from '@/api/admin/channels'
 import ChannelsView from '@/views/admin/ChannelsView.vue'
+import { ActionTableStub } from './actionTableStub'
 import PricingEntryCard from '@/components/admin/channel/PricingEntryCard.vue'
 
 const { list, create, update, getGroups, showError } = vi.hoisted(() => ({
@@ -36,10 +37,7 @@ function mountView() {
         BaseDialog: defineComponent({
           props: ['show'], template: '<section v-if="show"><slot /><slot name="footer" /></section>'
         }),
-        DataTable: defineComponent({
-          props: ['data'],
-          template: '<div v-for="row in data" :key="row.id"><slot name="cell-actions" :row="row" /></div>'
-        }),
+        DataTable: ActionTableStub,
         Pagination: true, ConfirmDialog: true, EmptyState: true,
         Select: true, Icon: true, PlatformIcon: true
       }

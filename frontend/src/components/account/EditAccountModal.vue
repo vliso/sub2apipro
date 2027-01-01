@@ -3556,7 +3556,17 @@
     </form>
 
     <template #footer>
-      <div v-if="account" class="flex flex-wrap justify-end gap-3">
+      <div v-if="account" class="flex flex-wrap items-center justify-between gap-3">
+        <button
+          v-if="canReauthorize"
+          type="button"
+          class="btn btn-secondary text-blue-600 dark:text-blue-400"
+          data-testid="edit-account-reauthorize"
+          @click="handleReauthorize"
+        >
+          {{ t('admin.accounts.reAuthorize') }}
+        </button>
+        <div class="flex flex-wrap justify-end gap-3">
         <button @click="handleClose" type="button" class="btn btn-secondary">
           {{ t('common.cancel') }}
         </button>
@@ -3589,6 +3599,7 @@
           </svg>
           {{ submitting ? t('admin.accounts.updating') : t('common.update') }}
         </button>
+        </div>
       </div>
     </template>
   </BaseDialog>
@@ -3753,6 +3764,7 @@ const props = defineProps<Props>()
 const emit = defineEmits<{
   close: []
   updated: [account: Account]
+  reauthorize: [account: Account]
 }>()
 
 const { t } = useI18n()
@@ -3773,6 +3785,12 @@ const selectableGroups = computed(() => {
 // Spark 影子账号(parent_account_id 非空):代理恒继承母账号,不可独立编辑(外审 B/P1),
 // 故隐藏代理选择器。
 const isSparkShadow = computed(() => props.account?.parent_account_id != null)
+
+// 影子账号不持有独立凭据，只有可直接替换凭据的 OAuth/Setup Token 账号显示入口。
+const canReauthorize = computed(() => {
+  if (!props.account || isSparkShadow.value) return false
+  return props.account.type === 'oauth' || props.account.type === 'setup-token'
+})
 
 const hideAccountLongContextBilling = computed(() => {
   return allSelectedGroupsEnableLongContextPricing(form.group_ids, props.groups)
@@ -6005,6 +6023,13 @@ const handleClose = () => {
   antigravityMixedChannelConfirmed.value = false
   clearMixedChannelDialog()
   emit('close')
+}
+
+const handleReauthorize = () => {
+  if (!props.account || !canReauthorize.value) return
+  // 编辑草稿不会自动合并到重新授权请求，先明确提示避免用户误以为草稿已保存。
+  if (typeof window !== 'undefined' && !window.confirm(t('admin.accounts.reAuthorizeDiscardDraft'))) return
+  emit('reauthorize', props.account)
 }
 
 const persistGrokMediaEligibility = async (accountID: number, updatedAccount: Account): Promise<Account> => {

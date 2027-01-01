@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -59,10 +60,7 @@ const (
 
 // probeURLs 按优先级排列的内置探测 URL 列表。
 // 某些 AI API 专用代理只允许访问特定域名，因此需要多个备选。
-var probeURLs = []struct {
-	url    string
-	parser string
-}{
+var probeURLs = []configuredProbeTarget{
 	{"http://ip-api.com/json/?lang=zh-CN", "ip-api"},
 	{"http://api64.ipify.org?format=json", "ipify"},
 }
@@ -92,19 +90,14 @@ func (s *proxyProbeService) ProbeProxy(ctx context.Context, proxyURL string) (*s
 		return nil, 0, fmt.Errorf("failed to create proxy client: %w", err)
 	}
 
-	var lastErr error
-	if len(s.configuredProbeURLs) > 0 {
-		for _, probe := range s.configuredProbeURLs {
-			exitInfo, latencyMs, err := s.probeWithURL(ctx, client, probe.url, probe.parser)
-			if err == nil {
-				return exitInfo, latencyMs, nil
-			}
-			lastErr = err
-		}
-		return nil, 0, fmt.Errorf("all probe URLs failed, last error: %w", lastErr)
+	// 自定义列表完全覆盖内置地址，失败时只在选定的列表内按顺序重试。
+	targets := s.configuredProbeURLs
+	if len(targets) == 0 {
+		targets = probeURLs
 	}
 
-	for _, probe := range probeURLs {
+	var lastErr error
+	for _, probe := range targets {
 		exitInfo, latencyMs, err := s.probeWithURL(ctx, client, probe.url, probe.parser)
 		if err == nil {
 			return exitInfo, latencyMs, nil
@@ -146,16 +139,27 @@ func (s *proxyProbeService) probeWithURL(ctx context.Context, client *http.Clien
 		return nil, latencyMs, fmt.Errorf("proxy probe response exceeds limit: %d", maxResponseBytes)
 	}
 
+	// 各探测源返回不同格式，解析后统一校验出口地址。无效的成功响应交给
+	// ProbeProxy 尝试下一站，避免将空值或错误文案缓存为可用出口。
+	var info *service.ProxyExitInfo
 	switch parser {
 	case "ip-api":
-		return s.parseIPAPI(body, latencyMs)
+		info, _, err = s.parseIPAPI(body, latencyMs)
 	case "ipify":
-		return s.parseIPify(body, latencyMs)
+		info, _, err = s.parseIPify(body, latencyMs)
 	case "chatgpt-trace":
-		return s.parseChatGPTTrace(body, latencyMs)
+		info, _, err = s.parseChatGPTTrace(body, latencyMs)
 	default:
 		return nil, latencyMs, fmt.Errorf("unknown parser: %s", parser)
 	}
+	if err != nil {
+		return nil, latencyMs, err
+	}
+	info.IP = strings.TrimSpace(info.IP)
+	if net.ParseIP(info.IP) == nil {
+		return nil, latencyMs, fmt.Errorf("%s: invalid exit IP", parser)
+	}
+	return info, latencyMs, nil
 }
 
 func (s *proxyProbeService) parseIPAPI(body []byte, latencyMs int64) (*service.ProxyExitInfo, int64, error) {

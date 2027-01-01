@@ -50,7 +50,13 @@ jobs:
       - name: Run pnpm audit
         working-directory: frontend
         run: |
-          pnpm audit --prod --audit-level=high --json > audit.json || true
+          # pnpm 对高危漏洞会返回非零，暂时关闭 errexit 交给异常清单脚本判定。
+          # 审计 JSON 中的网络/服务错误会由脚本显式拒绝，不能静默当作通过。
+          set +e
+          pnpm audit --prod --audit-level=high --json > audit.json
+          audit_status=$?
+          set -e
+          test -s audit.json || { echo "pnpm audit produced no report (exit $audit_status)" >&2; exit 1; }
       - name: Check audit exceptions
         run: |
           python tools/check_pnpm_audit_exceptions.py \

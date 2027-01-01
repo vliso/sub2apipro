@@ -338,6 +338,18 @@ describe('EditAccountModal', () => {
 
   afterEach(() => vi.useRealTimers())
 
+  it('emits reauthorize for an OAuth account without creating a replacement account', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const account = buildOpenAIOAuthParentAccount()
+    const wrapper = mountModal(account)
+
+    await wrapper.get('[data-testid="edit-account-reauthorize"]').trigger('click')
+
+    expect(wrapper.emitted('reauthorize')).toEqual([[account]])
+    expect(wrapper.emitted('updated')).toBeUndefined()
+    confirm.mockRestore()
+  })
+
   it('uses the saved connection until the administrator changes the upstream', async () => {
     const account = buildAccount()
     account.notes = 'local notes'

@@ -104,7 +104,8 @@ export default {
       },
       dragSort: {
         handleTitle: 'Drag to reorder (display only, does not affect routing or billing)',
-        disabledTitle: 'Sort by "#" ascending with no active filters to drag and reorder',
+        disabledTitle: 'Restore manual sorting and clear filters/search to drag and reorder',
+        restoreManual: 'Restore manual sorting',
         updated: 'Account order saved',
         failed: 'Failed to save account order'
       },
@@ -264,7 +265,6 @@ export default {
         tempUnschedulableUntil: 'Resumes {time}'
       },
       columns: {
-        order: '#',
         name: 'Name',
         id: 'Account ID',
         platformType: 'Platform/Type',
@@ -536,6 +536,7 @@ export default {
       },
       testConnection: 'Test Connection',
       reAuthorize: 'Re-Authorize',
+      reAuthorizeDiscardDraft: 'Unsaved edits will be discarded when re-authorizing. Continue?',
       refreshToken: 'Refresh Token',
       refreshTokenHint: 'Tokens are refreshed automatically in the background. Frequent manual refreshes can race the automatic refresh and invalidate the token, pausing the account.',
       refreshTokenFrequentWarning: 'Less than a minute since the last manual refresh: frequent refreshes can race the background auto-refresh and invalidate the token. Only retry when necessary.',

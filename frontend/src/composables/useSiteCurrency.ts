@@ -7,6 +7,7 @@
  */
 
 import { computed, ref } from 'vue'
+import { apiClient } from '@/api/client'
 
 export type SiteCurrencyCode =
   | 'CNY'
@@ -108,7 +109,8 @@ export async function refreshDisplayRates(): Promise<void> {
   }
   ratesFetchInFlight = (async () => {
     try {
-      const { apiClient } = await import('@/api/client')
+      // 该模块在主应用中已经被大量静态使用，保持静态导入可以避免构建时
+      // 同一个模块同时生成动态与静态依赖，消除无法拆包的 Rollup 警告。
       const { data } = await apiClient.get<DisplayRates>('/settings/exchange-rates', { timeout: 7000 })
       const entries = data?.rates ? Object.values(data.rates).filter((v) => typeof v === 'number' && Number.isFinite(v) && v > 0) : []
       if (data?.date && entries.length > 0) liveRates.value = data

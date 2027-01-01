@@ -2,6 +2,7 @@ package admin
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,36 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// 只替换数据库查询，让 handler 测试走真实统计服务并验证请求取消能传到仓储。
+type redeemStatsTestRepo struct {
+	service.RedeemCodeRepository
+}
+
+func (redeemStatsTestRepo) AggregateRedeemCodes(ctx context.Context, _ time.Time) (service.RedeemCodeStats, error) {
+	return service.RedeemCodeStats{
+		TotalCodes: 3, ActiveCodes: 1, UsedCodes: 1, ExpiredCodes: 1,
+		TotalValue: 7.5, TotalValueDistributed: 2.5, ByType: map[string]int64{"balance": 3},
+	}, ctx.Err()
+}
+
+func newRedeemStatsTestService() *service.RedeemService {
+	return service.NewRedeemService(redeemStatsTestRepo{}, nil, nil, nil, nil, nil, nil, nil)
+}
+
+func TestRedeemStatsUnavailable(t *testing.T) {
+	// 配置缺失或查询失败必须显式报错，不能以空数据覆盖已有统计。
+	for _, svc := range []*service.RedeemService{nil, {}, newRedeemStatsTestService()} {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		c.Request = httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/v1/admin/redeem-codes/stats", nil)
+		NewRedeemHandler(nil, svc).GetStats(c)
+		require.Equal(t, http.StatusInternalServerError, rec.Code)
+		require.NotContains(t, rec.Body.String(), "total_codes")
+	}
+}
 
 // newCreateAndRedeemHandler creates a RedeemHandler with a non-nil (but minimal)
 // RedeemService so that CreateAndRedeem's nil guard passes and we can test the

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, shallowMount } from '@vue/test-utils'
+import { flushPromises, RouterLinkStub, shallowMount } from '@vue/test-utils'
 import PaymentView from '../PaymentView.vue'
 import { PAYMENT_RECOVERY_STORAGE_KEY } from '@/components/payment/paymentFlow'
 import { formatPaymentAmount } from '@/components/payment/currency'
@@ -8,6 +8,9 @@ import SubscriptionPlanCard from '@/components/payment/SubscriptionPlanCard.vue'
 import en from '@/i18n/locales/en'
 import zh from '@/i18n/locales/zh'
 import type { CheckoutInfoResponse, MethodLimit, SubscriptionPlan } from '@/types/payment'
+
+// 仅为本文件补齐充值不可用时的兑换链接，路由跳转仍由各用例断言。
+const paymentStubs = { RouterLink: RouterLinkStub, Teleport: true, Transition: false } as const
 
 const routeState = vi.hoisted(() => ({
   path: '/purchase',
@@ -246,8 +249,7 @@ async function mountSubscriptionConfirm(options: Parameters<typeof checkoutInfoW
         AppLayout: {
           template: '<div><slot /></div>',
         },
-        Teleport: true,
-        Transition: false,
+        ...paymentStubs,
       },
     },
   })
@@ -286,8 +288,7 @@ async function mountSubscriptionPlanList(planCount: number) {
         AppLayout: {
           template: '<div><slot /></div>',
         },
-        Teleport: true,
-        Transition: false,
+        ...paymentStubs,
       },
     },
   })
@@ -311,8 +312,7 @@ describe('PaymentView help text', () => {
       global: {
         stubs: {
           AppLayout: { template: '<div><slot /></div>' },
-          Teleport: true,
-          Transition: false,
+          ...paymentStubs,
         },
       },
     })
@@ -390,7 +390,7 @@ describe('PaymentView recharge rate preview', () => {
       recharge_fee_rate: 2, method_options: orderedWxpayOptions(),
     }))
     const wrapper = shallowMount(PaymentView, {
-      global: { stubs: { AppLayout: { template: '<div><slot /></div>' }, Teleport: true, Transition: false } },
+      global: { stubs: { AppLayout: { template: '<div><slot /></div>' }, ...paymentStubs } },
     })
     await flushPromises()
     wrapper.getComponent(AmountInput).vm.$emit('update:modelValue', 100)
@@ -411,7 +411,7 @@ describe('PaymentView recharge rate preview', () => {
       methods: { stripe: { ...checkoutInfoFixture().data.methods.wxpay, currency: 'JPY' } },
     }))
     const wrapper = shallowMount(PaymentView, {
-      global: { stubs: { AppLayout: { template: '<div><slot /></div>' }, Teleport: true, Transition: false } },
+      global: { stubs: { AppLayout: { template: '<div><slot /></div>' }, ...paymentStubs } },
     })
     await flushPromises()
     wrapper.getComponent(AmountInput).vm.$emit('update:modelValue', 100)
@@ -439,8 +439,7 @@ describe('PaymentView recharge rate preview', () => {
       global: {
         stubs: {
           AppLayout: { template: '<div><slot /></div>' },
-          Teleport: true,
-          Transition: false,
+          ...paymentStubs,
         },
       },
     })
@@ -615,8 +614,7 @@ describe('PaymentView payment recovery', () => {
             props: ['selected'],
             template: '<div data-test="method-selector">{{ selected }}</div>',
           },
-          Teleport: true,
-          Transition: false,
+          ...paymentStubs,
         },
       },
     })
@@ -658,7 +656,7 @@ describe('PaymentView WeChat JSAPI flow', () => {
     routeState.query = { ...routeState.query, provider_instance_id: '2' }
     getCheckoutInfo.mockResolvedValue(checkoutInfoFixture({ method_options: options }))
     createOrder.mockResolvedValue(jsapiOrderFixture('resume-token-123'))
-    const mount = () => shallowMount(PaymentView, { global: { stubs: { Teleport: true, Transition: false } } })
+    const mount = () => shallowMount(PaymentView, { global: { stubs: paymentStubs } })
     const first = mount()
     await flushPromises()
     expect(createOrder).toHaveBeenCalledWith(expect.objectContaining({ provider_instance_id: 2 }))
@@ -680,10 +678,7 @@ describe('PaymentView WeChat JSAPI flow', () => {
 
     shallowMount(PaymentView, {
       global: {
-        stubs: {
-          Teleport: true,
-          Transition: false,
-        },
+        stubs: paymentStubs,
       },
     })
     await flushPromises()
@@ -709,10 +704,7 @@ describe('PaymentView WeChat JSAPI flow', () => {
 
     shallowMount(PaymentView, {
       global: {
-        stubs: {
-          Teleport: true,
-          Transition: false,
-        },
+        stubs: paymentStubs,
       },
     })
     await flushPromises()
@@ -730,10 +722,7 @@ describe('PaymentView WeChat JSAPI flow', () => {
 
     const wrapper = shallowMount(PaymentView, {
       global: {
-        stubs: {
-          Teleport: true,
-          Transition: false,
-        },
+        stubs: paymentStubs,
       },
     })
 
@@ -774,10 +763,7 @@ describe('PaymentView WeChat JSAPI flow', () => {
 
     shallowMount(PaymentView, {
       global: {
-        stubs: {
-          Teleport: true,
-          Transition: false,
-        },
+        stubs: paymentStubs,
       },
     })
     await flushPromises()
@@ -812,10 +798,7 @@ describe('PaymentView WeChat JSAPI flow', () => {
 
     shallowMount(PaymentView, {
       global: {
-        stubs: {
-          Teleport: true,
-          Transition: false,
-        },
+        stubs: paymentStubs,
       },
     })
     await flushPromises()
@@ -860,10 +843,7 @@ describe('PaymentView WeChat JSAPI flow', () => {
 
     shallowMount(PaymentView, {
       global: {
-        stubs: {
-          Teleport: true,
-          Transition: false,
-        },
+        stubs: paymentStubs,
       },
     })
     await flushPromises()

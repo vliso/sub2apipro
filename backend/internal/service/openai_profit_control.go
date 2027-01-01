@@ -27,7 +27,7 @@ package service
 //     保护，请求体内的任何工具声明都不能作为关门开关。
 //   - 门范围之外的路径显式携带 WithOpenAIProfitControlSuppressed 标记：独立
 //     图片/视频端点与 Grok 媒体（媒体计费另有倍率来源）、count_tokens（不计费）、
-//     live（按时长计费）。所有装门点（含防御性装门）都尊重该标记。
+//     Live（只记录时长，当前不扣费）。所有装门点（含防御性装门）都尊重该标记。
 //   - selectAccountWithScheduler 顶部：唯一文本调度入口的防御性装门（ctx 已有
 //     同分组门则复用，保证 failover 阈值稳定）；requiredImageCapability != ""
 //     的专用图片调度不装门。

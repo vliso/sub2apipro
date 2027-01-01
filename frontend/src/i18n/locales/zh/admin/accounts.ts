@@ -102,13 +102,13 @@ export default {
       },
       dragSort: {
         handleTitle: '按住上下拖拽排序（不影响调度与账单）',
-        disabledTitle: '切回「序号」升序并清空筛选/搜索后可拖拽排序',
+        disabledTitle: '切回手动排序并清空筛选/搜索后可拖拽排序',
+        restoreManual: '恢复手动排序',
         updated: '账号排序已保存',
         failed: '保存账号排序失败'
       },
       groupCountTotal: '共 {count} 个分组',
       columns: {
-        order: '序号',
         name: '名称',
         id: '账号ID',
         platformType: '平台/类型',
@@ -327,6 +327,7 @@ export default {
       },
       testConnection: '测试连接',
       reAuthorize: '重新授权',
+      reAuthorizeDiscardDraft: '当前编辑内容尚未保存，重新授权会关闭编辑并丢弃草稿，是否继续？',
       refreshToken: '刷新令牌',
       refreshTokenHint: '系统已在后台自动刷新令牌，频繁手动刷新可能与自动刷新相互冲突，导致令牌失效、账号被暂停',
       refreshTokenFrequentWarning: '距离上次手动刷新不足一分钟：频繁刷新可能与后台自动刷新冲突，导致令牌失效。如无必要请稍候再试。',

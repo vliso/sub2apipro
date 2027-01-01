@@ -47,7 +47,14 @@ def archive_name(version, target):
 
 def sha256(path):
     with path.open('rb') as stream:
-        return hashlib.file_digest(stream, 'sha256').hexdigest()
+        # Python 3.9 没有 hashlib.file_digest，回退到分块读取以保持发布脚本可用。
+        file_digest = getattr(hashlib, 'file_digest', None)
+        if file_digest is not None:
+            return file_digest(stream, 'sha256').hexdigest()
+        digest = hashlib.sha256()
+        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+            digest.update(chunk)
+        return digest.hexdigest()
 
 
 def plan(args):

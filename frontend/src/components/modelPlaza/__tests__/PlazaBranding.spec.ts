@@ -8,7 +8,11 @@ import PlazaModelDetailDrawer from '../PlazaModelDetailDrawer.vue'
 import PlazaSidebarFilters from '../PlazaSidebarFilters.vue'
 
 vi.mock('vue-router', () => ({ useRouter: () => ({}) }))
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+// 组件依赖的静态 API 客户端会初始化 i18n，测试 mock 需要保留 createI18n 工厂。
+vi.mock('vue-i18n', async () => {
+  const actual = await vi.importActual<typeof import('vue-i18n')>('vue-i18n')
+  return { ...actual, useI18n: () => ({ t: (key: string) => key }) }
+})
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({}) }))
 vi.mock('@/composables/useAuthModal', () => ({ useAuthModal: () => ({}) }))
 

@@ -2,7 +2,11 @@ import { describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import PlatformUsageBreakdown from '../PlatformUsageBreakdown.vue'
 
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+// 组件依赖的静态 API 客户端会初始化 i18n，测试 mock 需要保留 createI18n 工厂。
+vi.mock('vue-i18n', async () => {
+  const actual = await vi.importActual<typeof import('vue-i18n')>('vue-i18n')
+  return { ...actual, useI18n: () => ({ t: (key: string) => key }) }
+})
 
 describe('PlatformUsageBreakdown touch controls', () => {
   it('opens details by tapping and dismisses them with another tap, Escape or blur', async () => {

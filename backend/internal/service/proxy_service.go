@@ -59,6 +59,7 @@ type UpdateProxyRequest struct {
 }
 
 // ProxyService 代理管理服务
+// 连通性测试统一走 AdminService.TestProxy，查询到配置本身不能证明代理可用。
 type ProxyService struct {
 	proxyRepo ProxyRepository
 }
@@ -171,20 +172,6 @@ func (s *ProxyService) Delete(ctx context.Context, id int64) error {
 	if err := s.proxyRepo.Delete(ctx, id); err != nil {
 		return fmt.Errorf("delete proxy: %w", err)
 	}
-
-	return nil
-}
-
-// TestConnection 测试代理连接（需要实现具体测试逻辑）
-func (s *ProxyService) TestConnection(ctx context.Context, id int64) error {
-	proxy, err := s.proxyRepo.GetByID(ctx, id)
-	if err != nil {
-		return fmt.Errorf("get proxy: %w", err)
-	}
-
-	// TODO: 实现代理连接测试逻辑
-	// 可以尝试通过代理发送测试请求
-	_ = proxy
 
 	return nil
 }

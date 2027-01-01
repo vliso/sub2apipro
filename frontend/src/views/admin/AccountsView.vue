@@ -2,7 +2,8 @@
   <AppLayout>
     <TablePageLayout>
       <template #filters>
-        <div class="flex flex-wrap-reverse items-start justify-between gap-3">
+        <!-- 操作和筛选共用一条工具栏，宽屏减少纵向占用，窄屏仍允许自然换行。 -->
+        <div class="account-toolbar flex flex-wrap items-center gap-2 2xl:flex-nowrap 2xl:gap-3">
           <AccountTableFilters
             v-model:searchQuery="params.search"
             :filters="params"
@@ -12,6 +13,7 @@
             @update:searchQuery="debouncedReload"
           />
           <AccountTableActions
+            class="shrink-0"
             :loading="loading"
             @refresh="handleManualRefresh"
             @create="showCreate = true"
@@ -127,6 +129,12 @@
                           {{ t('admin.accounts.toolActions') }}
                         </div>
                       </div>
+                      <button class="account-tools-menu-item" @click="restoreManualSort">
+                        <span class="account-tools-menu-icon bg-gray-100 text-gray-600 dark:bg-dark-700 dark:text-gray-200">
+                          <Icon name="sort" size="sm" />
+                        </span>
+                        <span class="flex-1 text-left">{{ t('admin.accounts.dragSort.restoreManual') }}</span>
+                      </button>
                       <button class="account-tools-menu-item" @click="openErrorPassthrough">
                         <span class="account-tools-menu-icon bg-amber-50 text-amber-600 dark:bg-amber-900/30 dark:text-amber-300">
                           <Icon name="shield" size="sm" />
@@ -205,10 +213,12 @@
           :loading="loading && accounts.length === 0"
           row-key="id"
           :row-draggable="canDragSort"
+          :sticky-first-column="true"
+          :sticky-actions-column="true"
           @reorder="handleAccountReorder"
           :server-side-sort="true"
           @sort="handleSort"
-          default-sort-key="sort_order"
+          default-sort-key="name"
           default-sort-order="asc"
           :sort-storage-key="ACCOUNT_SORT_STORAGE_KEY"
           :estimate-row-height="156"
@@ -227,43 +237,34 @@
           <template #cell-select="{ row }">
             <input type="checkbox" :checked="isSelected(row.id)" @change="toggleSel(row.id)" class="rounded border-gray-300 text-primary-600 focus:ring-primary-500" />
           </template>
-          <template #cell-sort_order="{ index }">
-            <div class="inline-flex items-center gap-1.5 select-none">
-              <span
-                :class="[
-                  'inline-flex h-6 w-5 items-center justify-center rounded transition-colors',
-                  canDragSort
-                    ? 'dt-drag-handle cursor-grab text-gray-400 hover:bg-gray-100 hover:text-gray-950 active:cursor-grabbing dark:text-dark-400 dark:hover:bg-dark-800 dark:hover:text-white'
-                    : 'cursor-not-allowed text-gray-300 opacity-50 dark:text-dark-600'
-                ]"
-                :title="canDragSort ? t('admin.accounts.dragSort.handleTitle') : t('admin.accounts.dragSort.disabledTitle')"
-                :aria-label="canDragSort ? t('admin.accounts.dragSort.handleTitle') : t('admin.accounts.dragSort.disabledTitle')"
-                data-test="account-drag-handle"
-                @click.stop
-              >
-                <svg class="h-3.5 w-3.5" viewBox="0 0 12 16" fill="currentColor" aria-hidden="true">
-                  <circle cx="3.5" cy="3" r="1.2" />
-                  <circle cx="8.5" cy="3" r="1.2" />
-                  <circle cx="3.5" cy="8" r="1.2" />
-                  <circle cx="8.5" cy="8" r="1.2" />
-                  <circle cx="3.5" cy="13" r="1.2" />
-                  <circle cx="8.5" cy="13" r="1.2" />
-                </svg>
-              </span>
-              <span
-                class="min-w-[1.25rem] font-mono text-xs tabular-nums text-gray-500 dark:text-dark-400"
-                data-test="account-seq-number"
-              >
-                {{ (pagination.page - 1) * pagination.page_size + index + 1 }}
-              </span>
-            </div>
-          </template>
           <template #cell-id="{ value }">
             <span class="font-mono text-xs text-gray-500 dark:text-gray-400">#{{ value }}</span>
           </template>
           <template #cell-name="{ row, value }">
             <div class="flex flex-col">
               <div class="flex items-center gap-1">
+                <!-- 拖拽手柄随账号名称固定，横向滚动时仍能确认当前账号。 -->
+                <span
+                  :class="[
+                    'inline-flex h-7 w-6 shrink-0 items-center justify-center rounded transition-colors',
+                    canDragSort
+                      ? 'dt-drag-handle cursor-grab text-gray-400 hover:bg-gray-100 hover:text-gray-950 active:cursor-grabbing dark:text-dark-400 dark:hover:bg-dark-800 dark:hover:text-white'
+                      : 'cursor-not-allowed text-gray-300 opacity-50 dark:text-dark-600'
+                  ]"
+                  :title="canDragSort ? t('admin.accounts.dragSort.handleTitle') : t('admin.accounts.dragSort.disabledTitle')"
+                  :aria-label="canDragSort ? t('admin.accounts.dragSort.handleTitle') : t('admin.accounts.dragSort.disabledTitle')"
+                  data-test="account-drag-handle"
+                  @click.stop
+                >
+                  <svg class="h-3.5 w-3.5" viewBox="0 0 12 16" fill="currentColor" aria-hidden="true">
+                    <circle cx="3.5" cy="3" r="1.2" />
+                    <circle cx="8.5" cy="3" r="1.2" />
+                    <circle cx="3.5" cy="8" r="1.2" />
+                    <circle cx="8.5" cy="8" r="1.2" />
+                    <circle cx="3.5" cy="13" r="1.2" />
+                    <circle cx="8.5" cy="13" r="1.2" />
+                  </svg>
+                </span>
                 <HelpTooltip
                   v-if="accountHomepageUrl(row)"
                   :content="accountHomepageUrl(row)"
@@ -508,7 +509,7 @@
       <template #pagination><Pagination v-if="pagination.total > 0" :page="pagination.page" :total="pagination.total" :page-size="pagination.page_size" @update:page="handlePageChange" @update:pageSize="handlePageSizeChange" /></template>
     </TablePageLayout>
     <CreateAccountModal v-if="showCreate" :show="showCreate" :proxies="proxies" :groups="groups" @close="showCreate = false" @created="handleAccountsCreated" />
-    <EditAccountModal v-if="showEdit" :show="showEdit" :account="edAcc" :proxies="proxies" :groups="groups" @close="showEdit = false" @updated="handleAccountUpdated" />
+    <EditAccountModal v-if="showEdit" :show="showEdit" :account="edAcc" :proxies="proxies" :groups="groups" @close="showEdit = false" @updated="handleAccountUpdated" @reauthorize="handleEditReauthorize" />
     <ReAuthAccountModal v-if="showReAuth" :show="showReAuth" :account="reAuthAcc" @close="closeReAuthModal" @reauthorized="handleAccountUpdated" />
     <AccountTestModal v-if="showTest" :show="showTest" :account="testingAcc" @close="closeTestModal" />
     <AccountStatsModal v-if="showStats" :show="showStats" :account="statsAcc" @close="closeStatsModal" />
@@ -744,7 +745,7 @@ const accountToolsDropdownStyle = computed(() => ({
 const hiddenColumns = reactive<Set<string>>(new Set())
 const DEFAULT_HIDDEN_COLUMNS = ['id', 'today_stats', 'proxy', 'notes', 'scheduler_score', 'rate_multiplier']
 const HIDDEN_COLUMNS_KEY = 'account-hidden-columns'
-// One-time migration: hide raw DB `id` (replaced by continuous drag-order sequence) and scheduler_score by default.
+// One-time migration: hide the raw DB `id` and scheduler score by default.
 const HIDDEN_COLUMNS_VERSION_KEY = 'account-hidden-columns-version'
 const HIDDEN_COLUMNS_CURRENT_VERSION = 'account-id-and-scheduler-score-hidden-v2'
 
@@ -1498,6 +1499,29 @@ const handleSort = (key: string, order: AccountSortOrder) => {
   load()
 }
 
+// 账号仍按后端 sort_order 维护拖拽顺序，但不再用序号列占用表格宽度。
+const restoreManualSort = () => {
+  // 恢复手动排序时清空所有筛选，保证列表完整且拖拽入口立即可用。
+  const requestParams = params as any
+  requestParams.platform = ''
+  requestParams.type = ''
+  requestParams.status = ''
+  requestParams.privacy_mode = ''
+  requestParams.group = ''
+  requestParams.search = ''
+  saveAccountFilterValues()
+  clearSelection()
+  sortState.sort_by = 'sort_order'
+  sortState.sort_order = 'asc'
+  requestParams.sort_by = 'sort_order'
+  requestParams.sort_order = 'asc'
+  pagination.page = 1
+  syncAccountListDerivedParams()
+  hasPendingListSync.value = false
+  resetAutoRefreshCache()
+  load()
+}
+
 const reorderingAccounts = ref(false)
 const canDragSort = computed(() => {
   const p = params as Record<string, unknown>
@@ -2032,8 +2056,7 @@ function getAntigravityTierClass(row: any): string {
 const allColumns = computed(() => {
   const c = [
     { key: 'select', label: '', sortable: false },
-    { key: 'sort_order', label: t('admin.accounts.columns.order'), sortable: true },
-    { key: 'name', label: t('admin.accounts.columns.name'), sortable: true },
+    { key: 'name', label: t('admin.accounts.columns.name'), sortable: true, class: 'min-w-[220px]' },
     { key: 'id', label: t('admin.accounts.columns.id'), sortable: true },
     { key: 'platform_type', label: t('admin.accounts.columns.platformType'), sortable: false },
     { key: 'capacity', label: t('admin.accounts.columns.capacity'), sortable: false },
@@ -2055,7 +2078,7 @@ const allColumns = computed(() => {
     { key: 'created_at', label: t('admin.accounts.columns.createdAt'), sortable: true },
     { key: 'expires_at', label: t('admin.accounts.columns.expiresAt'), sortable: true },
     { key: 'notes', label: t('admin.accounts.columns.notes'), sortable: false },
-    { key: 'actions', label: t('admin.accounts.columns.actions'), sortable: false }
+    { key: 'actions', label: t('admin.accounts.columns.actions'), sortable: false, class: 'min-w-[180px]' }
   )
   return c
 })
@@ -2092,6 +2115,12 @@ const handleEdit = async (a: AccountListItem) => {
   if (!account) return
   edAcc.value = account
   showEdit.value = true
+}
+const handleEditReauthorize = (account: Account) => {
+  // 复用原账号 ID 更新凭据，保留排序、分组、代理和历史用量。
+  showEdit.value = false
+  reAuthAcc.value = account
+  showReAuth.value = true
 }
 const openMenu = (a: Account, e: MouseEvent) => {
   menu.acc = a

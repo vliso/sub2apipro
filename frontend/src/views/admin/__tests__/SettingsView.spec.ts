@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h } from "vue";
-import { flushPromises, mount } from "@vue/test-utils";
+import { flushPromises, mount, RouterLinkStub } from "@vue/test-utils";
 
+import { affiliatesAPI } from "@/api/admin/affiliates";
 import enCommon from "@/i18n/locales/en/common";
 import enSettings from "@/i18n/locales/en/admin/settings";
 import zhCommon from "@/i18n/locales/zh/common";
@@ -553,12 +554,18 @@ const baseSettingsResponse = {
   },
 };
 
+// 三种挂载方式共用路由占位和密钥面板隔离，避免支付设置测试请求真实密钥接口。
+const settingsStubs = {
+  AppLayout: AppLayoutStub,
+  AdminAccessKeysSettings: true,
+  RouterLink: RouterLinkStub,
+} as const;
+
 function mountView() {
   return mount(SettingsView, {
     global: {
       stubs: {
-        AppLayout: AppLayoutStub,
-        AdminAccessKeysSettings: true,
+        ...settingsStubs,
         Select: SelectStub,
         Toggle: ToggleStub,
         Icon: true,
@@ -1545,7 +1552,12 @@ describe("admin SettingsView payment visible method controls", () => {
     expect(payload).not.toHaveProperty("payment_visible_method_wxpay_enabled");
   });
 
-  it("submits the admin recharge affiliate rebate setting", async () => {
+  it("submits the admin recharge affiliate rebate setting", async ({ onTestFinished }) => {
+    // 启用返利会单独查询用户列表，该接口不经过 @/api 聚合模块，仅在本用例中模拟。
+    const listAffiliateUsers = vi.spyOn(affiliatesAPI, "listUsers").mockResolvedValue({
+      items: [], total: 0, page: 1, page_size: 20, pages: 0,
+    });
+    onTestFinished(() => listAffiliateUsers.mockRestore());
     getSettings.mockResolvedValueOnce({
       ...baseSettingsResponse,
       affiliate_enabled: true,
@@ -1555,6 +1567,7 @@ describe("admin SettingsView payment visible method controls", () => {
     const wrapper = mountView();
 
     await flushPromises();
+    expect(listAffiliateUsers).toHaveBeenCalledWith(expect.objectContaining({ page: 1 }));
     await wrapper.find("form").trigger("submit.prevent");
     await flushPromises();
 
@@ -1700,7 +1713,7 @@ describe("admin SettingsView payment visible method controls", () => {
     const wrapper = mount(SettingsView, {
       global: {
         stubs: {
-          AppLayout: AppLayoutStub,
+          ...settingsStubs,
           Select: SelectStub,
           Toggle: ToggleStub,
           Icon: true,
@@ -2048,7 +2061,7 @@ describe("admin SettingsView payment visible method controls", () => {
     const wrapper = mount(SettingsView, {
       global: {
         stubs: {
-          AppLayout: AppLayoutStub,
+          ...settingsStubs,
           Select: SelectStub,
           Toggle: ToggleStub,
           Icon: true,
