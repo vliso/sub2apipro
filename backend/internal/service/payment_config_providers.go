@@ -130,8 +130,11 @@ var providerSensitiveConfigFields = map[string]map[string]struct{}{
 // all provider identity fields that are snapshotted into orders or used by
 // webhook/refund verification.
 var providerPendingOrderProtectedConfigFields = map[string]map[string]struct{}{
-	payment.TypeEasyPay:   {"pkey": {}, "pid": {}},
-	payment.TypeEasyPayV2: {"privatekey": {}, "platformpublickey": {}, "pid": {}},
+	// apiBase is part of the provider identity. Changing it while an order is
+	// pending would make the status/close request target a different gateway
+	// and can leave the order permanently unconfirmed.
+	payment.TypeEasyPay:   {"pkey": {}, "pid": {}, "apibase": {}},
+	payment.TypeEasyPayV2: {"privatekey": {}, "platformpublickey": {}, "pid": {}, "apibase": {}},
 	payment.TypeAlipay:    {"privatekey": {}, "publickey": {}, "alipaypublickey": {}, "appid": {}},
 	payment.TypeWxpay:     {"privatekey": {}, "apiv3key": {}, "publickey": {}, "appid": {}, "mpappid": {}, "mchid": {}, "publickeyid": {}, "certserial": {}},
 	payment.TypeStripe:    {"secretkey": {}, "webhooksecret": {}, "currency": {}},

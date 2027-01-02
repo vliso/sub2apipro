@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -20,6 +21,22 @@ type dingTalkClientConfig struct {
 	ClientSecret string
 	TokenURL     string
 	UserInfoURL  string
+}
+
+const maxDingTalkResponseBody = 1 << 20
+
+func readDingTalkResponseBody(resp *http.Response) ([]byte, error) {
+	if resp == nil || resp.Body == nil {
+		return nil, errors.New("dingtalk response body is nil")
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxDingTalkResponseBody+1))
+	if err != nil {
+		return nil, fmt.Errorf("read dingtalk response: %w", err)
+	}
+	if len(raw) > maxDingTalkResponseBody {
+		return nil, fmt.Errorf("dingtalk response body exceeds %d bytes", maxDingTalkResponseBody)
+	}
+	return raw, nil
 }
 
 type DingTalkClient struct {
@@ -56,7 +73,10 @@ func (c *DingTalkClient) ExchangeCodeForUserToken(ctx context.Context, code stri
 		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	raw, _ := io.ReadAll(resp.Body)
+	raw, err := readDingTalkResponseBody(resp)
+	if err != nil {
+		return nil, err
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, parseDingTalkErr(raw, resp.StatusCode)
 	}
@@ -112,7 +132,10 @@ func (c *DingTalkClient) GetUnionIdByUserToken(ctx context.Context, userToken st
 		return "", "", err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	raw, _ := io.ReadAll(resp.Body)
+	raw, err := readDingTalkResponseBody(resp)
+	if err != nil {
+		return "", "", err
+	}
 	if resp.StatusCode != http.StatusOK {
 		return "", "", parseDingTalkErr(raw, resp.StatusCode)
 	}
@@ -176,7 +199,10 @@ func (c *DingTalkClient) GetAppToken(ctx context.Context) (string, error) {
 		return "", err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	raw, _ := io.ReadAll(resp.Body)
+	raw, err := readDingTalkResponseBody(resp)
+	if err != nil {
+		return "", err
+	}
 	if resp.StatusCode != http.StatusOK {
 		return "", parseDingTalkErr(raw, resp.StatusCode)
 	}
@@ -224,7 +250,10 @@ func (c *DingTalkClient) GetUserIdByUnionId(ctx context.Context, unionID string)
 		return "", err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	raw, _ := io.ReadAll(resp.Body)
+	raw, err := readDingTalkResponseBody(resp)
+	if err != nil {
+		return "", err
+	}
 	if resp.StatusCode != http.StatusOK {
 		return "", parseDingTalkErr(raw, resp.StatusCode)
 	}
@@ -279,7 +308,10 @@ func (c *DingTalkClient) GetDeptInfo(ctx context.Context, deptID int64) (*DingTa
 		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	raw, _ := io.ReadAll(resp.Body)
+	raw, err := readDingTalkResponseBody(resp)
+	if err != nil {
+		return nil, err
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, parseDingTalkErr(raw, resp.StatusCode)
 	}
@@ -329,7 +361,10 @@ func (c *DingTalkClient) GetStaffInfoByUserId(ctx context.Context, userID string
 		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	raw, _ := io.ReadAll(resp.Body)
+	raw, err := readDingTalkResponseBody(resp)
+	if err != nil {
+		return nil, err
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, parseDingTalkErr(raw, resp.StatusCode)
 	}

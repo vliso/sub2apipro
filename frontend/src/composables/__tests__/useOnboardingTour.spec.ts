@@ -114,4 +114,35 @@ describe('onboarding controls on narrow screens', () => {
     expect(driverMock.drive).toHaveBeenCalledTimes(1)
     wrapper2.unmount()
   })
+
+  it('keeps tour controls usable when browser storage is unavailable', () => {
+    const getItem = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new DOMException('Storage is disabled', 'SecurityError')
+    })
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('Storage is disabled', 'SecurityError')
+    })
+    const removeItem = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+      throw new DOMException('Storage is disabled', 'SecurityError')
+    })
+
+    let controls!: ReturnType<typeof useOnboardingTour>
+    const wrapper = mount(defineComponent({
+      setup() {
+        controls = useOnboardingTour({ autoStart: false })
+        return () => h('div')
+      },
+    }))
+
+    expect(() => controls.hasSeen()).not.toThrow()
+    expect(controls.hasSeen()).toBe(false)
+    expect(() => controls.markAsSeen()).not.toThrow()
+    expect(() => controls.clearSeen()).not.toThrow()
+    expect(getItem).toHaveBeenCalled()
+    expect(setItem).toHaveBeenCalled()
+    expect(removeItem).toHaveBeenCalled()
+
+    wrapper.unmount()
+    vi.restoreAllMocks()
+  })
 })

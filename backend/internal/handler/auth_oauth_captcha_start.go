@@ -1,6 +1,8 @@
 package handler
 
 import (
+	"errors"
+	"io"
 	"net/http"
 	"strings"
 
@@ -28,7 +30,18 @@ func (h *AuthHandler) requireActionCaptchaForOAuthLoginStart(c *gin.Context) boo
 
 	var req oauthStartCaptchaRequest
 	if c.Request.Method == http.MethodPost {
-		_ = c.ShouldBindJSON(&req)
+		if err := c.ShouldBindJSON(&req); err != nil {
+			if errors.Is(err, io.EOF) {
+				// Keep empty-body compatibility and let the captcha verifier return
+				// the consistent missing-proof response.
+			} else {
+				// Do not continue with an empty proof when the client sent malformed
+				// JSON. This keeps the captcha gate deterministic and avoids treating
+				// parser failures as an unauthenticated captcha attempt.
+				response.BadRequest(c, "Invalid request: "+err.Error())
+				return false
+			}
+		}
 	}
 	if err := h.authService.VerifyActionCaptchaIfEnabled(c.Request.Context(), service.CaptchaProof{
 		TurnstileToken: req.TurnstileToken,

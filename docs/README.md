@@ -18,6 +18,7 @@
 
 - [退款、备份与用量清理操作说明](operations/REFUND_BACKUP_USAGE.md) — 订阅扣回、支付币种精度、旧备份归属与自然日清理
 - [部署方式入口](../deploy/README.md) — 宝塔单容器 / 标准 Compose / Linux 二进制选型对比
+- [宝塔面板可视化部署教程](../deploy/BAOTA_VISUAL_TUTORIAL.md) — 不打开终端，使用宝塔 Docker、网站和文件管理器完成安装、反代、验收、更新与回滚
 - [完整手动部署与宝塔更新手册](../deploy/MANUAL_DEPLOY.md) — 含截图的宝塔实操步骤、Compose 模板、源码编译与备份恢复
 - [宝塔反向代理调优](../deploy/baota/README.md) — Nginx SSE 流式反代与上线验收清单
 - [Docker 镜像与环境说明](../deploy/DOCKER.md) — GHCR 私有镜像拉取、卷挂载与健康检查

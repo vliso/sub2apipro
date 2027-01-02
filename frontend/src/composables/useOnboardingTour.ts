@@ -65,16 +65,41 @@ export function useOnboardingTour(options: OnboardingOptions) {
     return `${baseKey}_${userId}_${role}_${storageVersion}`
   }
 
+  const safeStorageGet = (key: string): string | null => {
+    try {
+      return localStorage.getItem(key)
+    } catch {
+      // Private browsing and restrictive storage policies can throw here.
+      return null
+    }
+  }
+
+  const safeStorageSet = (key: string, value: string): void => {
+    try {
+      localStorage.setItem(key, value)
+    } catch {
+      // The tour remains usable for this session when persistence is blocked.
+    }
+  }
+
+  const safeStorageRemove = (key: string): void => {
+    try {
+      localStorage.removeItem(key)
+    } catch {
+      // Ignore restricted storage errors during replay or cleanup.
+    }
+  }
+
   const hasSeen = () => {
-    return localStorage.getItem(getStorageKey()) === 'true'
+    return safeStorageGet(getStorageKey()) === 'true'
   }
 
   const markAsSeen = () => {
-    localStorage.setItem(getStorageKey(), 'true')
+    safeStorageSet(getStorageKey(), 'true')
   }
 
   const clearSeen = () => {
-    localStorage.removeItem(getStorageKey())
+    safeStorageRemove(getStorageKey())
   }
 
   /**

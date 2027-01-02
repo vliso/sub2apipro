@@ -71,6 +71,13 @@ type AccountHandler struct {
 	opencodeGoUsage         *service.OpenCodeGoUsageService
 }
 
+// Keep background upstream probes bounded. The probe performs a network
+// request and is intentionally best-effort, so a full slot pool drops the
+// duplicate trigger instead of creating unbounded goroutines under bulk edits.
+const maxOpenAIResponsesProbes = 8
+
+var openAIResponsesProbeSlots = make(chan struct{}, maxOpenAIResponsesProbes)
+
 // SetUpstreamBillingProbeService attaches the optional remote billing probe service.
 func (h *AccountHandler) SetUpstreamBillingProbeService(probe *service.UpstreamBillingProbeService) {
 	h.upstreamBillingProbe = probe
@@ -1246,13 +1253,22 @@ func (h *AccountHandler) scheduleOpenAIResponsesProbe(account *service.Account) 
 		return
 	}
 	accountID := account.ID
+	select {
+	case openAIResponsesProbeSlots <- struct{}{}:
+	default:
+		slog.Warn("openai_responses_probe_queue_full", "account_id", accountID)
+		return
+	}
 	go func() {
+		defer func() { <-openAIResponsesProbeSlots }()
+		probeCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
 		defer func() {
 			if r := recover(); r != nil {
 				slog.Error("openai_responses_probe_panic", "account_id", accountID, "recover", r)
 			}
 		}()
-		h.accountTestService.ProbeOpenAIAPIKeyResponsesSupport(context.Background(), accountID)
+		h.accountTestService.ProbeOpenAIAPIKeyResponsesSupport(probeCtx, accountID)
 	}()
 }
 

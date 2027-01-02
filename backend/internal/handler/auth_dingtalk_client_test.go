@@ -2,13 +2,33 @@ package handler
 
 import (
 	"context"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 )
+
+type failingDingTalkBody struct{}
+
+func (failingDingTalkBody) Read([]byte) (int, error) { return 0, errors.New("injected read failure") }
+func (failingDingTalkBody) Close() error             { return nil }
+
+func TestReadDingTalkResponseBody_RejectsOversizedBody(t *testing.T) {
+	resp := &http.Response{Body: io.NopCloser(strings.NewReader(strings.Repeat("x", maxDingTalkResponseBody+1)))}
+	_, err := readDingTalkResponseBody(resp)
+	require.ErrorContains(t, err, "exceeds")
+}
+
+func TestReadDingTalkResponseBody_ReturnsReadError(t *testing.T) {
+	resp := &http.Response{Body: failingDingTalkBody{}}
+	_, err := readDingTalkResponseBody(resp)
+	require.ErrorContains(t, err, "read dingtalk response")
+}
 
 func TestDingTalkClient_ExchangeCodeForUserToken_Success(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

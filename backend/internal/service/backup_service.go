@@ -825,7 +825,7 @@ func (s *BackupService) createBackup(ctx context.Context, triggeredBy string, ex
 		record.Status = "failed"
 		record.ErrorMsg = err.Error()
 		record.FinishedAt = time.Now().Format(time.RFC3339)
-		_ = s.saveRecord(ctx, record)
+		_ = s.persistBackupState(record)
 		return record, err
 	}
 	defer func() { _ = cleanupBackupFiles(archivePath) }()
@@ -838,7 +838,7 @@ func (s *BackupService) createBackup(ctx context.Context, triggeredBy string, ex
 		record.Status = "failed"
 		record.ErrorMsg = err.Error()
 		record.FinishedAt = time.Now().Format(time.RFC3339)
-		_ = s.saveRecord(ctx, record)
+		_ = s.persistBackupState(record)
 		return record, err
 	}
 
@@ -941,7 +941,7 @@ func (s *BackupService) StartBackup(ctx context.Context, triggeredBy string, exp
 				record.ErrorMsg = fmt.Sprintf("internal panic: %v", r)
 				record.Progress = ""
 				record.FinishedAt = time.Now().Format(time.RFC3339)
-				_ = s.saveRecord(context.Background(), record)
+				_ = s.persistBackupState(record)
 			}
 		}()
 		s.executeBackup(record, objectStore, s3Cfg)
@@ -957,14 +957,14 @@ func (s *BackupService) executeBackup(record *BackupRecord, objectStore BackupOb
 
 	// 阶段1: pg_dump -> gzip 临时文件
 	record.Progress = "dumping"
-	_ = s.saveRecord(ctx, record)
+	_ = s.persistBackupState(record)
 	archivePath, sizeBytes, sha256Hex, err := s.createCompressedBackupFile(ctx)
 	if err != nil {
 		record.Status = "failed"
 		record.ErrorMsg = err.Error()
 		record.Progress = ""
 		record.FinishedAt = time.Now().Format(time.RFC3339)
-		_ = s.saveRecord(context.Background(), record)
+		_ = s.persistBackupState(record)
 		return
 	}
 	defer func() { _ = cleanupBackupFiles(archivePath) }()
@@ -977,13 +977,13 @@ func (s *BackupService) executeBackup(record *BackupRecord, objectStore BackupOb
 	} else {
 		record.Progress = "uploading"
 	}
-	_ = s.saveRecord(ctx, record)
+	_ = s.persistBackupState(record)
 	if err := s.persistBackupArchive(ctx, record, objectStore, s3Cfg, archivePath); err != nil {
 		record.Status = "failed"
 		record.ErrorMsg = err.Error()
 		record.Progress = ""
 		record.FinishedAt = time.Now().Format(time.RFC3339)
-		_ = s.saveRecord(context.Background(), record)
+		_ = s.persistBackupState(record)
 		return
 	}
 
@@ -2012,6 +2012,34 @@ func (s *BackupService) saveRecordsLocked(ctx context.Context, records []BackupR
 // saveRecord 保存单条记录（带互斥锁保护）
 func (s *BackupService) saveRecord(ctx context.Context, record *BackupRecord) error {
 	return s.saveRecordWithArchive(ctx, record, nil)
+}
+
+// persistBackupState keeps terminal/progress states durable even when the
+// request context has already been canceled. A short bounded retry absorbs
+// transient setting-store or distributed-lock failures without blocking the
+// backup worker indefinitely.
+func (s *BackupService) persistBackupState(record *BackupRecord) error {
+	if record == nil {
+		return errors.New("backup record is nil")
+	}
+	const maxAttempts = 3
+	var lastErr error
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		lastErr = s.saveRecord(ctx, record)
+		cancel()
+		if lastErr == nil {
+			return nil
+		}
+		if attempt == maxAttempts {
+			break
+		}
+		delay := time.Duration(attempt) * 100 * time.Millisecond
+		timer := time.NewTimer(delay)
+		<-timer.C
+	}
+	logger.LegacyPrintf("service.backup", "[Backup] 持久化备份状态失败 id=%s attempts=%d: %v", record.ID, maxAttempts, lastErr)
+	return lastErr
 }
 
 func (s *BackupService) saveRecordWithArchive(ctx context.Context, record *BackupRecord, schedule *BackupScheduleConfig) error {

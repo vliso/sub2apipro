@@ -6,7 +6,7 @@
 
 services:
   sub2apipro:
-    image: ghcr.io/vliso/sub2apipro:latest
+    image: ghcr.io/vliso/sub2apipro:0.2.34
     container_name: sub2apipro
     pull_policy: always
     restart: unless-stopped
@@ -21,6 +21,10 @@ services:
 
     environment:
       - TZ=Asia/Shanghai
+      # Production URL validation defaults. Override only for an isolated development network.
+      - SECURITY_URL_ALLOWLIST_ENABLED=true
+      - SECURITY_URL_ALLOWLIST_ALLOW_INSECURE_HTTP=false
+      - SECURITY_URL_ALLOWLIST_ALLOW_PRIVATE_HOSTS=false
 
       # 管理员邮箱仅首次启动生效。留空会生成随机登录邮箱，填写时必须使用合法邮箱格式。
       - ADMIN_EMAIL=

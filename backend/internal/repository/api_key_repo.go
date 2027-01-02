@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	dbent "github.com/Wei-Shaw/sub2api/ent"
@@ -28,6 +29,13 @@ type apiKeyRepository struct {
 	client *dbent.Client
 	sql    sqlExecutor
 }
+
+// SQLite has no transaction-scoped advisory locks. The process-local mutex
+// still serializes the fallback path for embedded deployments, while
+// PostgreSQL uses an advisory lock so separate replicas share the limit.
+var apiKeyCreateLimitFallbackMu sync.Mutex
+
+const apiKeyCreateLimitLockNamespace int64 = 535_444_359
 
 func NewAPIKeyRepository(client *dbent.Client, sqlDB *sql.DB) service.APIKeyRepository {
 	return newAPIKeyRepositoryWithSQL(client, sqlDB)
@@ -74,6 +82,55 @@ func (r *apiKeyRepository) Create(ctx context.Context, key *service.APIKey) erro
 		key.UpdatedAt = created.UpdatedAt
 	}
 	return translatePersistenceError(err, nil, service.ErrAPIKeyExists)
+}
+
+// CreateWithActiveLimit atomically checks the user's active-key count and
+// inserts the key. This closes the check-then-create race in the service layer.
+func (r *apiKeyRepository) CreateWithActiveLimit(ctx context.Context, key *service.APIKey, maxActive int) error {
+	if maxActive <= 0 {
+		return r.Create(ctx, key)
+	}
+
+	if tx := dbent.TxFromContext(ctx); tx != nil {
+		return r.createWithActiveLimitTx(ctx, tx.Client(), key, maxActive)
+	}
+
+	tx, err := r.client.Tx(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	txCtx := dbent.NewTxContext(ctx, tx)
+	if err := r.createWithActiveLimitTx(txCtx, tx.Client(), key, maxActive); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (r *apiKeyRepository) createWithActiveLimitTx(ctx context.Context, client *dbent.Client, key *service.APIKey, maxActive int) error {
+	if client.Driver().Dialect() == dialect.Postgres {
+		// A stable per-user lock coordinates all replicas without locking the
+		// entire API-key table or requiring a schema change.
+		lockID := apiKeyCreateLimitLockNamespace + key.UserID
+		if _, err := client.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, lockID); err != nil {
+			return fmt.Errorf("lock api key create limit: %w", err)
+		}
+	} else {
+		apiKeyCreateLimitFallbackMu.Lock()
+		defer apiKeyCreateLimitFallbackMu.Unlock()
+	}
+
+	count, err := client.APIKey.Query().
+		Where(apikey.UserIDEQ(key.UserID), apikey.DeletedAtIsNil()).
+		Count(ctx)
+	if err != nil {
+		return fmt.Errorf("count api keys: %w", err)
+	}
+	if count >= maxActive {
+		return service.ErrAPIKeyCountExceeded
+	}
+	return r.Create(ctx, key)
 }
 
 func (r *apiKeyRepository) GetByID(ctx context.Context, id int64) (*service.APIKey, error) {

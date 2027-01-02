@@ -98,9 +98,9 @@ export RUN_MODE="${RUN_MODE:-standard}"
 export TZ="${TZ:-Asia/Shanghai}"
 export JWT_SECRET="${JWT_SECRET:-${AUTO_JWT_SECRET}}"
 export TOTP_ENCRYPTION_KEY="${TOTP_ENCRYPTION_KEY:-${AUTO_TOTP_ENCRYPTION_KEY}}"
-export SECURITY_URL_ALLOWLIST_ENABLED="${SECURITY_URL_ALLOWLIST_ENABLED:-false}"
-export SECURITY_URL_ALLOWLIST_ALLOW_INSECURE_HTTP="${SECURITY_URL_ALLOWLIST_ALLOW_INSECURE_HTTP:-true}"
-export SECURITY_URL_ALLOWLIST_ALLOW_PRIVATE_HOSTS="${SECURITY_URL_ALLOWLIST_ALLOW_PRIVATE_HOSTS:-true}"
+export SECURITY_URL_ALLOWLIST_ENABLED="${SECURITY_URL_ALLOWLIST_ENABLED:-true}"
+export SECURITY_URL_ALLOWLIST_ALLOW_INSECURE_HTTP="${SECURITY_URL_ALLOWLIST_ALLOW_INSECURE_HTTP:-false}"
+export SECURITY_URL_ALLOWLIST_ALLOW_PRIVATE_HOSTS="${SECURITY_URL_ALLOWLIST_ALLOW_PRIVATE_HOSTS:-false}"
 
 EMBEDDED_PG_STARTED=0
 EMBEDDED_REDIS_STARTED=0
@@ -188,14 +188,30 @@ if [ -z "${REDIS_HOST:-}" ]; then
         --logfile "${REDIS_DATA_DIR}/redis.log"
     EMBEDDED_REDIS_STARTED=1
 
+    redis_ready=0
     i=0
     while [ "$i" -lt 30 ]; do
         if redis-cli -h 127.0.0.1 -p 6379 ping 2>/dev/null | grep -q PONG; then
+            redis_ready=1
             break
         fi
         i=$((i + 1))
         sleep 0.5
     done
+
+    if [ "$redis_ready" -ne 1 ]; then
+        echo "[vsve-init] Embedded Redis did not become ready within 15 seconds." >&2
+        if [ -f /tmp/redis.pid ]; then
+            redis_pid="$(cat /tmp/redis.pid 2>/dev/null || true)"
+            if [ -n "$redis_pid" ]; then
+                kill "$redis_pid" 2>/dev/null || true
+            fi
+        fi
+        if [ "${EMBEDDED_PG_STARTED}" = "1" ]; then
+            su-exec postgres pg_ctl -D "${PG_DATA_DIR}" -m fast -w stop >/dev/null 2>&1 || true
+        fi
+        exit 1
+    fi
 
     export REDIS_HOST="127.0.0.1"
     export REDIS_PORT="6379"

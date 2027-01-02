@@ -138,6 +138,14 @@ type apiKeyAllByUserIDLister interface {
 	ListAllByUserID(ctx context.Context, userID int64, filters APIKeyListFilters) ([]APIKey, error)
 }
 
+// apiKeyAtomicCreator enforces the per-user active-key limit in the same
+// database transaction as the insert. Repositories that do not implement it
+// keep the legacy preflight path for backwards compatibility with lightweight
+// test doubles and rolling upgrades.
+type apiKeyAtomicCreator interface {
+	CreateWithActiveLimit(ctx context.Context, key *APIKey, maxActive int) error
+}
+
 // APIKeyRateLimitData holds rate limit usage and window state for an API key.
 type APIKeyRateLimitData struct {
 	// QuotaUsed 是总额度已用量（quota_used）。
@@ -494,16 +502,23 @@ func (s *APIKeyService) checkAPIKeyRateLimit(ctx context.Context, userID int64) 
 // 数量上限按未删除的 Key 计；创建次数按固定窗口累计，删除 Key 不返还次数，
 // 以阻断"删除后反复新建"的循环。Redis 出错时与自定义 Key 限流一致，不阻止用户操作。
 func (s *APIKeyService) checkAPIKeyCreateLimits(ctx context.Context, userID int64) error {
+	return s.checkAPIKeyCreateLimitsInternal(ctx, userID, true)
+}
+
+func (s *APIKeyService) checkAPIKeyCreateLimitsInternal(ctx context.Context, userID int64, enforceActive bool) error {
 	if s.cfg == nil {
 		return nil
 	}
-	if maxActive := s.cfg.APIKeyCreate.MaxActivePerUser; maxActive > 0 {
-		count, err := s.apiKeyRepo.CountByUserID(ctx, userID)
-		if err != nil {
-			return fmt.Errorf("count api keys: %w", err)
-		}
-		if count >= int64(maxActive) {
-			return ErrAPIKeyCountExceeded
+	if enforceActive {
+		maxActive := s.cfg.APIKeyCreate.MaxActivePerUser
+		if maxActive > 0 {
+			count, err := s.apiKeyRepo.CountByUserID(ctx, userID)
+			if err != nil {
+				return fmt.Errorf("count api keys: %w", err)
+			}
+			if count >= int64(maxActive) {
+				return ErrAPIKeyCountExceeded
+			}
 		}
 	}
 	if maxPerHour := s.cfg.APIKeyCreate.MaxPerUserPerHour; maxPerHour > 0 && s.cache != nil {
@@ -618,7 +633,12 @@ func (s *APIKeyService) Create(ctx context.Context, userID int64, req CreateAPIK
 		}
 	}
 
-	if err := s.checkAPIKeyCreateLimits(ctx, userID); err != nil {
+	atomicCreator, hasAtomicCreator := s.apiKeyRepo.(apiKeyAtomicCreator)
+	// The active-key count must be checked in the same transaction as Create
+	// when the production repository supports the atomic path. The hourly
+	// creation counter remains a separate cache operation by design.
+	enforceActivePreflight := !hasAtomicCreator || s.cfg == nil || s.cfg.APIKeyCreate.MaxActivePerUser <= 0
+	if err := s.checkAPIKeyCreateLimitsInternal(ctx, userID, enforceActivePreflight); err != nil {
 		return nil, err
 	}
 
@@ -648,15 +668,21 @@ func (s *APIKeyService) Create(ctx context.Context, userID int64, req CreateAPIK
 		apiKey.ExpiresAt = &expiresAt
 	}
 
-	if err := s.apiKeyRepo.Create(ctx, apiKey); err != nil {
+	var createErr error
+	if hasAtomicCreator && s.cfg != nil && s.cfg.APIKeyCreate.MaxActivePerUser > 0 {
+		createErr = atomicCreator.CreateWithActiveLimit(ctx, apiKey, s.cfg.APIKeyCreate.MaxActivePerUser)
+	} else {
+		createErr = s.apiKeyRepo.Create(ctx, apiKey)
+	}
+	if createErr != nil {
 		// 并发创建可能在校验之后抢到同一个 Key（唯一约束冲突），
 		// 对外仍返回同一个通用错误，避免泄露存在性。
-		if isCustomKey && errors.Is(err, ErrAPIKeyExists) {
+		if isCustomKey && errors.Is(createErr, ErrAPIKeyExists) {
 			s.incrementAPIKeyErrorCount(ctx, userID)
 			slog.Warn("custom_api_key_rejected", "user_id", userID, "reason", "already_exists")
 			return nil, ErrAPIKeyUnavailable
 		}
-		return nil, fmt.Errorf("create api key: %w", err)
+		return nil, fmt.Errorf("create api key: %w", createErr)
 	}
 
 	s.InvalidateAuthCacheByKey(ctx, apiKey.Key)

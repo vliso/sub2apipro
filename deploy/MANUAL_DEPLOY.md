@@ -4,7 +4,7 @@
 
 ---
 
-以下命令中的 VERSION 指已下载发布包的版本号，不带 v 前缀。请先执行 read -r VERSION 并输入版本号。源码构建时从 backend/cmd/server/VERSION 读取。
+以下命令仅适用于命令行部署和源码构建。只使用宝塔面板时，请直接跳到 [宝塔面板可视化部署教程](BAOTA_VISUAL_TUTORIAL.md)，无需执行下面的命令。命令行章节中的 VERSION 指已下载发布包的版本号，不带 v 前缀，源码构建时从 backend/cmd/server/VERSION 读取。
 
 ## 目录 / Table of Contents
 1. [方式一：宝塔 UI 面板极简单容器部署与一键更新（推荐，含实操截图）](#1-方式一宝塔-ui-面板极简单容器部署与一键更新推荐含实操截图)
@@ -18,12 +18,14 @@
 
 ## 1. 方式一：宝塔 UI 面板极简单容器部署与一键更新（推荐，含实操截图）
 
+> **全程可视化入口**：如果你不想使用终端或粘贴 Compose 文件，请直接按 [宝塔面板可视化部署教程](BAOTA_VISUAL_TUTORIAL.md) 操作。那份教程通过宝塔的镜像、容器、网站、文件和浏览器页面完成同一套部署，并固定使用 `open.vsve.cn` 与 `0.2.34`。
+
 ### 步骤 1：生成 GitHub 访问令牌（PAT，仅首次）
 1. 登录 GitHub，打开令牌创建页：https://github.com/settings/tokens/new
    （路径：右上角头像 → **Settings → Developer settings → Personal access tokens → Tokens (classic) → Generate new token (classic)**）
 2. 勾选权限：
    - ✅ **`read:packages`（读取：包）** —— **必选！** 不勾无法拉取 `ghcr.io` 私有镜像
-   - ✅ **`repo`（仓库）** —— 可选，如需在后台开启私有仓库版本更新提示可顺手勾选
+   - 不需要勾选 `repo`。本项目排除软件中心更新检测，镜像拉取只需要 `read:packages`
 3. 点击底部 **Generate token**，立即复制保存这串以 `ghp_` 开头的令牌（关闭页面后无法再次查看明文）。
 
 ![GitHub 生成 Classic PAT 权限勾选示意](../docs/screenshots/baota/01-github-pat-scopes.jpg)
@@ -50,7 +52,7 @@
 
 ![宝塔终端执行 docker login ghcr.io 登录成功示意](../docs/screenshots/baota/03-baota-terminal-docker-login.png)
 
-3. *（可选验证）* 可在宝塔 **Docker → 本地镜像 → 从仓库中拉取** 填 `sub2apipro:latest` 验证拉取（**拉取后请勿点右侧「创建容器」，直接进入步骤 3 用容器编排启动**）：
+3. *（可选验证）* 可在宝塔 **Docker → 本地镜像 → 从仓库中拉取** 填 `sub2apipro:0.2.34` 验证拉取（**拉取后请勿点右侧「创建容器」，直接进入步骤 3 用容器编排启动**）：
 
 ![宝塔拉取私有镜像弹窗](../docs/screenshots/baota/04-baota-pull-image.png)
 
@@ -65,7 +67,7 @@
 ```yaml
 services:
   sub2apipro:
-    image: ghcr.io/vliso/sub2apipro:latest
+    image: ghcr.io/vliso/sub2apipro:0.2.34
     container_name: sub2apipro
     pull_policy: always
     restart: unless-stopped
@@ -99,10 +101,11 @@ services:
    Generated admin password (one-time):    xxxxxxxxxxxxxxxxxxxxxxxx     <-- 管理员密码
    ```
    > 也可在宝塔 **Docker → 容器** 找到 `sub2apipro`，点击右侧 **「日志」** 查看同样两行。
+   > 教程截图或排障截图必须遮住管理员密码、GHCR PAT、JWT 密钥和数据库口令。编排编辑器中的环境变量可能以明文显示，截图前先移出敏感字段。
 
 ### 步骤 4：宝塔「反代容器」一步绑定域名与 HTTPS
 1. 打开宝塔 **Docker → 网站 → 创建网站 → 反代容器**：
-   - **域名**：填入你的业务域名（需提前在 DNS 解析到服务器 IP）
+   - **域名**：填入 `open.vsve.cn`（需提前在 DNS 解析到服务器 IP）
    - **容器**：选择 **`sub2apipro`**
    - **端口**：选择 **`8080`**
    - 点击绿色 **「确认」** 一步完成建站与反代：
@@ -117,9 +120,53 @@ services:
    client_max_body_size 256m;
    ```
 
+### 步骤 4A：现场核对清单（宝塔面板）
+
+完成反代后，在宝塔「终端」执行以下只读检查，确认当前入口和容器没有串线：
+
+```bash
+# 站点配置必须命中正确域名和应用端口
+grep -nE 'server_name|proxy_pass|proxy_read_timeout|proxy_buffering|client_max_body_size' \
+  /www/server/panel/vhost/nginx/open.vsve.cn.conf
+
+# 容器必须绑定本机 8080，避免直接暴露应用端口
+docker ps --format 'table {{.Names}}\t{{.Image}}\t{{.Ports}}' | grep sub2apipro
+
+# 本机健康检查
+curl -fsS http://127.0.0.1:8080/health
+```
+
+预期结果如下：
+
+```text
+server_name open.vsve.cn;
+proxy_pass http://127.0.0.1:8080;
+proxy_read_timeout 600s;
+127.0.0.1:8080->8080/tcp
+{"status":"ok"}
+```
+
+公开版本验收使用固定镜像标签核对，不要把 `/health` 当版本接口。`/health` 只返回服务状态，版本应在登录后台后查看系统版本页。
+
 ### 步骤 5：日常运维 — 一键更新、单目录迁移与常见报错速查
 - 更新前保存镜像摘要与编排参数，按第 5 节验证备份。安排停机窗口，重建后检查 /health、登录、价格及业务数据。
 - 单容器迁移应在停机后复制完整挂载目录，保留权限和隐藏文件。先以相同版本在隔离环境恢复。外置数据库和 Redis 需另行迁移。
+
+#### 固定版本切换与回滚
+
+在宝塔「Docker → 容器编排 → sub2apipro → 编辑」中执行：
+
+1. 复制并保存当前编排内容，记录当前镜像摘要：
+   ```bash
+   docker inspect --format '{{.Config.Image}} {{.Image}}' sub2apipro
+   ```
+2. 备份数据目录 `/www/wwwroot/sub2apipro`，保留备份时间和校验值。
+3. 将镜像行改为 `ghcr.io/vliso/sub2apipro:0.2.34`，保存并点击「重建」。
+4. 重建完成后检查容器状态、`/health`、登录页、模型调用和 SSE 首字响应。
+5. 如果新容器异常，恢复原编排内容并重新「重建」，再执行同一组检查。
+
+不要直接使用 `latest` 作为生产版本。固定标签便于回溯、备份和问题定位。
+
 - **常见报错速查表**：
 
 | 现象 / 报错信息 | 原因 | 解决方法 |

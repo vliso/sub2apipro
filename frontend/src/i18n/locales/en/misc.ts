@@ -463,6 +463,7 @@ export default {
       PENDING_ORDERS: 'This provider has pending orders. Please wait for them to complete before making changes.',
       PAYMENT_PROVIDER_CONFLICT: 'Another enabled provider instance is already serving this payment method. Disable it before continuing.',
       CANCEL_RATE_LIMITED: 'Too many cancellations. Please try again later.',
+      PAYMENT_STATUS_UNCONFIRMED: 'The payment provider status could not be confirmed. Please try cancelling again later. If you already paid, check My Orders before paying again.',
       NOT_FOUND: 'Order not found.',
       FORBIDDEN: 'No permission for this order.',
       CONFLICT: 'Order status has changed. Please refresh.',

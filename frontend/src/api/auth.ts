@@ -70,18 +70,43 @@ export function isTotp2FARequired(response: LoginResponse): response is TotpLogi
   return 'requires_2fa' in response && response.requires_2fa === true
 }
 
+function safeStorageGet(key: string): string | null {
+  try {
+    return localStorage.getItem(key)
+  } catch {
+    // Private browsing and restrictive storage policies can throw here.
+    return null
+  }
+}
+
+function safeStorageSet(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value)
+  } catch {
+    // Authentication API responses must remain usable when persistence fails.
+  }
+}
+
+function safeStorageRemove(key: string): void {
+  try {
+    localStorage.removeItem(key)
+  } catch {
+    // Ignore restricted storage errors during logout cleanup.
+  }
+}
+
 /**
  * Store authentication token in localStorage
  */
 export function setAuthToken(token: string): void {
-  localStorage.setItem('auth_token', token)
+  safeStorageSet('auth_token', token)
 }
 
 /**
  * Store refresh token in localStorage
  */
 export function setRefreshToken(token: string): void {
-  localStorage.setItem('refresh_token', token)
+  safeStorageSet('refresh_token', token)
 }
 
 /**
@@ -90,39 +115,41 @@ export function setRefreshToken(token: string): void {
  */
 export function setTokenExpiresAt(expiresIn: number): void {
   const expiresAt = Date.now() + expiresIn * 1000
-  localStorage.setItem('token_expires_at', String(expiresAt))
+  safeStorageSet('token_expires_at', String(expiresAt))
 }
 
 /**
  * Get authentication token from localStorage
  */
 export function getAuthToken(): string | null {
-  return localStorage.getItem('auth_token')
+  return safeStorageGet('auth_token')
 }
 
 /**
  * Get refresh token from localStorage
  */
 export function getRefreshToken(): string | null {
-  return localStorage.getItem('refresh_token')
+  return safeStorageGet('refresh_token')
 }
 
 /**
  * Get token expiration timestamp from localStorage
  */
 export function getTokenExpiresAt(): number | null {
-  const value = localStorage.getItem('token_expires_at')
-  return value ? parseInt(value, 10) : null
+  const value = safeStorageGet('token_expires_at')
+  if (!value) return null
+  const parsed = Number.parseInt(value, 10)
+  return Number.isFinite(parsed) ? parsed : null
 }
 
 /**
  * Clear authentication token from localStorage
  */
 export function clearAuthToken(): void {
-  localStorage.removeItem('auth_token')
-  localStorage.removeItem('refresh_token')
-  localStorage.removeItem('auth_user')
-  localStorage.removeItem('token_expires_at')
+  safeStorageRemove('auth_token')
+  safeStorageRemove('refresh_token')
+  safeStorageRemove('auth_user')
+  safeStorageRemove('token_expires_at')
 }
 
 /**
@@ -142,7 +169,7 @@ export async function login(credentials: LoginRequest): Promise<LoginResponse> {
     if (data.expires_in) {
       setTokenExpiresAt(data.expires_in)
     }
-    localStorage.setItem('auth_user', JSON.stringify(data.user))
+    safeStorageSet('auth_user', JSON.stringify(data.user))
   }
 
   return data
@@ -164,7 +191,7 @@ export async function login2FA(request: TotpLogin2FARequest): Promise<AuthRespon
   if (data.expires_in) {
     setTokenExpiresAt(data.expires_in)
   }
-  localStorage.setItem('auth_user', JSON.stringify(data.user))
+  safeStorageSet('auth_user', JSON.stringify(data.user))
 
   return data
 }
@@ -185,7 +212,7 @@ export async function register(userData: RegisterRequest): Promise<AuthResponse>
   if (data.expires_in) {
     setTokenExpiresAt(data.expires_in)
   }
-  localStorage.setItem('auth_user', JSON.stringify(data.user))
+  safeStorageSet('auth_user', JSON.stringify(data.user))
 
   return data
 }

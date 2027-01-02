@@ -8,8 +8,8 @@
 	}
 }
 
-# 修改为你的域名
-api.sub2api.com {
+# 公开站点域名。若部署到其他域名，必须同步替换并配置对应证书。
+open.vsve.cn {
 	# This baseline assumes clients connect directly to Caddy. When Caddy is
 	# behind a CDN, configure explicit trusted proxy CIDRs and {client_ip} as
 	# documented in EDGE_SECURITY.md; {remote_host} would otherwise be the CDN.

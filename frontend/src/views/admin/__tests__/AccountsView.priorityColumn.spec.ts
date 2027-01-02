@@ -45,7 +45,7 @@ const DataTableStub = {
   emits: ['sort'],
   template: `
     <div data-test="data-table">
-      <span v-for="column in columns" :key="column.key" :data-column="column.key">
+      <span v-for="column in columns" :key="column.key" :data-column="column.key" :class="column.class">
         {{ column.sortable ? 'sortable' : 'fixed' }}
       </span>
       <button data-test="sort-priority" @click="$emit('sort', 'priority', 'desc')" />
@@ -135,6 +135,16 @@ describe('admin AccountsView priority column preferences', () => {
       'priority',
       'today_stats'
     ])
+  })
+
+  it('marks the visible ID column for compact spacing', async () => {
+    localStorage.setItem('account-hidden-columns', JSON.stringify([]))
+    localStorage.setItem('account-hidden-columns-version', 'account-id-and-scheduler-score-hidden-v2')
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    expect(wrapper.get('[data-column="id"]').classes()).toContain('account-id-column')
   })
 
   it('keeps priority visible while migrating older saved preferences', async () => {

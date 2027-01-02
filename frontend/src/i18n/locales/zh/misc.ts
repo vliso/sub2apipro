@@ -487,6 +487,7 @@ export default {
       PENDING_ORDERS: '该服务商有未完成的订单，请等待订单完成后再操作',
       PAYMENT_PROVIDER_CONFLICT: '该支付方式已有其他启用中的服务商实例，请先停用后再继续。',
       CANCEL_RATE_LIMITED: '取消订单过于频繁，请稍后再试',
+      PAYMENT_STATUS_UNCONFIRMED: '暂时无法确认支付状态，请稍后重新取消。若已完成付款，请先到我的订单查看，避免重复支付。',
       NOT_FOUND: '订单不存在',
       FORBIDDEN: '无权限操作此订单',
       CONFLICT: '订单状态已变更，请刷新',

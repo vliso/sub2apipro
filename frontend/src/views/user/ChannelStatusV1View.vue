@@ -61,6 +61,8 @@ const showDetail = ref(false)
 const detailTarget = ref<UserMonitorView | null>(null)
 
 let abortController: AbortController | null = null
+const detailRequests = new Map<number, Promise<void>>()
+const DETAIL_CONCURRENCY = 4
 
 const autoRefresh = useAutoRefresh({
   storageKey: 'channel-status-auto-refresh',
@@ -114,22 +116,46 @@ async function refresh(silent = false) {
   // After base reload, refresh any cached detail records so non-7d availability
   // values stay in sync without forcing the user to switch tabs again.
   if (currentWindow.value !== '7d') {
-    await Promise.all(items.value.map(it => loadDetail(it.id, true)))
+    await loadDetails(items.value.map(it => it.id), true)
   }
 }
 
 async function loadDetail(id: number, force = false) {
   if (!force && detailCache[id]) return
+  const pending = detailRequests.get(id)
+  if (pending) {
+    await pending
+    return
+  }
+
+  const request = (async () => {
+    try {
+      detailCache[id] = await fetchChannelMonitorDetail(id)
+    } catch (err: unknown) {
+      appStore.showError(extractApiErrorMessage(err, t('channelStatus.detailLoadError')))
+    }
+  })()
+  detailRequests.set(id, request)
   try {
-    detailCache[id] = await fetchChannelMonitorDetail(id)
-  } catch (err: unknown) {
-    appStore.showError(extractApiErrorMessage(err, t('channelStatus.detailLoadError')))
+    await request
+  } finally {
+    if (detailRequests.get(id) === request) detailRequests.delete(id)
   }
 }
 
 async function ensureDetailsForWindow() {
   if (currentWindow.value === '7d') return
-  await Promise.all(items.value.map(it => loadDetail(it.id)))
+  await loadDetails(items.value.map(it => it.id))
+}
+
+async function loadDetails(ids: number[], force = false) {
+  // Keep detail refreshes bounded so a large account list cannot create an
+  // unbounded burst of requests. In-flight requests are deduplicated in
+  // loadDetail, which also covers the items watcher and manual refresh race.
+  for (let offset = 0; offset < ids.length; offset += DETAIL_CONCURRENCY) {
+    const batch = ids.slice(offset, offset + DETAIL_CONCURRENCY)
+    await Promise.all(batch.map(id => loadDetail(id, force)))
+  }
 }
 
 // ── Handlers ──

@@ -6,6 +6,8 @@ export interface UseAutoRefreshOptions {
   defaultInterval?: number
   defaultEnabled?: boolean
   onRefresh: () => Promise<void> | void
+  /** Handle refresh failures without creating an unhandled interval promise. */
+  onError?: (error: unknown) => void
   /** Skip tick when this returns true (e.g. modal open, document hidden). */
   shouldPause?: () => boolean
 }
@@ -16,6 +18,7 @@ export function useAutoRefresh(options: UseAutoRefreshOptions) {
     intervals = [5, 10, 15, 30] as const,
     defaultInterval,
     onRefresh,
+    onError,
     shouldPause,
   } = options
 
@@ -54,7 +57,20 @@ export function useAutoRefresh(options: UseAutoRefreshOptions) {
     if (countdown.value <= 1) {
       countdown.value = intervalSeconds.value
       fetching.value = true
-      try { await onRefresh() } finally { fetching.value = false }
+      try {
+        await onRefresh()
+      } catch (error) {
+        // setInterval does not observe the promise returned by tick. Consume
+        // refresh failures here so a transient API error cannot become an
+        // unhandled rejection and stop subsequent refresh cycles.
+        try {
+          onError?.(error)
+        } catch {
+          // Error reporting must never break the refresh loop.
+        }
+      } finally {
+        fetching.value = false
+      }
       return
     }
     countdown.value -= 1
@@ -95,6 +111,13 @@ export function useAutoRefresh(options: UseAutoRefreshOptions) {
   }
 
   loadFromStorage()
+
+  // Restore an enabled preference as an active timer as well. Previously the
+  // persisted flag only changed the checkbox state until the user toggled it.
+  if (enabled.value) {
+    countdown.value = intervalSeconds.value
+    start()
+  }
 
   onBeforeUnmount(stop)
 

@@ -151,6 +151,34 @@ func TestOAuthStartPostRequiresTencentProofWhenEnabled(t *testing.T) {
 	}
 }
 
+func TestOAuthStartPostRejectsMalformedJSONBeforeCaptcha(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	handler, verifier := newOAuthCaptchaTestHandler(true)
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/auth/oauth/github/start", strings.NewReader(`{"tencent_captcha_ticket":`))
+	c.Request.Header.Set("Content-Type", "application/json")
+
+	require.False(t, handler.requireActionCaptchaForOAuthLoginStart(c))
+	require.Equal(t, http.StatusBadRequest, recorder.Code)
+	require.Contains(t, recorder.Body.String(), "Invalid request")
+	require.Zero(t, verifier.calls)
+}
+
+func TestOAuthStartPostAllowsEmptyBodyToReachCaptcha(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	handler, verifier := newOAuthCaptchaTestHandler(true)
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/auth/oauth/github/start", nil)
+	c.Request.Header.Set("Content-Type", "application/json")
+
+	require.False(t, handler.requireActionCaptchaForOAuthLoginStart(c))
+	require.Equal(t, http.StatusBadRequest, recorder.Code)
+	require.Contains(t, recorder.Body.String(), "TENCENT_CAPTCHA_VERIFICATION_FAILED")
+	require.Zero(t, verifier.calls)
+}
+
 func TestOAuthBindingPathRemainsOutsideTencentGate(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	handler := &AuthHandler{}

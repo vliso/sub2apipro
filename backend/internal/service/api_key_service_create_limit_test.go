@@ -5,6 +5,7 @@ package service
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -37,6 +38,21 @@ type createLimitCacheStub struct {
 	createCounts map[int64]int64
 	incrErr      error
 	windows      []time.Duration
+}
+
+type atomicCreateLimitAPIKeyRepoStub struct {
+	*createLimitAPIKeyRepoStub
+	mu sync.Mutex
+}
+
+func (s *atomicCreateLimitAPIKeyRepoStub) CreateWithActiveLimit(ctx context.Context, key *APIKey, maxActive int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if int(s.activeCount) >= maxActive {
+		return ErrAPIKeyCountExceeded
+	}
+	s.activeCount++
+	return s.createLimitAPIKeyRepoStub.Create(ctx, key)
 }
 
 func (s *createLimitCacheStub) IncrementCreateCount(ctx context.Context, userID int64, window time.Duration) (int64, error) {
@@ -144,6 +160,42 @@ func TestAPIKeyServiceCreate_CountErrorFailsClosed(t *testing.T) {
 	_, err := svc.Create(context.Background(), 7, CreateAPIKeyRequest{Name: "k"})
 	require.Error(t, err)
 	require.Empty(t, repo.created)
+}
+
+func TestAPIKeyServiceCreate_AtomicActiveLimitRejectsConcurrentCreate(t *testing.T) {
+	base, cache := newCreateLimitStubs()
+	repo := &atomicCreateLimitAPIKeyRepoStub{createLimitAPIKeyRepoStub: base}
+	svc := newCreateLimitService(repo.createLimitAPIKeyRepoStub, cache, 1, 0)
+	// Use the optional atomic repository through the service field so the
+	// service skips the racy CountByUserID preflight.
+	svc.apiKeyRepo = repo
+
+	results := make(chan error, 2)
+	var wg sync.WaitGroup
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := svc.Create(context.Background(), 7, CreateAPIKeyRequest{Name: "concurrent"})
+			results <- err
+		}()
+	}
+	wg.Wait()
+	close(results)
+
+	var successes, limitErrors int
+	for err := range results {
+		if err == nil {
+			successes++
+		} else if errors.Is(err, ErrAPIKeyCountExceeded) {
+			limitErrors++
+		} else {
+			t.Fatalf("unexpected create error: %v", err)
+		}
+	}
+	require.Equal(t, 1, successes)
+	require.Equal(t, 1, limitErrors)
+	require.Len(t, repo.created, 1)
 }
 
 func TestAPIKeyServiceCreate_RedisErrorFailsOpen(t *testing.T) {

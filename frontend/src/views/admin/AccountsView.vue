@@ -2078,7 +2078,8 @@ const allColumns = computed(() => {
   const c = [
     { key: 'select', label: '', sortable: false },
     // 启用独立 ID 列时，与选择框和名称一起固定，横向查看用量也能对应日志。
-    { key: 'id', label: t('admin.accounts.columns.id'), sortable: true },
+    // ID 只保留必要的呼吸空间，避免独立 ID 列在紧凑表格中拉开名称与操作区。
+    { key: 'id', label: t('admin.accounts.columns.id'), sortable: true, class: 'account-id-column' },
     { key: 'name', label: t('admin.accounts.columns.name'), sortable: true },
     { key: 'platform_type', label: t('admin.accounts.columns.platformType'), sortable: false },
     { key: 'capacity', label: t('admin.accounts.columns.capacity'), sortable: false },
@@ -2939,5 +2940,11 @@ onUnmounted(() => {
 
 .account-tools-menu-icon {
   @apply inline-flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-md;
+}
+
+/* ID 是日志定位辅助列，收紧两侧留白后仍保留多位数字与排序图标的可读空间。 */
+:deep(.table-wrapper.dt-compact :is(th, td)[data-column].account-id-column) {
+  /* DataTable 的紧凑表格规则带有 data-column 属性，这里保持局部覆盖。 */
+  padding-inline: 0.5rem !important;
 }
 </style>
