@@ -277,7 +277,10 @@ jobs:
           bash scripts/package-release.sh --version "$RELEASE_VERSION" --output release-input --only-bundles
       - name: Prepare publication-only GoReleaser config
         env:
-          REPLACE_TAG_RELEASE: ${{ github.event_name == 'push' && github.event.forced == true }}
+          # Manual mode-B reruns target an existing release, so replace its
+          # assets and notes just like a forced tag update instead of failing
+          # on GitHub's duplicate asset-name validation.
+          REPLACE_TAG_RELEASE: ${{ (github.event_name == 'push' && github.event.forced == true) || github.event_name == 'workflow_dispatch' }}
         run: |
           args=(publish --output "$RUNNER_TEMP/goreleaser.publisher.yaml")
           if [[ "$SIMPLE_RELEASE" == true ]]; then args+=(--simple); fi
