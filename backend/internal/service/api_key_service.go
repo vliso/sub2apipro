@@ -498,13 +498,6 @@ func (s *APIKeyService) checkAPIKeyRateLimit(ctx context.Context, userID int64) 
 	return nil
 }
 
-// checkAPIKeyCreateLimits 校验创建 API Key 的防滥用限制（对自定义与自动生成的 Key 一视同仁）。
-// 数量上限按未删除的 Key 计；创建次数按固定窗口累计，删除 Key 不返还次数，
-// 以阻断"删除后反复新建"的循环。Redis 出错时与自定义 Key 限流一致，不阻止用户操作。
-func (s *APIKeyService) checkAPIKeyCreateLimits(ctx context.Context, userID int64) error {
-	return s.checkAPIKeyCreateLimitsInternal(ctx, userID, true)
-}
-
 func (s *APIKeyService) checkAPIKeyCreateLimitsInternal(ctx context.Context, userID int64, enforceActive bool) error {
 	if s.cfg == nil {
 		return nil

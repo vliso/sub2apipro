@@ -30,7 +30,7 @@ for filename in (
         env = dict(
             os.environ, POSTGRES_PASSWORD="compose-test-password",
             DATABASE_HOST="postgres", DATABASE_PASSWORD="compose-test-password",
-            REDIS_HOST="redis",
+            REDIS_HOST="redis", REDIS_PASSWORD="compose-test-password",
         )
         env.pop(key, None)
         if value is not None:
