@@ -56,7 +56,7 @@ func TestOpsAlertSilences(t *testing.T) {
 	}
 
 	// Running the migration again keeps the silences.
-	migration, err := migrations.FS.ReadFile("255_recreate_ops_alert_silences.sql")
+	migration, err := migrations.FS.ReadFile("263_recreate_ops_alert_silences.sql")
 	require.NoError(t, err)
 	_, err = integrationDB.ExecContext(ctx, string(migration))
 	require.NoError(t, err)
