@@ -56,6 +56,7 @@
           sticky-through="name"
           sticky-actions-column
           compact
+          fit-columns
           :columns="[orderColumn, ...columns]"
           :row-draggable="canDrag"
           @reorder="reorder"
@@ -75,11 +76,11 @@
             >⠿</span>
           </template>
           <template #cell-name="{ value }">
-            <span class="block whitespace-normal font-medium text-gray-900 [overflow-wrap:anywhere] md:max-w-48 dark:text-white">{{ value }}</span>
+            <span class="block max-w-full whitespace-normal font-medium text-gray-900 [overflow-wrap:anywhere] dark:text-white">{{ value }}</span>
           </template>
 
           <template #cell-description="{ value }">
-            <span class="text-sm text-gray-600 dark:text-gray-400">{{ value || '-' }}</span>
+            <span class="block max-w-full whitespace-normal text-xs text-gray-600 [overflow-wrap:anywhere] dark:text-gray-400">{{ value || '-' }}</span>
           </template>
 
           <template #cell-status="{ row }">
@@ -785,12 +786,12 @@ interface PlatformSection {
 
 // ── Table columns ──
 const columns = computed<Column[]>(() => [
-  { key: 'name', label: t('admin.channels.columns.name', 'Name'), sortable: true },
-  { key: 'description', label: t('admin.channels.columns.description', 'Description'), sortable: false },
-  { key: 'status', label: t('admin.channels.columns.status', 'Status'), sortable: true },
-  { key: 'group_count', label: t('admin.channels.columns.groups', 'Groups'), sortable: false },
-  { key: 'pricing_count', label: t('admin.channels.columns.pricing', 'Pricing'), sortable: false },
-  { key: 'created_at', label: t('admin.channels.columns.createdAt', 'Created'), sortable: true },
+  { key: 'name', label: t('admin.channels.columns.name', 'Name'), sortable: true, class: 'channel-name-column' },
+  { key: 'description', label: t('admin.channels.columns.description', 'Description'), sortable: false, class: 'channel-description-column' },
+  { key: 'status', label: t('admin.channels.columns.status', 'Status'), sortable: true, class: 'channel-status-column' },
+  { key: 'group_count', label: t('admin.channels.columns.groups', 'Groups'), sortable: false, class: 'channel-count-column' },
+  { key: 'pricing_count', label: t('admin.channels.columns.pricing', 'Pricing'), sortable: false, class: 'channel-count-column' },
+  { key: 'created_at', label: t('admin.channels.columns.createdAt', 'Created'), sortable: true, class: 'channel-created-column' },
   { key: 'actions', label: t('admin.channels.columns.actions', 'Actions'), sortable: false }
 ])
 
@@ -1902,5 +1903,21 @@ const { canDrag, orderColumn, reorder } = useDisplayOrder(
 
 .channel-tab-inactive {
   @apply border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 dark:text-gray-400 dark:hover:text-gray-300;
+}
+
+:deep(.table-wrapper.dt-fit-columns :is(th, td)[data-column].channel-name-column) {
+  width: 19%;
+}
+:deep(.table-wrapper.dt-fit-columns :is(th, td)[data-column].channel-description-column) {
+  width: 27%;
+}
+:deep(.table-wrapper.dt-fit-columns :is(th, td)[data-column].channel-status-column) {
+  width: 11%;
+}
+:deep(.table-wrapper.dt-fit-columns :is(th, td)[data-column].channel-count-column) {
+  width: 13%;
+}
+:deep(.table-wrapper.dt-fit-columns :is(th, td)[data-column].channel-created-column) {
+  width: 14%;
 }
 </style>

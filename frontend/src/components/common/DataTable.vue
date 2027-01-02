@@ -101,6 +101,7 @@
     class="table-wrapper"
     :class="{
       'dt-compact': compact,
+      'dt-fit-columns': fitColumns,
       'actions-expanded': actionsExpanded,
       'is-scrollable': isScrollable
     }"
@@ -499,6 +500,8 @@ interface Props {
   stickyThrough?: string
   stickyActionsColumn?: boolean
   compact?: boolean
+  /** Fit dense desktop tables to the available width and wrap cell content. */
+  fitColumns?: boolean
   expandableActions?: boolean
   actionsCount?: number // 操作按钮总数，用于判断是否需要展开功能
   rowKey?: string | ((row: any) => string | number)
@@ -545,6 +548,7 @@ const props = withDefaults(defineProps<Props>(), {
   loading: false,
   stickyFirstColumn: false,
   stickyActionsColumn: false,
+  fitColumns: false,
   expandableActions: true,
   defaultSortOrder: 'asc',
   serverSideSort: false,
@@ -1113,6 +1117,34 @@ defineExpose({
 .dt-compact .dt-actions :deep(button) {
   justify-content: center;
 }
+/* Dense admin lists should use the available width before creating a bottom scrollbar. */
+.table-wrapper.dt-fit-columns {
+  overflow-x: hidden !important;
+}
+.table-wrapper.dt-fit-columns > table {
+  width: 100% !important;
+  min-width: 100% !important;
+  table-layout: fixed;
+}
+.table-wrapper.dt-fit-columns :is(th, td)[data-column] {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.table-wrapper.dt-fit-columns :is(th, td).dt-actions {
+  width: 13rem;
+  min-width: 13rem;
+  white-space: normal;
+}
+.table-wrapper.dt-fit-columns :is(th, td).dt-tool {
+  width: 2.5rem;
+  min-width: 2.5rem;
+}
+.dt-fit-columns .dt-actions > :deep(div) {
+  width: 100%;
+  flex-wrap: wrap;
+  justify-content: center;
+}
 /* 窄分屏仍在桌面固定高度的父容器中，需要自己的纵向滚动区。 */
 .dt-card-scroll {
   flex: 1;
@@ -1196,28 +1228,7 @@ tbody tr:is(:hover, :focus-within) .sticky-col {
   background-color: var(--vsve-kumo-recessed);
 }
 
-/* 显式开启 sticky 时的克制 1px 边界线（取消厚重阴影割裂感） */
-.is-scrollable .sticky-col-edge::after {
-  content: '';
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: 1px;
-  background: var(--vsve-kumo-hairline);
-  pointer-events: none;
-}
-
-.is-scrollable .sticky-col-right::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  bottom: 0;
-  width: 1px;
-  background: var(--vsve-kumo-hairline);
-  pointer-events: none;
-}
+/* Sticky columns keep their background and position without visual dividers. */
 </style>
 
 <style>

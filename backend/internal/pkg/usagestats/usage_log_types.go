@@ -77,6 +77,20 @@ type DashboardStats struct {
 	// 性能指标
 	Rpm int64 `json:"rpm"` // 近5分钟平均每分钟请求数
 	Tpm int64 `json:"tpm"` // 近5分钟平均每分钟Token数
+
+	// 选定时间范围统计。全局累计字段保持原有语义，范围字段由范围化仪表盘快照填充。
+	RangeNewUsers            int64   `json:"range_new_users"`
+	RangeActiveUsers         int64   `json:"range_active_users"`
+	RangeRequests            int64   `json:"range_requests"`
+	RangeInputTokens         int64   `json:"range_input_tokens"`
+	RangeOutputTokens        int64   `json:"range_output_tokens"`
+	RangeCacheCreationTokens int64   `json:"range_cache_creation_tokens"`
+	RangeCacheReadTokens     int64   `json:"range_cache_read_tokens"`
+	RangeTokens              int64   `json:"range_tokens"`
+	RangeCost                float64 `json:"range_cost"`
+	RangeActualCost          float64 `json:"range_actual_cost"`
+	RangeAccountCost         float64 `json:"range_account_cost"`
+	RangeAverageDurationMs   float64 `json:"range_average_duration_ms"`
 }
 
 // TrendDataPoint represents a single point in trend data

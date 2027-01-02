@@ -101,6 +101,8 @@ var (
 	jsonUnicodeEscapeBytes = []byte(`\u`)
 )
 
+// mayContainInputAudio keeps the cheap byte-level gate ahead of the full JSON
+// walk while still allowing escaped field names to reach the validator.
 func mayContainInputAudio(raw []byte) bool {
 	return bytes.Contains(raw, inputAudioLiteralBytes) || bytes.Contains(raw, jsonUnicodeEscapeBytes)
 }

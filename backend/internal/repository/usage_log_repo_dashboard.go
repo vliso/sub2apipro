@@ -117,6 +117,9 @@ func (r *usageLogRepository) GetDashboardStatsWithRange(ctx context.Context, sta
 	if err := r.fillDashboardUsageStatsFromUsageLogs(ctx, stats, startUTC, endUTC, todayStart, now); err != nil {
 		return nil, err
 	}
+	if err := r.fillDashboardRangeUserStats(ctx, stats, startUTC, endUTC); err != nil {
+		return nil, err
+	}
 
 	rpm, tpm, err := r.getPerformanceStats(ctx, 0)
 	if err != nil {
@@ -126,6 +129,19 @@ func (r *usageLogRepository) GetDashboardStatsWithRange(ctx context.Context, sta
 	stats.Tpm = tpm
 
 	return stats, nil
+}
+
+// fillDashboardRangeUserStats keeps the selected range visible in the KPI strip.
+// The regular entity query intentionally remains calendar-day based for the legacy stats endpoint.
+func (r *usageLogRepository) fillDashboardRangeUserStats(ctx context.Context, stats *DashboardStats, startUTC, endUTC time.Time) error {
+	query := `
+		SELECT COUNT(*)
+		FROM users
+		WHERE deleted_at IS NULL
+		  AND created_at >= $1
+		  AND created_at < $2
+	`
+	return scanSingleRow(ctx, r.sql, query, []any{startUTC, endUTC}, &stats.TodayNewUsers)
 }
 
 func (r *usageLogRepository) fillDashboardEntityStats(ctx context.Context, stats *DashboardStats, todayUTC, now time.Time) error {
@@ -364,7 +380,7 @@ func (r *usageLogRepository) fillDashboardUsageStatsFromUsageLogs(ctx context.Co
 			COUNT(DISTINCT CASE WHEN created_at >= $3::timestamptz AND created_at < $4::timestamptz THEN user_id END) AS hourly_active_users
 		FROM scoped
 	`
-	if err := scanSingleRow(ctx, r.sql, activeUsersQuery, []any{todayUTC, todayEnd, hourStart, hourEnd}, &stats.ActiveUsers, &stats.HourlyActiveUsers); err != nil {
+	if err := scanSingleRow(ctx, r.sql, activeUsersQuery, []any{startUTC, endUTC, hourStart, hourEnd}, &stats.ActiveUsers, &stats.HourlyActiveUsers); err != nil {
 		return err
 	}
 

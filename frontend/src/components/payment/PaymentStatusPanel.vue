@@ -118,6 +118,9 @@
           <p class="mt-1 text-2xl font-bold tabular-nums text-gray-900 dark:text-white">{{ countdownDisplay }}</p>
           <p class="mt-1 text-xs text-gray-400 dark:text-gray-500">{{ t('payment.qr.waitingPayment') }}</p>
         </div>
+        <button class="btn btn-secondary w-full" :disabled="cancelling" @click="handleCancel">
+          {{ cancelling ? t('common.processing') : t('payment.qr.cancelOrder') }}
+        </button>
       </template>
       <template v-else>
         <div data-test="alipay-qr-fallback" class="card p-6">
@@ -177,6 +180,144 @@
           </div>
         </div>
       </template>
+    </template>
+
+    <!-- In-Page Payment Modal Mode (Popup QR or Embeddable Cashier) -->
+    <template v-else-if="usesInPageModal">
+      <div class="card p-6">
+        <div class="flex flex-col items-center space-y-4 py-2 text-center">
+          <div class="h-10 w-10 animate-spin rounded-full border-4 border-primary-500 border-t-transparent"></div>
+          <p class="text-sm text-gray-600 dark:text-gray-300">{{ t('payment.qr.payInModalHint') }}</p>
+          <div class="flex flex-wrap items-center justify-center gap-2.5">
+            <button
+              type="button"
+              data-test="reopen-payment-modal"
+              class="btn btn-primary text-sm"
+              @click="openPaymentModal"
+            >
+              {{ t('payment.qr.reopenModal') }}
+            </button>
+            <button
+              v-if="safePayUrl"
+              type="button"
+              data-test="open-external-payment"
+              class="btn btn-secondary text-sm"
+              @click="reopenPopup"
+            >
+              {{ t('payment.qr.openInNewTab') }}
+            </button>
+          </div>
+        </div>
+      </div>
+      <div class="card p-4 text-center">
+        <p class="text-sm text-gray-500 dark:text-gray-400">{{ t('payment.qr.expiresIn') }}</p>
+        <p class="mt-1 text-2xl font-bold tabular-nums text-gray-900 dark:text-white">{{ countdownDisplay }}</p>
+        <p class="mt-1 text-xs text-gray-400 dark:text-gray-500">{{ t('payment.qr.waitingPayment') }}</p>
+      </div>
+      <button type="button" class="btn btn-secondary w-full" :disabled="cancelling" @click="handleCancel">
+        {{ cancelling ? t('common.processing') : t('payment.qr.cancelOrder') }}
+      </button>
+
+      <!-- In-Page Checkout Modal -->
+      <BaseDialog
+        :show="showPaymentModal"
+        :title="modalTitle"
+        :width="useQrInsideModal ? 'narrow' : 'wide'"
+        :close-on-click-outside="false"
+        @close="closePaymentModal"
+      >
+        <template v-if="useQrInsideModal">
+          <div class="flex flex-col items-center space-y-4">
+            <div class="w-full space-y-1.5 rounded-xl border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)] px-4 py-3 text-sm">
+              <div class="flex items-center justify-between gap-4">
+                <span class="text-gray-500 dark:text-gray-400">{{ t('payment.orders.payAmount') }}</span>
+                <span class="vsve-mono-num font-mono font-semibold text-gray-900 dark:text-white">{{ displayPaymentAmount }}</span>
+              </div>
+              <div class="flex items-center justify-between gap-4">
+                <span class="text-gray-500 dark:text-gray-400">{{ t('payment.orders.orderNo') }}</span>
+                <span class="max-w-[65%] break-all text-right font-mono text-xs text-gray-700 dark:text-gray-300">{{ displayOrderNumber }}</span>
+              </div>
+              <div class="flex items-center justify-between gap-4">
+                <span class="text-gray-500 dark:text-gray-400">{{ t('payment.qr.expiresIn') }}</span>
+                <span class="vsve-mono-num font-mono font-semibold tabular-nums text-gray-900 dark:text-white">{{ countdownDisplay }}</span>
+              </div>
+            </div>
+            <div :class="['relative rounded-lg border-2 p-4', qrBorderClass]">
+              <canvas ref="qrCanvas" class="mx-auto"></canvas>
+              <div class="pointer-events-none absolute inset-0 flex items-center justify-center">
+                <span :class="['rounded-full p-2 shadow ring-2 ring-white', qrLogoBgClass]">
+                  <img :src="qrLogoIcon" alt="" class="h-5 w-5 brightness-0 invert" />
+                </span>
+              </div>
+            </div>
+            <p v-if="scanHint" class="text-center text-sm text-gray-500 dark:text-gray-400">{{ scanHint }}</p>
+          </div>
+        </template>
+        <template v-else>
+          <div class="space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-elevated)] px-3.5 py-2.5 text-xs sm:text-sm">
+              <div class="flex items-center gap-2">
+                <span class="text-gray-500 dark:text-gray-400">{{ t('payment.orders.payAmount') }}</span>
+                <span class="vsve-mono-num font-mono font-semibold text-gray-900 dark:text-white">{{ displayPaymentAmount }}</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <span class="text-gray-500 dark:text-gray-400">{{ t('payment.qr.expiresIn') }}</span>
+                <span class="vsve-mono-num font-mono font-semibold tabular-nums text-gray-900 dark:text-white">{{ countdownDisplay }}</span>
+              </div>
+            </div>
+            <div class="relative h-[62vh] min-h-[280px] max-h-[680px] w-full overflow-hidden rounded-xl border border-[var(--vsve-kumo-hairline)] bg-white sm:h-[68vh] sm:min-h-[340px]">
+              <div
+                v-if="!iframeLoaded"
+                class="pointer-events-none absolute inset-0 flex items-center justify-center bg-white/80 dark:bg-dark-900/80"
+              >
+                <div class="h-8 w-8 animate-spin rounded-full border-4 border-primary-500 border-t-transparent"></div>
+              </div>
+              <iframe
+                v-if="showPaymentModal && safePayUrl"
+                data-test="payment-modal-iframe"
+                :src="safePayUrl"
+                :title="modalTitle"
+                referrerpolicy="no-referrer"
+                sandbox="allow-scripts allow-forms allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+                class="h-full w-full border-0 bg-white"
+                @load="iframeLoaded = true"
+              />
+            </div>
+            <p class="text-center text-xs text-gray-500 dark:text-gray-400">
+              {{ t('payment.qr.iframeFallbackHint') }}
+            </p>
+          </div>
+        </template>
+        <template #footer>
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              class="btn btn-secondary text-sm"
+              :disabled="cancelling"
+              @click="handleCancel"
+            >
+              {{ cancelling ? t('common.processing') : t('payment.qr.cancelOrder') }}
+            </button>
+            <div class="flex flex-wrap items-center gap-2">
+              <button
+                v-if="safePayUrl"
+                type="button"
+                class="btn btn-secondary text-sm"
+                @click="openInNewWindowFromModal"
+              >
+                {{ t('payment.qr.openInNewTab') }}
+              </button>
+              <button
+                type="button"
+                class="btn btn-primary text-sm"
+                @click="closePaymentModal"
+              >
+                {{ t('payment.qr.collapseModal') }}
+              </button>
+            </div>
+          </div>
+        </template>
+      </BaseDialog>
     </template>
 
     <!-- QR Code Mode -->
@@ -240,9 +381,12 @@ import { paymentAPI } from '@/api/payment'
 import { isPaymentConfirmed } from './orderStatus'
 import { extractI18nErrorMessage } from '@/utils/apiError'
 import { sanitizeUrl } from '@/utils/url'
-import { getPaymentPopupFeatures, isBuiltInAlipayMethod, isBuiltInWxpayMethod } from '@/components/payment/providerConfig'
+import { isMobileDevice } from '@/utils/device'
+import { openExternalPaymentWindow, resolveDesktopInPageModalMode } from './paymentFlow'
+import { isBuiltInAlipayMethod, isBuiltInWxpayMethod } from '@/components/payment/providerConfig'
 import { currencySymbol, formatPaymentAmount, normalizePaymentCurrency } from '@/components/payment/currency'
 import type { PaymentOrder } from '@/types/payment'
+import BaseDialog from '@/components/common/BaseDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
 import QRCode from 'qrcode'
 import alipayIcon from '@/assets/icons/alipay.svg'
@@ -263,6 +407,8 @@ const props = defineProps<{
   paymentType: string
   payUrl?: string
   orderType?: string
+  paymentMode?: string
+  autoOpenModal?: boolean
   currency?: string
   outTradeNo?: string
   mobileAlipayDeepLink?: boolean
@@ -284,6 +430,8 @@ const cancelling = ref(false)
 const paidOrder = ref<PaymentOrder | null>(null)
 const deepLinkState = ref<AlipayDeepLinkState>('idle')
 const deepLinkFallbackVisible = ref(false)
+const showPaymentModal = ref(false)
+const iframeLoaded = ref(false)
 const paymentCurrency = computed(() => normalizePaymentCurrency(props.currency))
 const creditedAmountSymbol = currencySymbol('USD')
 const localeCode = computed(() => {
@@ -300,6 +448,7 @@ const outcome = ref<PaymentOutcome | null>(null)
 
 let pollTimer: ReturnType<typeof setInterval> | null = null
 let countdownTimer: ReturnType<typeof setTimeout> | null = null
+let externalPopupWindow: Window | null = null
 let verifyAttempts = 0
 let lastVerifyAt = 0
 let alipayLauncher: AlipayDeepLinkLauncher | null = null
@@ -309,8 +458,28 @@ const VERIFY_RETRY_MAX_ATTEMPTS = 6
 
 const isAlipay = computed(() => isBuiltInAlipayMethod(props.paymentType))
 const isWxpay = computed(() => isBuiltInWxpayMethod(props.paymentType))
+const safePayUrl = computed(() => (props.payUrl ? sanitizeUrl(props.payUrl, { allowRelative: true }) : ''))
 const isMobileAlipayDeepLink = computed(() => props.mobileAlipayDeepLink === true && isAlipay.value && !!qrUrl.value)
-const showQRCode = computed(() => !!qrUrl.value && (!isMobileAlipayDeepLink.value || deepLinkFallbackVisible.value))
+// 与 PaymentView 共享统一的桌面端页内弹窗模式判定，避免同时有 payUrl 与 qrCode 时父子状态不一致。
+const desktopModalMode = computed(() => (
+  isMobileAlipayDeepLink.value
+    ? 'none'
+    : resolveDesktopInPageModalMode({
+      isMobile: isMobileDevice(),
+      paymentMode: props.paymentMode,
+      payUrl: safePayUrl.value,
+      qrCode: qrUrl.value,
+    })
+))
+const useQrInsideModal = computed(() => desktopModalMode.value === 'qr')
+const usesInPageModal = computed(() => desktopModalMode.value !== 'none')
+const showQRCode = computed(() => {
+  if (!qrUrl.value) return false
+  if (isMobileAlipayDeepLink.value) return deepLinkFallbackVisible.value
+  if (usesInPageModal.value) return showPaymentModal.value
+  return true
+})
+const modalTitle = computed(() => (useQrInsideModal.value ? scanTitle.value : t('payment.qr.modalTitle')))
 
 const qrBorderClass = computed(() => {
   if (isAlipay.value) return 'border-[#00AEEF] bg-blue-50 dark:border-[#00AEEF]/70 dark:bg-blue-950/20'
@@ -355,6 +524,28 @@ function formatGatewayAmount(value: number, currency?: string | null): string {
   return formatPaymentAmount(value, currency || paymentCurrency.value, localeCode.value)
 }
 
+function openPaymentModal() {
+  if (outcome.value || awaitingConfirmation.value) return
+  iframeLoaded.value = false
+  showPaymentModal.value = true
+  if (useQrInsideModal.value) {
+    void renderQR()
+  }
+}
+
+function closePaymentModal() {
+  showPaymentModal.value = false
+  // 关闭页内支付弹窗后立刻拉取一次订单状态，确保若已付款能第一时间完成确认。
+  if (!disposed && !outcome.value) {
+    void pollStatus()
+  }
+}
+
+function openInNewWindowFromModal() {
+  showPaymentModal.value = false
+  reopenPopup()
+}
+
 function reopenPopup() {
   if (!props.payUrl) return
   const safe = sanitizeUrl(props.payUrl, { allowRelative: true })
@@ -363,17 +554,24 @@ function reopenPopup() {
     return
   }
   const sameOriginStripe = safe.startsWith('/payment/stripe')
-  const features = sameOriginStripe
-    ? getPaymentPopupFeatures()
-    : `${getPaymentPopupFeatures()},noopener,noreferrer`
-  const win = window.open(safe, 'paymentPopup', features)
-  if (!win || win.closed) {
-    window.location.assign(safe)
+  const result = openExternalPaymentWindow(safe, {
+    allowRelative: true,
+    allowOpener: sameOriginStripe,
+  })
+  if (!result.valid) {
+    appStore.showError(t('payment.qr.invalidLink'))
+    return
   }
+  if (!result.opened) {
+    appStore.showInfo?.(t('payment.qr.popupBlockedHint'))
+    return
+  }
+  externalPopupWindow = result.popupWindow
 }
 
 function setOutcome(next: PaymentOutcome) {
   if (outcome.value === next) return
+  showPaymentModal.value = false
   awaitingConfirmation.value = false
   outcome.value = next
   emit('settled', next)
@@ -382,10 +580,14 @@ function setOutcome(next: PaymentOutcome) {
 async function renderQR() {
   await nextTick()
   if (!showQRCode.value || !qrCanvas.value || !qrUrl.value) return
-  await QRCode.toCanvas(qrCanvas.value, qrUrl.value, {
-    width: 220, margin: 2,
-    errorCorrectionLevel: 'M',
-  })
+  try {
+    await QRCode.toCanvas(qrCanvas.value, qrUrl.value, {
+      width: 220, margin: 2,
+      errorCorrectionLevel: 'M',
+    })
+  } catch {
+    // Prevent unhandled promise rejections on oversized or malformed upstream QR payloads.
+  }
 }
 
 function updateDeepLinkState(state: AlipayDeepLinkState) {
@@ -448,15 +650,16 @@ async function pollStatus() {
     if (!order || disposed || outcome.value || orderId !== props.orderId || order.id !== orderId) return
     order = await tryRecoverPendingOrder(order)
     if (disposed || outcome.value || orderId !== props.orderId || order.id !== orderId) return
-    if (isPaymentConfirmed(order.status)) {
+    const normalizedStatus = String(order.status || '').trim().toUpperCase()
+    if (isPaymentConfirmed(normalizedStatus)) {
       cleanup()
       paidOrder.value = order
       setOutcome('success')
       emit('success')
-    } else if (order.status === 'CANCELLED') {
+    } else if (normalizedStatus === 'CANCELLED') {
       cleanup()
       setOutcome('cancelled')
-    } else if (order.status === 'EXPIRED' || order.status === 'FAILED') {
+    } else if (normalizedStatus === 'EXPIRED' || normalizedStatus === 'FAILED') {
       cleanup()
       setOutcome('expired')
     }
@@ -474,6 +677,7 @@ function updateCountdown() {
     return
   }
   cleanup()
+  showPaymentModal.value = false
   awaitingConfirmation.value = true
   void pollStatus()
 }
@@ -502,11 +706,26 @@ async function handleCancel() {
 
 function handleDone() { disposed = true; cleanup(); emit('done') }
 
+function handleWindowReturn() {
+  if (disposed || outcome.value || awaitingConfirmation.value) return
+  if (externalPopupWindow && externalPopupWindow.closed) {
+    externalPopupWindow = null
+  }
+  void pollStatus()
+}
+
+function handleVisibilityChange() {
+  if (typeof document !== 'undefined' && !document.hidden) {
+    handleWindowReturn()
+  }
+}
+
 function cleanup() {
   if (pollTimer) { clearInterval(pollTimer); pollTimer = null }
   if (countdownTimer) { clearTimeout(countdownTimer); countdownTimer = null }
   alipayLauncher?.dispose()
   alipayLauncher = null
+  externalPopupWindow = null
 }
 
 // Initialize on mount
@@ -517,13 +736,22 @@ const deadline = props.expiresAt ? Date.parse(props.expiresAt) : Date.now() + 30
 if (!Number.isFinite(deadline) || deadline <= Date.now()) {
   awaitingConfirmation.value = true
 } else {
+  if (usesInPageModal.value && props.autoOpenModal) {
+    showPaymentModal.value = true
+  }
   pollTimer = setInterval(pollStatus, 3000)
   updateCountdown()
   renderQR()
 }
 
-watch([() => qrUrl.value, showQRCode], () => renderQR())
+watch([qrCanvas, () => qrUrl.value, showQRCode], () => { void renderQR() }, { flush: 'post' })
 onMounted(() => {
+  if (typeof window !== 'undefined') {
+    window.addEventListener('focus', handleWindowReturn)
+  }
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+  }
   if (outcome.value || awaitingConfirmation.value || !isMobileAlipayDeepLink.value) return
   alipayLauncher = createAlipayDeepLinkLauncher({
     qrCode: qrUrl.value,
@@ -535,5 +763,14 @@ onMounted(() => {
   })
   alipayLauncher.launch()
 })
-onUnmounted(() => { disposed = true; cleanup() })
+onUnmounted(() => {
+  disposed = true
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('focus', handleWindowReturn)
+  }
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('visibilitychange', handleVisibilityChange)
+  }
+  cleanup()
+})
 </script>

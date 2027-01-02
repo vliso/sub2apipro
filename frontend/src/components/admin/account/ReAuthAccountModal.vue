@@ -326,8 +326,13 @@ const canExchangeCode = computed(() => {
 // Watchers
 
 
+// Track active re-auth session sequence so stale async OAuth/RT/SSO completions
+// after switching accounts or closing the modal never write credentials onto the wrong account.
+let reauthSeq = 0
+
 // Methods
 const resetState = () => {
+  reauthSeq += 1
   addMethod.value = 'oauth'
   geminiOAuthType.value = 'code_assist'
   claudeOAuth.resetState()
@@ -363,6 +368,12 @@ const handleGenerateUrl = async () => {
 
 const handleExchangeCode = async () => {
   if (!props.account) return
+  const seq = ++reauthSeq
+  const targetAccountId = props.account.id
+  const targetProxyId = props.account.proxy_id
+  const targetTierId = typeof (props.account.credentials as any)?.tier_id === 'string'
+    ? ((props.account.credentials as any).tier_id as string)
+    : undefined
 
   const authCode = oauthFlowRef.value?.authCode || ''
   if (!authCode.trim()) return
@@ -383,25 +394,27 @@ const handleExchangeCode = async () => {
       authCode.trim(),
       sessionId,
       stateToUse,
-      props.account.proxy_id
+      targetProxyId
     )
-    if (!tokenInfo) return
+    if (!tokenInfo || seq !== reauthSeq) return
 
     // Build credentials and extra info
     const credentials = oauthClient.buildCredentials(tokenInfo)
     const extra = oauthClient.buildExtraInfo(tokenInfo)
 
     try {
-      const updatedAccount = await adminAPI.accounts.applyOAuthCredentials(props.account.id, {
+      const updatedAccount = await adminAPI.accounts.applyOAuthCredentials(targetAccountId, {
         type: 'oauth',
         credentials,
         extra
       })
+      if (seq !== reauthSeq) return
 
       appStore.showSuccess(t('admin.accounts.reAuthorizedSuccess'))
       emit('reauthorized', updatedAccount)
       handleClose()
     } catch (error: any) {
+      if (seq !== reauthSeq) return
       oauthClient.error.value = error.response?.data?.detail || t('admin.accounts.oauth.authFailed')
       appStore.showError(oauthClient.error.value)
     }
@@ -417,23 +430,25 @@ const handleExchangeCode = async () => {
       code: authCode.trim(),
       sessionId,
       state: stateToUse,
-      proxyId: props.account.proxy_id,
+      proxyId: targetProxyId,
       oauthType: geminiOAuthType.value,
-      tierId: typeof (props.account.credentials as any)?.tier_id === 'string' ? ((props.account.credentials as any).tier_id as string) : undefined
+      tierId: targetTierId
     })
-    if (!tokenInfo) return
+    if (!tokenInfo || seq !== reauthSeq) return
 
     const credentials = geminiOAuth.buildCredentials(tokenInfo)
 
     try {
-      const updatedAccount = await adminAPI.accounts.applyOAuthCredentials(props.account.id, {
+      const updatedAccount = await adminAPI.accounts.applyOAuthCredentials(targetAccountId, {
         type: 'oauth',
         credentials
       })
+      if (seq !== reauthSeq) return
       appStore.showSuccess(t('admin.accounts.reAuthorizedSuccess'))
       emit('reauthorized', updatedAccount)
       handleClose()
     } catch (error: any) {
+      if (seq !== reauthSeq) return
       geminiOAuth.error.value = error.response?.data?.detail || t('admin.accounts.oauth.authFailed')
       appStore.showError(geminiOAuth.error.value)
     }
@@ -450,9 +465,9 @@ const handleExchangeCode = async () => {
       code: authCode.trim(),
       sessionId,
       state: stateToUse,
-      proxyId: props.account.proxy_id
+      proxyId: targetProxyId
     })
-    if (!tokenInfo) return
+    if (!tokenInfo || seq !== reauthSeq) return
 
     // Stored keys missing from the payload are kept; blank these so another Google account's values don't stay.
     const credentials = {
@@ -463,14 +478,16 @@ const handleExchangeCode = async () => {
     }
 
     try {
-      const updatedAccount = await adminAPI.accounts.applyOAuthCredentials(props.account.id, {
+      const updatedAccount = await adminAPI.accounts.applyOAuthCredentials(targetAccountId, {
         type: 'oauth',
         credentials
       })
+      if (seq !== reauthSeq) return
       appStore.showSuccess(t('admin.accounts.reAuthorizedSuccess'))
       emit('reauthorized', updatedAccount)
       handleClose()
     } catch (error: any) {
+      if (seq !== reauthSeq) return
       antigravityOAuth.error.value = error.response?.data?.detail || t('admin.accounts.oauth.authFailed')
       appStore.showError(antigravityOAuth.error.value)
     }
@@ -486,24 +503,26 @@ const handleExchangeCode = async () => {
       code: authCode.trim(),
       sessionId,
       state: stateToUse,
-      proxyId: props.account.proxy_id
+      proxyId: targetProxyId
     })
-    if (!tokenInfo) return
+    if (!tokenInfo || seq !== reauthSeq) return
 
     const credentials = grokOAuth.buildCredentials(tokenInfo)
     const extra = grokOAuth.buildExtraInfo(tokenInfo)
 
     try {
-      const updatedAccount = await adminAPI.accounts.applyOAuthCredentials(props.account.id, {
+      const updatedAccount = await adminAPI.accounts.applyOAuthCredentials(targetAccountId, {
         type: 'oauth',
         credentials,
         extra
       })
+      if (seq !== reauthSeq) return
 
       appStore.showSuccess(t('admin.accounts.reAuthorizedSuccess'))
       emit('reauthorized', updatedAccount)
       handleClose()
     } catch (error: any) {
+      if (seq !== reauthSeq) return
       grokOAuth.error.value = error.response?.data?.detail || t('admin.accounts.oauth.authFailed')
       appStore.showError(grokOAuth.error.value)
     }
@@ -511,14 +530,15 @@ const handleExchangeCode = async () => {
     // Claude OAuth flow
     const sessionId = claudeOAuth.sessionId.value
     if (!sessionId) return
+    const targetMethod = addMethod.value
 
     claudeOAuth.loading.value = true
     claudeOAuth.error.value = ''
 
     try {
-      const proxyConfig = props.account.proxy_id ? { proxy_id: props.account.proxy_id } : {}
+      const proxyConfig = targetProxyId ? { proxy_id: targetProxyId } : {}
       const endpoint =
-        addMethod.value === 'oauth'
+        targetMethod === 'oauth'
           ? '/admin/accounts/exchange-code'
           : '/admin/accounts/exchange-setup-token-code'
 
@@ -527,37 +547,44 @@ const handleExchangeCode = async () => {
         code: authCode.trim(),
         ...proxyConfig
       })
+      if (seq !== reauthSeq) return
 
       const extra = claudeOAuth.buildExtraInfo(tokenInfo)
 
-      const updatedAccount = await adminAPI.accounts.applyOAuthCredentials(props.account.id, {
-        type: addMethod.value as 'oauth' | 'setup-token',
+      const updatedAccount = await adminAPI.accounts.applyOAuthCredentials(targetAccountId, {
+        type: targetMethod as 'oauth' | 'setup-token',
         credentials: tokenInfo as unknown as Record<string, unknown>,
         extra
       })
+      if (seq !== reauthSeq) return
 
       appStore.showSuccess(t('admin.accounts.reAuthorizedSuccess'))
       emit('reauthorized', updatedAccount)
       handleClose()
     } catch (error: any) {
+      if (seq !== reauthSeq) return
       claudeOAuth.error.value = error.response?.data?.detail || t('admin.accounts.oauth.authFailed')
       appStore.showError(claudeOAuth.error.value)
     } finally {
-      claudeOAuth.loading.value = false
+      if (seq === reauthSeq) claudeOAuth.loading.value = false
     }
   }
 }
 
 const handleCookieAuth = async (sessionKey: string) => {
   if (!props.account || isOpenAILike.value) return
+  const seq = ++reauthSeq
+  const targetAccountId = props.account.id
+  const targetProxyId = props.account.proxy_id
+  const targetMethod = addMethod.value
 
   claudeOAuth.loading.value = true
   claudeOAuth.error.value = ''
 
   try {
-    const proxyConfig = props.account.proxy_id ? { proxy_id: props.account.proxy_id } : {}
+    const proxyConfig = targetProxyId ? { proxy_id: targetProxyId } : {}
     const endpoint =
-      addMethod.value === 'oauth'
+      targetMethod === 'oauth'
         ? '/admin/accounts/cookie-auth'
         : '/admin/accounts/setup-token-cookie-auth'
 
@@ -566,41 +593,49 @@ const handleCookieAuth = async (sessionKey: string) => {
       code: sessionKey.trim(),
       ...proxyConfig
     })
+    if (seq !== reauthSeq) return
 
     const extra = claudeOAuth.buildExtraInfo(tokenInfo)
 
-    const updatedAccount = await adminAPI.accounts.applyOAuthCredentials(props.account.id, {
-      type: addMethod.value as 'oauth' | 'setup-token',
+    const updatedAccount = await adminAPI.accounts.applyOAuthCredentials(targetAccountId, {
+      type: targetMethod as 'oauth' | 'setup-token',
       credentials: tokenInfo as unknown as Record<string, unknown>,
       extra
     })
+    if (seq !== reauthSeq) return
 
     appStore.showSuccess(t('admin.accounts.reAuthorizedSuccess'))
     emit('reauthorized', updatedAccount)
     handleClose()
   } catch (error: any) {
+    if (seq !== reauthSeq) return
     claudeOAuth.error.value =
       error.response?.data?.detail || t('admin.accounts.oauth.cookieAuthFailed')
   } finally {
-    claudeOAuth.loading.value = false
+    if (seq === reauthSeq) claudeOAuth.loading.value = false
   }
 }
 
-/** Apply Grok Build OAuth tokens onto the existing account (never store password/SSO). */
-const applyGrokReauthTokenInfo = async (tokenInfo: {
-  access_token?: string
-  refresh_token?: string
-  email?: string
-  [key: string]: unknown
-}) => {
-  if (!props.account) return
+/** Apply Grok Build OAuth tokens onto the snapshotted target account (never store password/SSO). */
+const applyGrokReauthTokenInfo = async (
+  tokenInfo: {
+    access_token?: string
+    refresh_token?: string
+    email?: string
+    [key: string]: unknown
+  },
+  targetAccountId: number,
+  seq: number
+) => {
+  if (seq !== reauthSeq) return
   const credentials = grokOAuth.buildCredentials(tokenInfo as any)
   const extra = grokOAuth.buildExtraInfo(tokenInfo as any)
-  const updatedAccount = await adminAPI.accounts.applyOAuthCredentials(props.account.id, {
+  const updatedAccount = await adminAPI.accounts.applyOAuthCredentials(targetAccountId, {
     type: 'oauth',
     credentials,
     extra
   })
+  if (seq !== reauthSeq) return
   appStore.showSuccess(t('admin.accounts.reAuthorizedSuccess'))
   emit('reauthorized', updatedAccount)
   handleClose()
@@ -620,22 +655,28 @@ const handleValidateRefreshToken = async (refreshTokenInput: string) => {
     .filter(Boolean)[0]
   if (!refreshToken) return
 
+  const seq = ++reauthSeq
+  const targetAccountId = props.account.id
+  const targetProxyId = props.account.proxy_id
+
   if (isOpenAILike.value) {
     openaiOAuth.loading.value = true
     openaiOAuth.error.value = ''
     try {
-      const tokenInfo = await openaiOAuth.validateRefreshToken(refreshToken, props.account.proxy_id)
-      if (!tokenInfo) return
+      const tokenInfo = await openaiOAuth.validateRefreshToken(refreshToken, targetProxyId)
+      if (!tokenInfo || seq !== reauthSeq) return
 
-      const updatedAccount = await adminAPI.accounts.applyOAuthCredentials(props.account.id, {
+      const updatedAccount = await adminAPI.accounts.applyOAuthCredentials(targetAccountId, {
         type: 'oauth',
         credentials: openaiOAuth.buildCredentials(tokenInfo),
         extra: openaiOAuth.buildExtraInfo(tokenInfo)
       })
+      if (seq !== reauthSeq) return
       appStore.showSuccess(t('admin.accounts.reAuthorizedSuccess'))
       emit('reauthorized', updatedAccount)
       handleClose()
     } catch (error: any) {
+      if (seq !== reauthSeq) return
       openaiOAuth.error.value =
         error.response?.data?.detail ||
         error.response?.data?.message ||
@@ -643,7 +684,7 @@ const handleValidateRefreshToken = async (refreshTokenInput: string) => {
         t('admin.accounts.oauth.authFailed')
       appStore.showError(openaiOAuth.error.value)
     } finally {
-      openaiOAuth.loading.value = false
+      if (seq === reauthSeq) openaiOAuth.loading.value = false
     }
     return
   }
@@ -652,17 +693,19 @@ const handleValidateRefreshToken = async (refreshTokenInput: string) => {
   antigravityOAuth.loading.value = true
   antigravityOAuth.error.value = ''
   try {
-    const tokenInfo = await antigravityOAuth.validateRefreshToken(refreshToken, props.account.proxy_id)
-    if (!tokenInfo) return
+    const tokenInfo = await antigravityOAuth.validateRefreshToken(refreshToken, targetProxyId)
+    if (!tokenInfo || seq !== reauthSeq) return
 
-    const updatedAccount = await adminAPI.accounts.applyOAuthCredentials(props.account.id, {
+    const updatedAccount = await adminAPI.accounts.applyOAuthCredentials(targetAccountId, {
       type: 'oauth',
       credentials: antigravityOAuth.buildCredentials(tokenInfo, refreshToken)
     })
+    if (seq !== reauthSeq) return
     appStore.showSuccess(t('admin.accounts.reAuthorizedSuccess'))
     emit('reauthorized', updatedAccount)
     handleClose()
   } catch (error: any) {
+    if (seq !== reauthSeq) return
     antigravityOAuth.error.value =
       error.response?.data?.detail ||
       error.response?.data?.message ||
@@ -670,7 +713,7 @@ const handleValidateRefreshToken = async (refreshTokenInput: string) => {
       t('admin.accounts.oauth.authFailed')
     appStore.showError(antigravityOAuth.error.value)
   } finally {
-    antigravityOAuth.loading.value = false
+    if (seq === reauthSeq) antigravityOAuth.loading.value = false
   }
 }
 
@@ -683,20 +726,25 @@ const handleGrokImportSSO = async (ssoInput: string) => {
     .filter(Boolean)[0]
   if (!ssoToken) return
 
+  const seq = ++reauthSeq
+  const targetAccountId = props.account.id
+  const targetProxyId = props.account.proxy_id
+
   grokOAuth.loading.value = true
   grokOAuth.error.value = ''
   try {
-    const tokenInfo = await grokOAuth.validateSSOToken(ssoToken, props.account.proxy_id)
-    if (!tokenInfo) return
-    await applyGrokReauthTokenInfo(tokenInfo)
+    const tokenInfo = await grokOAuth.validateSSOToken(ssoToken, targetProxyId)
+    if (!tokenInfo || seq !== reauthSeq) return
+    await applyGrokReauthTokenInfo(tokenInfo, targetAccountId, seq)
   } catch (error: any) {
+    if (seq !== reauthSeq) return
     grokOAuth.error.value =
       error.response?.data?.detail ||
       error.message ||
       t('admin.accounts.oauth.grok.failedToValidateSSO', 'Failed to validate Grok SSO')
     appStore.showError(grokOAuth.error.value)
   } finally {
-    grokOAuth.loading.value = false
+    if (seq === reauthSeq) grokOAuth.loading.value = false
   }
 }
 
@@ -712,26 +760,32 @@ const handleGrokValidateRefreshToken = async (refreshTokenInput: string) => {
     return
   }
 
+  const seq = ++reauthSeq
+  const targetAccountId = props.account.id
+  const targetProxyId = props.account.proxy_id
+
   grokOAuth.loading.value = true
   grokOAuth.error.value = ''
   try {
-    const tokenInfo = await grokOAuth.validateRefreshToken(refreshToken, props.account.proxy_id)
-    if (!tokenInfo) return
-    await applyGrokReauthTokenInfo(tokenInfo)
+    const tokenInfo = await grokOAuth.validateRefreshToken(refreshToken, targetProxyId)
+    if (!tokenInfo || seq !== reauthSeq) return
+    await applyGrokReauthTokenInfo(tokenInfo, targetAccountId, seq)
   } catch (error: any) {
+    if (seq !== reauthSeq) return
     grokOAuth.error.value =
       error.response?.data?.detail ||
       error.message ||
       t('admin.accounts.oauth.grok.failedToValidateRT')
     appStore.showError(grokOAuth.error.value)
   } finally {
-    grokOAuth.loading.value = false
+    if (seq === reauthSeq) grokOAuth.loading.value = false
   }
 }
 // Async dialogs can first mount already open. Register after setup helpers.
 watch(
-  () => props.show,
-  (newVal) => {
+  () => [props.show, props.account?.id] as const,
+  ([newVal]) => {
+    reauthSeq += 1
     if (newVal && props.account) {
       // Initialize addMethod based on current account type (Claude only)
       if (

@@ -5,7 +5,15 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+	"time"
 )
+
+// isAccountExpiredForPlugin reports whether an account has reached its expiry
+// timestamp with auto-pause enabled, so plugin directory listing and credential
+// minting never expose or issue tokens for expired accounts.
+func isAccountExpiredForPlugin(account *Account, now time.Time) bool {
+	return account != nil && account.AutoPauseOnExpired && account.ExpiresAt != nil && !now.Before(*account.ExpiresAt)
+}
 
 // OpenAIGatewayService implements service.PluginAccountDirectory. The directory
 // itself is generic: it enumerates accounts and resolves outbound identities
@@ -36,6 +44,7 @@ func (s *OpenAIGatewayService) ListPluginAccounts(ctx context.Context, scope Plu
 	reqPlatform := strings.TrimSpace(platform)
 	reqAccountType := strings.TrimSpace(accountType)
 
+	now := time.Now()
 	infos := make([]PluginAccountInfo, 0)
 	for _, scopePlatform := range scope.Platforms() {
 		if reqPlatform != "" && reqPlatform != scopePlatform {
@@ -50,11 +59,11 @@ func (s *OpenAIGatewayService) ListPluginAccounts(ctx context.Context, scope Plu
 			if account.IsShadow() {
 				continue
 			}
-			// Defense-in-depth: the contract exposes only active accounts (paused
-			// ones stay active; disabled/expired are out). ListByPlatform already
+			// Defense-in-depth: the contract exposes only active, non-expired accounts
+			// (paused ones stay active; disabled/expired are out). ListByPlatform already
 			// filters to active at the DB, but do not silently depend on that — a
 			// paused account keeps Status=="active" and still passes here.
-			if !account.IsActive() {
+			if !account.IsActive() || isAccountExpiredForPlugin(&account, now) {
 				continue
 			}
 			if !scope.Contains(account.Platform, account.Type) {
@@ -130,7 +139,7 @@ func (s *OpenAIGatewayService) ResolvePluginOutboundIdentity(ctx context.Context
 	if err != nil {
 		return nil, err
 	}
-	if account == nil || account.IsShadow() {
+	if account == nil || account.IsShadow() || !account.IsActive() || isAccountExpiredForPlugin(account, time.Now()) {
 		return nil, nil
 	}
 	// Scope is the authoritative permission boundary: refuse any account the

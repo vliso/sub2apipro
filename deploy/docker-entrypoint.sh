@@ -71,23 +71,44 @@ chmod 700 "${PG_DATA_DIR}" 2>/dev/null || true
 # -----------------------------------------------------------------------------
 # 1. Auto-generate & persist secrets on first boot (zero manual openssl needed)
 # -----------------------------------------------------------------------------
+# Store secrets owned by root:root 0600 and parse strictly as KEY=VALUE instead
+# of shell sourcing so an unprivileged sub2api process can never escalate to root.
 SECRETS_FILE="${APP_DATA_DIR}/.secrets"
 if [ ! -f "${SECRETS_FILE}" ]; then
     echo "[vsve-init] First run detected: generating persistent secrets in ${SECRETS_FILE}"
     GEN_JWT="$(openssl rand -hex 32)"
     GEN_TOTP="$(openssl rand -hex 32)"
     GEN_PG_PASS="$(openssl rand -hex 24)"
+    umask 077
     cat > "${SECRETS_FILE}" <<EOF
 AUTO_JWT_SECRET=${GEN_JWT}
 AUTO_TOTP_ENCRYPTION_KEY=${GEN_TOTP}
 AUTO_POSTGRES_PASSWORD=${GEN_PG_PASS}
 EOF
-    chown sub2api:sub2api "${SECRETS_FILE}" 2>/dev/null || true
-    chmod 600 "${SECRETS_FILE}"
+    umask 022
 fi
+chown root:root "${SECRETS_FILE}" 2>/dev/null || true
+chmod 600 "${SECRETS_FILE}"
 
-# shellcheck disable=SC1090
-. "${SECRETS_FILE}"
+# Strictly read whitelisted KEY=VALUE pairs without executing shell code.
+while IFS='=' read -r secret_key secret_val; do
+    secret_val="$(printf '%s' "${secret_val}" | tr -d '\r')"
+    case "${secret_key}" in
+        AUTO_JWT_SECRET|AUTO_TOTP_ENCRYPTION_KEY|AUTO_POSTGRES_PASSWORD)
+            case "${secret_val}" in
+                ''|*[!A-Za-z0-9_.-]*)
+                    echo "[vsve-init] Ignoring malformed value for ${secret_key} in ${SECRETS_FILE}" >&2
+                    continue
+                    ;;
+            esac
+            case "${secret_key}" in
+                AUTO_JWT_SECRET) AUTO_JWT_SECRET="${secret_val}" ;;
+                AUTO_TOTP_ENCRYPTION_KEY) AUTO_TOTP_ENCRYPTION_KEY="${secret_val}" ;;
+                AUTO_POSTGRES_PASSWORD) AUTO_POSTGRES_PASSWORD="${secret_val}" ;;
+            esac
+            ;;
+    esac
+done < "${SECRETS_FILE}"
 
 export DATA_DIR="${DATA_DIR:-${APP_DATA_DIR}}"
 export AUTO_SETUP="${AUTO_SETUP:-true}"
@@ -146,21 +167,43 @@ EOF
         -w start >/dev/null
     EMBEDDED_PG_STARTED=1
 
+    # Validate PostgreSQL identifiers and parameterize credentials via psql -v
+    # + format(%I, %L) to prevent SQL injection or crashes on special characters.
+    case "${PG_USER}" in
+        ''|*[!A-Za-z0-9_-]*)
+            echo "[vsve-init] Invalid POSTGRES_USER identifier: must match [A-Za-z0-9_-]+" >&2
+            exit 1
+            ;;
+    esac
+    case "${PG_DB}" in
+        ''|*[!A-Za-z0-9_-]*)
+            echo "[vsve-init] Invalid POSTGRES_DB identifier: must match [A-Za-z0-9_-]+" >&2
+            exit 1
+            ;;
+    esac
+
     # Ensure role and database exist over local Unix socket (auth-local=trust)
-    su-exec postgres psql -h /run/postgresql -p 5432 -U postgres -v ON_ERROR_STOP=1 <<SQL >/dev/null
-DO \$\$
+    su-exec postgres psql -h /run/postgresql -p 5432 -U postgres -v ON_ERROR_STOP=1 \
+        -v pg_user="${PG_USER}" -v pg_pass="${PG_PASS}" <<'SQL' >/dev/null
+SELECT set_config('vsve.pg_user', :'pg_user', false);
+SELECT set_config('vsve.pg_pass', :'pg_pass', false);
+DO $$
+DECLARE
+  v_user text := current_setting('vsve.pg_user');
+  v_pass text := current_setting('vsve.pg_pass');
 BEGIN
-  IF NOT EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname = '${PG_USER}') THEN
-    CREATE ROLE "${PG_USER}" LOGIN PASSWORD '${PG_PASS}';
+  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = v_user) THEN
+    EXECUTE format('CREATE ROLE %I LOGIN PASSWORD %L', v_user, v_pass);
   ELSE
-    ALTER ROLE "${PG_USER}" WITH LOGIN PASSWORD '${PG_PASS}';
+    EXECUTE format('ALTER ROLE %I WITH LOGIN PASSWORD %L', v_user, v_pass);
   END IF;
 END
-\$\$;
+$$;
 SQL
 
-    if ! su-exec postgres psql -h /run/postgresql -p 5432 -U postgres -tAc "SELECT 1 FROM pg_database WHERE datname='${PG_DB}'" | grep -q 1; then
-        su-exec postgres createdb -h /run/postgresql -p 5432 -U postgres -O "${PG_USER}" "${PG_DB}"
+    if ! su-exec postgres psql -h /run/postgresql -p 5432 -U postgres -v ON_ERROR_STOP=1 \
+        -v pg_db="${PG_DB}" -tAc "SELECT 1 FROM pg_database WHERE datname = :'pg_db'" | grep -q 1; then
+        su-exec postgres createdb -h /run/postgresql -p 5432 -U postgres -O "${PG_USER}" -- "${PG_DB}"
     fi
 
     export DATABASE_HOST="127.0.0.1"

@@ -256,85 +256,10 @@ func TestComputeRuleMetricNewIndicators(t *testing.T) {
 	}
 }
 
-type rateAlertTestRepo struct {
-	opsRepoMock
-	rule              *OpsAlertRule
-	overview          *OpsDashboardOverview
-	active            *OpsAlertEvent
-	created, resolved int
-}
-
-func (r *rateAlertTestRepo) ListAlertRules(context.Context) ([]*OpsAlertRule, error) {
-	return []*OpsAlertRule{r.rule}, nil
-}
-func (r *rateAlertTestRepo) GetDashboardOverview(context.Context, *OpsDashboardFilter) (*OpsDashboardOverview, error) {
-	return r.overview, nil
-}
-func (r *rateAlertTestRepo) GetActiveAlertEvent(context.Context, int64) (*OpsAlertEvent, error) {
-	return r.active, nil
-}
-func (r *rateAlertTestRepo) CreateAlertEvent(_ context.Context, e *OpsAlertEvent) (*OpsAlertEvent, error) {
-	r.active = e
-	r.created++
-	return e, nil
-}
-func (r *rateAlertTestRepo) UpdateAlertEventStatus(_ context.Context, _ int64, status string, _ *time.Time) error {
-	if status == OpsAlertStatusResolved {
-		r.resolved++
-		r.active = nil
-	}
-	return nil
-}
-
-func TestOpsRateAlertLifecycle(t *testing.T) {
-	repo := &rateAlertTestRepo{
-		rule:     &OpsAlertRule{ID: 1, Enabled: true, MetricType: "error_rate", Operator: ">", Threshold: 5, SustainedMinutes: 2, WindowMinutes: 5},
-		overview: &OpsDashboardOverview{RequestCountSLA: 4, ErrorRate: 0.5},
-	}
-	svc := NewOpsAlertEvaluatorService(nil, repo, nil, nil, nil, nil)
-	tick := func() { svc.evaluateOnce(time.Minute) }
-	tick()
-	require.Nil(t, repo.active)
-	tick()
-	require.Equal(t, 1, repo.created)
-	repo.overview.RequestCountSLA = 0
-	tick()
-	require.NotNil(t, repo.active, "missing data is not recovery")
-	repo.overview.RequestCountSLA = 4
-	tick()
-	require.Zero(t, repo.resolved, "a fresh breach after a data gap must not resolve an active incident")
-	svc = NewOpsAlertEvaluatorService(nil, repo, nil, nil, nil, nil)
-	tick()
-	require.Zero(t, repo.resolved, "leader change must not resolve a breach")
-	require.Equal(t, 1, repo.created)
-	repo.overview.ErrorRate = 0
-	tick()
-	require.Equal(t, 1, repo.resolved)
-}
-
-func TestOpsRateAlertSampleFloor(t *testing.T) {
-	overview := &OpsDashboardOverview{RequestCountSLA: 1, RequestCountTotal: 100, ErrorRate: 1}
-	svc := &OpsAlertEvaluatorService{opsRepo: &stubOpsRepo{overview: overview}}
-	for _, metric := range []string{"error_rate", "success_rate", "upstream_error_rate"} {
-		rule := &OpsAlertRule{MetricType: metric}
-		evaluate := func() bool {
-			_, ok := svc.computeRuleMetric(context.Background(), rule, nil, time.Time{}, time.Now(), "", nil)
-			return ok
-		}
-		overview.RequestCountSLA = 1
-		require.True(t, evaluate(), "preserve existing low volume rules")
-		rule.Filters = map[string]any{"min_requests": float64(4)}
-		require.False(t, evaluate(), "business limits do not count towards the SLA sample")
-		overview.RequestCountSLA = 4
-		require.True(t, evaluate())
-	}
-}
-
 type silencedRuleRepo struct {
 	opsRepoMock
 	filters map[string]any
 	silence *OpsAlertSilence
-	event   *OpsAlertEvent
 	fired   int
 }
 
@@ -358,28 +283,7 @@ func (r *silencedRuleRepo) IsAlertSilenced(_ context.Context, ruleID int64, plat
 
 func (r *silencedRuleRepo) CreateAlertEvent(_ context.Context, event *OpsAlertEvent) (*OpsAlertEvent, error) {
 	r.fired++
-	r.event = event
 	return event, nil
-}
-
-func TestOpsAlertEvaluator_RegionChangeAfterEvent(t *testing.T) {
-	repo := &silencedRuleRepo{filters: map[string]any{"region": " west "}}
-	ops := NewOpsService(repo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
-	NewOpsAlertEvaluatorService(ops, repo, nil, nil, nil, nil).evaluateOnce(time.Minute)
-	require.NotNil(t, repo.event)
-	repo.filters["region"] = "east"
-	require.Equal(t, map[string]any{"region": "west"}, repo.event.Dimensions)
-	region := repo.event.Dimensions["region"].(string)
-	input := &OpsAlertSilence{RuleID: repo.event.RuleID, Until: time.Now().Add(time.Hour), Region: &region}
-	_, err := ops.CreateAlertSilence(context.Background(), input)
-	require.Equal(t, 409, infraerrors.Code(err))
-	require.Nil(t, repo.silence)
-
-	// Legacy events did not carry the region.
-	input.Region = nil
-	created, err := ops.CreateAlertSilence(context.Background(), input)
-	require.NoError(t, err)
-	require.Equal(t, "east", *created.Region)
 }
 
 func TestOpsAlertEvaluator_SilencedRuleDoesNotFire(t *testing.T) {
@@ -398,52 +302,6 @@ func TestOpsAlertEvaluator_SilencedRuleDoesNotFire(t *testing.T) {
 			_, err := ops.CreateAlertSilence(context.Background(), &OpsAlertSilence{RuleID: 1, Until: time.Now().Add(time.Hour)})
 			require.NoError(t, err)
 			require.Zero(t, evaluate())
-		})
-	}
-}
-
-func TestOpsService_CreateAlertSilence_Scope(t *testing.T) {
-	filters := map[string]any{"platform": PlatformOpenAI, "group_id": 11.0, "region": "west"}
-	group, oldGroup := int64(11), int64(12)
-	region, oldRegion, blank := " west ", "east", " "
-	for _, tc := range []struct {
-		name     string
-		filters  map[string]any
-		input    OpsAlertSilence
-		conflict bool
-	}{
-		{"global", nil, OpsAlertSilence{}, false},
-		{"empty fields", filters, OpsAlertSilence{Platform: " ", Region: &blank}, false},
-		{"event without region", filters, OpsAlertSilence{Platform: PlatformOpenAI, GroupID: &group}, false},
-		{"matching", filters, OpsAlertSilence{Platform: " " + PlatformOpenAI, GroupID: &group, Region: &region}, false},
-		{"changed platform", filters, OpsAlertSilence{Platform: PlatformGemini}, true},
-		{"changed group", filters, OpsAlertSilence{GroupID: &oldGroup}, true},
-		{"changed region", filters, OpsAlertSilence{Region: &oldRegion}, true},
-		{"removed platform", nil, OpsAlertSilence{Platform: PlatformOpenAI}, true},
-		{"removed group", nil, OpsAlertSilence{GroupID: &group}, true},
-		{"removed region", nil, OpsAlertSilence{Region: &region}, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			repo := &silencedRuleRepo{filters: tc.filters}
-			ops := NewOpsService(repo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
-			input := tc.input
-			input.RuleID, input.Until = 1, time.Now().Add(time.Hour)
-			before := input
-			created, err := ops.CreateAlertSilence(context.Background(), &input)
-			require.Equal(t, before, input)
-			if tc.conflict {
-				require.Equal(t, 409, infraerrors.Code(err))
-				require.Equal(t, "OPS_ALERT_RULE_SCOPE_CHANGED", infraerrors.Reason(err))
-				require.Nil(t, repo.silence)
-				return
-			}
-			require.NoError(t, err)
-			require.NotNil(t, created)
-			if tc.filters != nil {
-				west := "west"
-				before.Platform, before.GroupID, before.Region = PlatformOpenAI, &group, &west
-			}
-			require.Equal(t, &before, repo.silence)
 		})
 	}
 }

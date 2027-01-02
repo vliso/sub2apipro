@@ -225,6 +225,19 @@ func (c *DingTalkClient) GetAppToken(ctx context.Context) (string, error) {
 	return c.appToken, nil
 }
 
+// sanitizeDingTalkHTTPErr strips the raw request URL from *url.Error so
+// enterprise OAPI access_token query parameters are never printed into logs.
+func sanitizeDingTalkHTTPErr(op string, err error) error {
+	if err == nil {
+		return nil
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return fmt.Errorf("dingtalk %s: %w", op, urlErr.Err)
+	}
+	return fmt.Errorf("dingtalk %s: %w", op, err)
+}
+
 func (c *DingTalkClient) GetUserIdByUnionId(ctx context.Context, unionID string) (string, error) {
 	appToken, err := c.GetAppToken(ctx)
 	if err != nil {
@@ -247,7 +260,7 @@ func (c *DingTalkClient) GetUserIdByUnionId(ctx context.Context, unionID string)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return "", err
+		return "", sanitizeDingTalkHTTPErr("getbyunionid", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := readDingTalkResponseBody(resp)
@@ -305,7 +318,7 @@ func (c *DingTalkClient) GetDeptInfo(ctx context.Context, deptID int64) (*DingTa
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, sanitizeDingTalkHTTPErr("department/get", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := readDingTalkResponseBody(resp)
@@ -358,7 +371,7 @@ func (c *DingTalkClient) GetStaffInfoByUserId(ctx context.Context, userID string
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, sanitizeDingTalkHTTPErr("user/get", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := readDingTalkResponseBody(resp)

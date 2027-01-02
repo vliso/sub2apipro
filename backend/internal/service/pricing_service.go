@@ -59,10 +59,10 @@ var (
 		SupportsPromptCaching:   true,
 	}
 	openAIGPT54ProFallbackPricing = &LiteLLMModelPricing{
-		InputCostPerToken:               3e-05,   // $30 per MTok
-		OutputCostPerToken:              1.8e-04, // $180 per MTok
+		InputCostPerToken:               3e-05,
+		OutputCostPerToken:              1.8e-04,
 		CacheCreationInputTokenCost:     3e-05,
-		CacheReadInputTokenCost:         3e-06, // $3 per MTok
+		CacheReadInputTokenCost:         3e-06,
 		LongContextInputTokenThreshold:  272_000,
 		LongContextInputCostMultiplier:  2,
 		LongContextOutputCostMultiplier: 1.5,
@@ -71,13 +71,13 @@ var (
 		SupportsPromptCaching:           true,
 	}
 	openAIGPT55FallbackPricing = &LiteLLMModelPricing{
-		InputCostPerToken:                   5e-06, // $5 per MTok
+		InputCostPerToken:                   5e-06,
 		InputCostPerTokenPriority:           1.25e-05,
-		OutputCostPerToken:                  3e-05, // $30 per MTok
+		OutputCostPerToken:                  3e-05,
 		OutputCostPerTokenPriority:          7.5e-05,
 		CacheCreationInputTokenCost:         5e-06,
 		CacheCreationInputTokenCostPriority: 1.25e-05,
-		CacheReadInputTokenCost:             5e-07, // $0.50 per MTok
+		CacheReadInputTokenCost:             5e-07,
 		CacheReadInputTokenCostPriority:     1.25e-06,
 		LongContextInputTokenThreshold:      272_000,
 		LongContextInputCostMultiplier:      2,
@@ -88,8 +88,8 @@ var (
 		SupportsPromptCaching:               true,
 	}
 	openAIGPT55ProFallbackPricing = &LiteLLMModelPricing{
-		InputCostPerToken:               3e-05,   // $30 per MTok
-		OutputCostPerToken:              1.8e-04, // $180 per MTok
+		InputCostPerToken:               3e-05,
+		OutputCostPerToken:              1.8e-04,
 		CacheCreationInputTokenCost:     3e-05,
 		CacheReadInputTokenCost:         3e-05,
 		LongContextInputTokenThreshold:  272_000,
@@ -369,18 +369,20 @@ type LiteLLMRawEntry struct {
 type PricingService struct {
 	cfg          *config.Config
 	remoteClient PricingRemoteClient
-	updateMu     sync.Mutex // 串行提交远端目录和本地叠加层，读价格无需等待网络。
-	mu           sync.RWMutex
-	pricingData  map[string]*LiteLLMModelPricing
-	lastUpdated  time.Time
-	localHash    string
+	// updateMu serializes remote/custom pricing writes and audit metadata updates.
+	// Pricing reads continue to use mu so a network sync does not block billing.
+	updateMu    sync.Mutex
+	mu          sync.RWMutex
+	pricingData map[string]*LiteLLMModelPricing
+	lastUpdated time.Time
+	localHash   string
 	// fallback/override 文件在最近一次成功重建时的内容指纹，定时器据此判断是否
 	// 需要从本地目录缓存重建叠加层。
 	customFilesHash string
 
-	// 持久化同步与 7 天全量核价健康状态
+	// Pricing sync health is persisted by pricing_sync_guard.go and exposed to ops.
 	syncHealth    PricingSyncHealth
-	auditBaseline pricingAuditBaseline // 仅在 updateMu 下读写，普通刷新保留上次核价基线
+	auditBaseline pricingAuditBaseline
 	nowFunc       func() time.Time
 
 	// 停止信号
@@ -401,6 +403,7 @@ func NewPricingService(cfg *config.Config, remoteClient PricingRemoteClient) *Pr
 		stopCh:       make(chan struct{}),
 		stopCtx:      stopCtx,
 		stopCancel:   stopCancel,
+		nowFunc:      time.Now,
 	}
 	return s
 }
@@ -428,7 +431,7 @@ func (s *PricingService) Initialize() error {
 		}
 	}
 
-	// 启动时补查漏跑的 7 天全量核价周期（生产默认 WeeklyAuditIntervalHours=168）
+	// 启动时补查漏跑的 7 天全量核价周期。
 	s.runWeeklyAuditIfDue(strings.TrimSpace(s.cfg.Pricing.RemoteURL) != "" && s.cfg.Pricing.WeeklyAuditIntervalHours > 0)
 
 	// 启动定时更新
@@ -458,7 +461,7 @@ func (s *PricingService) Stop() {
 	logger.LegacyPrintf("service.pricing", "%s", "[Pricing] Service stopped")
 }
 
-// startUpdateScheduler 启动定时调度器：核价到期时直接全量同步，否则只检查远程哈希，
+// startUpdateScheduler 启动定时调度器：每个周期先做远程目录哈希同步（配置了 remote_url 时），
 // 再比对 fallback/override 文件指纹做本地热重载（配置了任一文件时）。两者都未配置则不启动。
 func (s *PricingService) startUpdateScheduler() {
 	if s == nil || s.cfg == nil {
@@ -523,11 +526,10 @@ func (s *PricingService) checkAndUpdatePricing() error {
 	}
 
 	// 如果配置了哈希URL，通过远程哈希检查是否有更新。本地文件已加载，服务已可用，
-	// 校验放到受 wg 与 stopCtx 托管的后台协程执行；若启动即需执行 7 天全量核价则跳过重复触发。
+	// 校验放到后台做：远端慢或不通时不挡启动与监听（fetchRemoteHash 请求挂住时会一直等到客户端超时）。
 	if s.cfg.Pricing.HashURL != "" {
 		weeklyDueOnStartup := strings.TrimSpace(s.cfg.Pricing.RemoteURL) != "" &&
-			s.cfg.Pricing.WeeklyAuditIntervalHours > 0 &&
-			s.GetSyncHealth().WeeklyAuditOverdue
+			s.cfg.Pricing.WeeklyAuditIntervalHours > 0 && s.GetSyncHealth().WeeklyAuditOverdue
 		if !weeklyDueOnStartup {
 			s.wg.Add(1)
 			go func() {
@@ -681,7 +683,6 @@ func (s *PricingService) validateCustomPricingFiles() error {
 		if entries == nil {
 			return fmt.Errorf("%s: expected a JSON object", p)
 		}
-		// Unmarshal 已完成语法校验。无需对每个模型再次分配字段映射。
 		for name, raw := range entries {
 			if !bytes.HasPrefix(bytes.TrimSpace(raw), []byte("{")) {
 				return fmt.Errorf("%s: expected an object for entry %q", p, name)
@@ -691,7 +692,26 @@ func (s *PricingService) validateCustomPricingFiles() error {
 	return nil
 }
 
-// 远端刷新和热重载共用校验。合并期间本地文件发生变化时，丢弃混合结果并重试。
+// reloadIfCustomFilesChanged 比对 fallback/override 文件指纹，与最近一次重建时不同则从
+// 本地目录缓存重建内存数据。文件被删除视为该层清空，照常重建；文件存在但不可读或不是
+// JSON 对象时保留当前数据且不更新指纹，下一轮会再次尝试并重复告警。目录正文与远程同步
+// 锚点(localHash)不受本路径影响。
+func (s *PricingService) reloadIfCustomFilesChanged() {
+	fingerprint := s.customPricingFilesFingerprint()
+	s.mu.RLock()
+	unchanged := fingerprint == s.customFilesHash
+	s.mu.RUnlock()
+	if unchanged {
+		return
+	}
+	if err := s.reloadCustomPricingLayers(); err != nil {
+		logger.LegacyPrintf("service.pricing", "[Pricing] Custom pricing file changed but reload failed: %v", err)
+	}
+}
+
+// buildPricingDataWithStableLayers rebuilds the catalog only when the optional
+// fallback/override files remain unchanged for the whole parse. This prevents
+// a concurrent editor save from producing a mixed pricing snapshot.
 func (s *PricingService) buildPricingDataWithStableLayers(body []byte) (map[string]*LiteLLMModelPricing, string, error) {
 	for attempt := 0; attempt < 3; attempt++ {
 		if err := s.validateCustomPricingFiles(); err != nil {
@@ -713,23 +733,6 @@ func (s *PricingService) buildPricingDataWithStableLayers(body []byte) (map[stri
 	return nil, "", fmt.Errorf("custom pricing files changed during reload")
 }
 
-// reloadIfCustomFilesChanged 比对 fallback/override 文件指纹，与最近一次重建时不同则从
-// 本地目录缓存重建内存数据。文件被删除视为该层清空，照常重建；文件存在但不可读或不是
-// JSON 对象时保留当前数据且不更新指纹，下一轮会再次尝试并重复告警。目录正文与远程同步
-// 锚点(localHash)不受本路径影响。
-func (s *PricingService) reloadIfCustomFilesChanged() {
-	fingerprint := s.customPricingFilesFingerprint()
-	s.mu.RLock()
-	unchanged := fingerprint == s.customFilesHash
-	s.mu.RUnlock()
-	if unchanged {
-		return
-	}
-	if err := s.reloadCustomPricingLayers(); err != nil {
-		logger.LegacyPrintf("service.pricing", "[Pricing] Custom pricing file changed but reload failed: %v", err)
-	}
-}
-
 // reloadCustomPricingLayers 读取本地目录缓存并重新叠加 fallback/override，只替换内存数据
 // 与叠加层指纹。
 func (s *PricingService) reloadCustomPricingLayers() error {
@@ -738,16 +741,40 @@ func (s *PricingService) reloadCustomPricingLayers() error {
 	return s.reloadCustomPricingLayersLocked()
 }
 
+// reloadCustomPricingLayersLocked is the updateMu-held variant used by the
+// weekly/manual audit path, so the audit can atomically rebuild and commit.
 func (s *PricingService) reloadCustomPricingLayersLocked() error {
 	pricingFile := s.getPricingFilePath()
-	body, err := os.ReadFile(pricingFile)
-	if err != nil {
-		return fmt.Errorf("read file failed: %w", err)
+	// 定价层文件可能在读取期间被替换。只有构建前后指纹一致时才提交，
+	// 否则丢弃这次混合快照并重试，避免短暂应用不匹配的 fallback/override。
+	var data map[string]*LiteLLMModelPricing
+	var fingerprint string
+	var err error
+	for attempt := 0; attempt < 3; attempt++ {
+		if validateErr := s.validateCustomPricingFiles(); validateErr != nil {
+			return fmt.Errorf("validate custom pricing files: %w", validateErr)
+		}
+		before := s.customPricingFilesFingerprint()
+		body, readErr := os.ReadFile(pricingFile)
+		if readErr != nil {
+			return fmt.Errorf("read file failed: %w", readErr)
+		}
+		data, fingerprint, err = s.buildPricingDataWithStableLayers(body)
+		if err != nil {
+			return fmt.Errorf("parse pricing data: %w", err)
+		}
+		after := s.customPricingFilesFingerprint()
+		if validateErr := s.validateCustomPricingFiles(); validateErr != nil {
+			return fmt.Errorf("validate custom pricing files: %w", validateErr)
+		}
+		if before == after && after == fingerprint {
+			break
+		}
+		if attempt == 2 {
+			return fmt.Errorf("custom pricing files changed during reload")
+		}
 	}
-	data, fingerprint, err := s.buildPricingDataWithStableLayers(body)
-	if err != nil {
-		return err
-	}
+
 	s.mu.Lock()
 	warnDroppedLongContextLadders(s.pricingData, data)
 	s.pricingData = data
@@ -758,21 +785,20 @@ func (s *PricingService) reloadCustomPricingLayersLocked() error {
 	return nil
 }
 
-// replacePricingFile 在同一目录写完并关闭临时文件，再以 rename 逐个替换。
-// 正文与哈希分别提交，重启时始终根据正文重算哈希。
+// replacePricingFile atomically writes metadata and pricing snapshots in the
+// same directory, keeping readers from observing a partially written JSON file.
 func replacePricingFile(path string, data []byte) error {
 	f, err := os.CreateTemp(filepath.Dir(path), ".pricing-*")
 	if err != nil {
 		return err
 	}
-	name := f.Name()
+	tmp := f.Name()
 	defer func() {
-		if removeErr := os.Remove(name); removeErr != nil && !os.IsNotExist(removeErr) {
-			logger.LegacyPrintf("service.pricing", "[Pricing] Failed to remove temporary file %s: %v", name, removeErr)
+		if removeErr := os.Remove(tmp); removeErr != nil && !os.IsNotExist(removeErr) {
+			logger.LegacyPrintf("service.pricing", "[Pricing] Failed to remove temporary file %s: %v", tmp, removeErr)
 		}
 	}()
-	_, err = f.Write(data)
-	if err == nil {
+	if _, err = f.Write(data); err == nil {
 		err = f.Sync()
 	}
 	closeErr := f.Close()
@@ -782,35 +808,39 @@ func replacePricingFile(path string, data []byte) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	return os.Rename(name, path)
+	return os.Rename(tmp, path)
 }
 
 // downloadPricingData 从远程下载价格数据
 func (s *PricingService) downloadPricingData() error {
-	return s.downloadPricingDataWithHash("")
+	s.updateMu.Lock()
+	defer s.updateMu.Unlock()
+	return s.downloadPricingDataWithHashLocked("")
 }
 
-// 启动或定时检查已取得哈希时直接复用，避免串行请求同一端点两次。
+// downloadPricingDataWithHash preserves a caller-provided hash and commits
+// sync metadata after the new catalog is atomically installed.
 func (s *PricingService) downloadPricingDataWithHash(remoteHash string) error {
 	s.updateMu.Lock()
 	defer s.updateMu.Unlock()
+	return s.downloadPricingDataWithHashLocked(remoteHash)
+}
+
+func (s *PricingService) downloadPricingDataWithHashLocked(remoteHash string) error {
 	if err := s.downloadPricingDataLocked(remoteHash); err != nil {
 		return err
 	}
-	// 目录已生效。健康元数据写入失败不能让启动流程退回旧的 fallback 目录。
-	_, err := s.commitPricingSyncLocked(false)
-	if err != nil {
+	if _, err := s.commitPricingSyncLocked(false); err != nil {
 		logger.LegacyPrintf("service.pricing", "[Pricing] Sync metadata failed: %v", err)
 	}
 	return nil
 }
 
+// downloadPricingDataLocked performs the remote fetch while updateMu is held.
+// remoteHash may be supplied by a caller that already fetched the hash.
 func (s *PricingService) downloadPricingDataLocked(remoteHash string) error {
 	remoteURL, err := s.validatePricingURL(s.cfg.Pricing.RemoteURL)
 	if err != nil {
-		if strings.TrimSpace(s.cfg.Pricing.RemoteURL) != "" {
-			s.recordSyncFailure(err.Error(), false)
-		}
 		return err
 	}
 	if s.remoteClient == nil {
@@ -825,7 +855,7 @@ func (s *PricingService) downloadPricingDataLocked(remoteHash string) error {
 
 	strictHash := s.cfg.Pricing.StrictHashVerify && strings.TrimSpace(s.cfg.Pricing.HashURL) != ""
 
-	// 获取远程哈希（StrictHashVerify 启用时，哈希拉取失败拒绝发布未校验候选）
+	// 获取远程哈希。严格模式下无法取得摘要时拒绝发布未校验候选。
 	if remoteHash == "" && strings.TrimSpace(s.cfg.Pricing.HashURL) != "" {
 		remoteHash, err = s.fetchRemoteHash()
 		if err != nil {
@@ -840,7 +870,6 @@ func (s *PricingService) downloadPricingDataLocked(remoteHash string) error {
 
 	body, err := s.remoteClient.FetchPricingJSON(ctx, remoteURL)
 	if err != nil {
-		s.recordSyncFailure(fmt.Sprintf("download failed: %v", err), false)
 		return fmt.Errorf("download failed: %w", err)
 	}
 
@@ -848,7 +877,6 @@ func (s *PricingService) downloadPricingDataLocked(remoteHash string) error {
 	dataHashStr := hex.EncodeToString(dataHash[:])
 	if remoteHash != "" && !strings.EqualFold(remoteHash, dataHashStr) {
 		if strictHash {
-			// 任务 03 C2：摘要不符时隔离候选并成对重新拉取 1 次，仍不一致则拒绝发布、保留旧快照。
 			logger.LegacyPrintf("service.pricing", "[Pricing] Hash mismatch detected (remote=%s data=%s), retrying paired fetch...",
 				remoteHash[:min(8, len(remoteHash))], dataHashStr[:8])
 			retryHash, retryHashErr := s.fetchRemoteHash()
@@ -877,11 +905,9 @@ func (s *PricingService) downloadPricingDataLocked(remoteHash string) error {
 
 	data, customFilesHash, err := s.buildPricingDataWithStableLayers(body)
 	if err != nil {
-		s.recordSyncFailure(fmt.Sprintf("parse pricing data: %v", err), true)
 		return fmt.Errorf("parse pricing data: %w", err)
 	}
-
-	// 候选合理性校验：拒绝空目录与异常骤降 (>50%)，防止截断目录覆盖有效生产价卡。
+	// Reject empty or severely truncated catalogs before replacing a valid snapshot.
 	if err := validatePricingCandidateCatalog(s.modelCount(), len(data)); err != nil {
 		s.recordSyncFailure(err.Error(), true)
 		return err
@@ -890,16 +916,17 @@ func (s *PricingService) downloadPricingDataLocked(remoteHash string) error {
 	// 保存到本地文件
 	pricingFile := s.getPricingFilePath()
 	if err := replacePricingFile(pricingFile, body); err != nil {
-		// 已有价格时保留上次可用快照，让下一轮继续重试。
-		s.mu.RLock()
-		hasPrices := len(s.pricingData) > 0
-		s.mu.RUnlock()
-		if hasPrices {
-			s.recordSyncFailure(fmt.Sprintf("save pricing catalog: %v", err), false)
-			return fmt.Errorf("save pricing catalog: %w", err)
-		}
-		logger.LegacyPrintf("service.pricing", "[Pricing] Failed to persist initial catalog, using memory only: %v", err)
-	} else if err := replacePricingFile(s.getHashFilePath(), []byte(dataHashStr+"\n")); err != nil {
+		return fmt.Errorf("save pricing catalog: %w", err)
+	}
+
+	// 只有远程哈希与下载正文一致时才将其作为同步锚点。
+	// 不匹配时保留正文哈希，让下一轮同步重试，避免旧数据被误标为最新。
+	syncHash := dataHashStr
+	if strings.EqualFold(remoteHash, dataHashStr) {
+		syncHash = remoteHash
+	}
+	hashFile := s.getHashFilePath()
+	if err := os.WriteFile(hashFile, []byte(syncHash+"\n"), 0644); err != nil {
 		logger.LegacyPrintf("service.pricing", "[Pricing] Failed to save hash: %v", err)
 	}
 
@@ -907,8 +934,8 @@ func (s *PricingService) downloadPricingDataLocked(remoteHash string) error {
 	s.mu.Lock()
 	warnDroppedLongContextLadders(s.pricingData, data)
 	s.pricingData = data
-	s.lastUpdated = s.now()
-	s.localHash = dataHashStr // 以正文为准，远端文件不同步时下轮继续重试。
+	s.lastUpdated = time.Now()
+	s.localHash = syncHash
 	s.customFilesHash = customFilesHash
 	s.mu.Unlock()
 
@@ -923,7 +950,7 @@ func (s *PricingService) parsePricingData(body []byte) (map[string]*LiteLLMModel
 	if err := json.Unmarshal(body, &rawData); err != nil {
 		return nil, fmt.Errorf("parse raw JSON: %w", err)
 	}
-	priceOverrides, aliasTargets := s.resolvePricingEntries(rawData)
+	priceOverrides, targets := s.resolvePricingEntries(rawData)
 
 	result := make(map[string]*LiteLLMModelPricing)
 	skipped := 0
@@ -948,8 +975,8 @@ func (s *PricingService) parsePricingData(body []byte) (map[string]*LiteLLMModel
 		}
 
 		pricing := &LiteLLMModelPricing{
-			aliasTarget:           aliasTargets[modelName],
 			priceOverrides:        priceOverrides[modelName],
+			aliasTarget:           targets[modelName],
 			LiteLLMProvider:       entry.LiteLLMProvider,
 			Mode:                  entry.Mode,
 			SupportsPromptCaching: entry.SupportsPromptCaching,
@@ -1215,8 +1242,9 @@ func (s *PricingService) resolvePricingEntries(rawData map[string]json.RawMessag
 		}
 		var entry LiteLLMRawEntry
 		if json.Unmarshal(patch, &entry) == nil && entry.AliasOf != "" {
-			// null 或缺少价格的占位条目不应把运营新增别名提前解析为单侧价卡。
-			// 让两层完整价卡合并后的 mergeOverrideOnlyModels 处理该别名。
+			// A null or price-less placeholder must not become a partial card before
+			// the fallback layer has been merged. Alias-only override entries are
+			// handled by mergeOverrideOnlyModels after both catalog layers exist.
 			var base LiteLLMRawEntry
 			if json.Unmarshal(rawData[name], &base) != nil || !base.hasPrice() {
 				return
@@ -1311,7 +1339,12 @@ func mergePricingOverrideEntry(base, patch json.RawMessage) (json.RawMessage, bo
 	merged := make(map[string]any, len(patchFields))
 	if len(base) > 0 {
 		// base 非对象时忽略，仅以 patch 为准。
-		if err := json.Unmarshal(base, &merged); err != nil || merged == nil {
+		if err := json.Unmarshal(base, &merged); err != nil {
+			merged = make(map[string]any, len(patchFields))
+		}
+		// JSON null unmarshals successfully into a nil map. Normalize it before
+		// applying patch fields so a null base behaves like an empty object.
+		if merged == nil {
 			merged = make(map[string]any, len(patchFields))
 		}
 	}
@@ -1330,9 +1363,7 @@ func mergePricingOverrideEntry(base, patch json.RawMessage) (json.RawMessage, bo
 }
 
 // mergeOverrideOnlyModels 先并入 override 独有的独立价卡，再继承别名并应用局部补丁。
-// 对最终仍未生效的条目打 WARN：
-// 模型名拼错、或纯补丁条目落在不存在的模型上时会被静默丢弃，让"已改价/已关阶梯"
-// 的运营预期与实际计费脱节，这里是唯一的哨兵。
+// 对最终仍未生效的条目打 WARN，避免拼错模型名或缺失 alias 目标被静默吞掉。
 func (s *PricingService) mergeOverrideOnlyModels(data map[string]*LiteLLMModelPricing) map[string]*LiteLLMModelPricing {
 	overrides := s.loadPricingOverrideEntries()
 	if len(overrides) == 0 {
@@ -1347,8 +1378,6 @@ func (s *PricingService) mergeOverrideOnlyModels(data map[string]*LiteLLMModelPr
 		if _, ok := data[name]; ok {
 			continue
 		}
-		// 运营新增别名中的价格只是补丁。不能让单侧价格先通过 hasPrice，
-		// 否则另一侧会变成零价，缺失或循环的目标也会被误判为有价。
 		var ref struct {
 			AliasOf string `json:"alias_of"`
 		}
@@ -1371,7 +1400,7 @@ func (s *PricingService) mergeOverrideOnlyModels(data map[string]*LiteLLMModelPr
 		}
 	}
 
-	// 支持在 pricing.override_file 中通过 alias_of 引用目录/回退层已有模型（含链式引用与防循环）。
+	// 支持 override 通过 alias_of 引用目录/回退层已有模型，含链式引用与防循环。
 	for start := range pendingAliases {
 		var path []string
 		target := start
@@ -1400,7 +1429,6 @@ func (s *PricingService) mergeOverrideOnlyModels(data map[string]*LiteLLMModelPr
 			target = name
 		}
 	}
-
 	var missing []string
 	for name := range overrides {
 		if _, ok := data[name]; !ok {
@@ -1415,7 +1443,9 @@ func (s *PricingService) mergeOverrideOnlyModels(data map[string]*LiteLLMModelPr
 	return data
 }
 
-// 只在副本上解码，缺省字段保留目标值，显式 0 也会生效。解析失败时调用方丢弃副本。
+// applyOverrideAliasPatch applies a partial override to a cloned pricing card.
+// Pointer fields in LiteLLMRawEntry preserve omitted target values while still
+// allowing explicit zero values to override them.
 func applyOverrideAliasPatch(pricing *LiteLLMModelPricing, patch json.RawMessage) bool {
 	var entry LiteLLMRawEntry
 	if json.Unmarshal(patch, &entry) != nil || json.Unmarshal(patch, pricing) != nil {
@@ -1455,15 +1485,16 @@ func (s *PricingService) loadPricingData(filePath string) error {
 	if err != nil {
 		return fmt.Errorf("read file failed: %w", err)
 	}
-
 	return s.loadPricingBytes(filePath, data)
 }
 
+// loadPricingBytes installs a validated pricing catalog from memory. It is the
+// shared write path for file loads and unit-level catalog reloads, so custom
+// layers, audit baselines, and the in-memory snapshot stay in sync.
 func (s *PricingService) loadPricingBytes(filePath string, data []byte) error {
 	s.updateMu.Lock()
 	defer s.updateMu.Unlock()
-	// 冷启动仍按原有策略加载可用目录，单个损坏的可选层只告警并跳过。
-	// 已有运行中快照时，远端刷新和本地热重载另行严格校验后再替换。
+
 	pricingData, customFilesHash, err := s.buildPricingData(data)
 	if err != nil {
 		return fmt.Errorf("parse pricing data: %w", err)
@@ -1473,7 +1504,6 @@ func (s *PricingService) loadPricingBytes(filePath string, data []byte) error {
 	hash := sha256.Sum256(data)
 	hashStr := hex.EncodeToString(hash[:])
 
-	// 升级前的元数据没有费率基线。以首次加载的有效本地目录作为对比起点。
 	if len(s.auditBaseline) == 0 && len(pricingData) > 0 {
 		s.auditBaseline = snapshotAuditRates(pricingData)
 	}
@@ -1564,17 +1594,20 @@ func (s *PricingService) useFallbackPricing() error {
 
 	logger.LegacyPrintf("service.pricing", "[Pricing] Using fallback file: %s", fallbackFile)
 
-	// 只允许已校验并成功加载的同一份内容替换缓存。
+	// Parse and install the fallback first. A malformed fallback must not
+	// overwrite the last known-good on-disk catalog.
+	if err := s.loadPricingData(fallbackFile); err != nil {
+		return err
+	}
+
+	// 复制到数据目录 only after validation and in-memory installation succeed.
 	data, err := os.ReadFile(fallbackFile)
 	if err != nil {
 		return fmt.Errorf("read fallback failed: %w", err)
 	}
 
-	if err := s.loadPricingBytes(fallbackFile, data); err != nil {
-		return err
-	}
 	pricingFile := s.getPricingFilePath()
-	if err := replacePricingFile(pricingFile, data); err != nil {
+	if err := os.WriteFile(pricingFile, data, 0644); err != nil { //nolint:gosec // G703: 路径为配置的数据目录 + 硬编码文件名，非请求输入
 		logger.LegacyPrintf("service.pricing", "[Pricing] Failed to copy fallback: %v", err)
 	}
 
@@ -1745,7 +1778,6 @@ func (s *PricingService) buildModelLookupCandidates(modelLower string) []string 
 	if base := geminiRoutePriceModel(normalized); base != "" {
 		candidates = append(candidates, base)
 	}
-
 	seen := make(map[string]struct{}, len(candidates))
 	out := make([]string, 0, len(candidates))
 	for _, c := range candidates {
@@ -2125,6 +2157,33 @@ func (s *PricingService) matchOpenAIModel(model string) *LiteLLMModelPricing {
 		}
 	}
 
+	// Resolve OpenAI's distinct GPT-5.5 and Pro tiers before the generic GPT-5.4
+	// fallback. A stale catalog may omit these entries, so retain official static
+	// prices as the final fallback for each tier.
+	if strings.HasPrefix(model, "gpt-5.5-pro") {
+		if pricing, ok := s.pricingData["gpt-5.5-pro"]; ok {
+			return pricing
+		}
+		return openAIGPT55ProFallbackPricing
+	}
+	if strings.HasPrefix(model, "gpt-5.5") {
+		if pricing, ok := s.pricingData["gpt-5.5"]; ok {
+			return pricing
+		}
+		return openAIGPT55FallbackPricing
+	}
+	if strings.HasPrefix(model, "gpt-5.4-pro") {
+		if pricing, ok := s.pricingData["gpt-5.4-pro"]; ok {
+			return pricing
+		}
+		return openAIGPT54ProFallbackPricing
+	}
+	if strings.HasPrefix(model, "gpt-5.4") {
+		if pricing, ok := s.pricingData["gpt-5.4"]; ok {
+			return pricing
+		}
+	}
+
 	if strings.HasPrefix(model, "gpt-5.3-codex") {
 		if pricing, ok := s.pricingData["gpt-5.2-codex"]; ok {
 			logger.With(zap.String("component", "service.pricing")).
@@ -2155,68 +2214,26 @@ func (s *PricingService) matchOpenAIModel(model string) *LiteLLMModelPricing {
 		return openAIGPT56LunaFallbackPricing
 	}
 
-	// GPT-5.5 Pro / GPT-5.5 / GPT-5.4 Pro 必须在通用 gpt-5.4 回退前按精确型号兜底，
-	// 避免 pro 档（$30/$180）或 5.5 档（$5/$30）被错误按 gpt-5.4（$2.5/$15）少计费。
-	if strings.HasPrefix(model, "gpt-5.5-pro") {
-		if pricing, ok := s.pricingData["gpt-5.5-pro"]; ok {
-			logger.With(zap.String("component", "service.pricing")).
-				Info(fmt.Sprintf("[Pricing] OpenAI fallback matched %s -> %s", model, "gpt-5.5-pro"))
-			return pricing
-		}
-		logger.With(zap.String("component", "service.pricing")).
-			Info(fmt.Sprintf("[Pricing] OpenAI fallback matched %s -> %s", model, "gpt-5.5-pro(static)"))
-		return openAIGPT55ProFallbackPricing
-	}
+	// GPT-5.5 回退到 GPT-5.4 定价
 	if strings.HasPrefix(model, "gpt-5.5") {
-		if pricing, ok := s.pricingData["gpt-5.5"]; ok {
-			logger.With(zap.String("component", "service.pricing")).
-				Info(fmt.Sprintf("[Pricing] OpenAI fallback matched %s -> %s", model, "gpt-5.5"))
-			return pricing
-		}
 		logger.With(zap.String("component", "service.pricing")).
-			Info(fmt.Sprintf("[Pricing] OpenAI fallback matched %s -> %s", model, "gpt-5.5(static)"))
-		return openAIGPT55FallbackPricing
-	}
-
-	if strings.HasPrefix(model, "gpt-5.4-pro") {
-		if pricing, ok := s.pricingData["gpt-5.4-pro"]; ok {
-			logger.With(zap.String("component", "service.pricing")).
-				Info(fmt.Sprintf("[Pricing] OpenAI fallback matched %s -> %s", model, "gpt-5.4-pro"))
-			return pricing
-		}
-		logger.With(zap.String("component", "service.pricing")).
-			Info(fmt.Sprintf("[Pricing] OpenAI fallback matched %s -> %s", model, "gpt-5.4-pro(static)"))
-		return openAIGPT54ProFallbackPricing
+			Info(fmt.Sprintf("[Pricing] OpenAI fallback matched %s -> %s", model, "gpt-5.4(static)"))
+		return openAIGPT54FallbackPricing
 	}
 
 	if strings.HasPrefix(model, "gpt-5.4-mini") {
-		if pricing, ok := s.pricingData["gpt-5.4-mini"]; ok {
-			logger.With(zap.String("component", "service.pricing")).
-				Info(fmt.Sprintf("[Pricing] OpenAI fallback matched %s -> %s", model, "gpt-5.4-mini"))
-			return pricing
-		}
 		logger.With(zap.String("component", "service.pricing")).
 			Info(fmt.Sprintf("[Pricing] OpenAI fallback matched %s -> %s", model, "gpt-5.4-mini(static)"))
 		return openAIGPT54MiniFallbackPricing
 	}
 
 	if strings.HasPrefix(model, "gpt-5.4-nano") {
-		if pricing, ok := s.pricingData["gpt-5.4-nano"]; ok {
-			logger.With(zap.String("component", "service.pricing")).
-				Info(fmt.Sprintf("[Pricing] OpenAI fallback matched %s -> %s", model, "gpt-5.4-nano"))
-			return pricing
-		}
 		logger.With(zap.String("component", "service.pricing")).
 			Info(fmt.Sprintf("[Pricing] OpenAI fallback matched %s -> %s", model, "gpt-5.4-nano(static)"))
 		return openAIGPT54NanoFallbackPricing
 	}
 
 	if strings.HasPrefix(model, "gpt-5.4") {
-		if pricing, ok := s.pricingData["gpt-5.4"]; ok {
-			logger.With(zap.String("component", "service.pricing")).
-				Info(fmt.Sprintf("[Pricing] OpenAI fallback matched %s -> %s", model, "gpt-5.4"))
-			return pricing
-		}
 		logger.With(zap.String("component", "service.pricing")).
 			Info(fmt.Sprintf("[Pricing] OpenAI fallback matched %s -> %s", model, "gpt-5.4(static)"))
 		return openAIGPT54FallbackPricing
@@ -2264,18 +2281,15 @@ func (s *PricingService) generateOpenAIModelVariants(model string, datePattern *
 		}
 	}
 
-	// 1. 去掉日期版本号: gpt-5.2-20251222 / gpt-5.5-pro-2026-09-01 -> gpt-5.2 / gpt-5.5-pro
+	// 1. 去掉日期版本号: gpt-5.2-20251222 -> gpt-5.2
 	withoutDate := datePattern.ReplaceAllString(model, "")
 	if withoutDate != model {
 		addVariant(withoutDate)
 	}
 
-	// 禁止将 -pro 高价档（如 gpt-5.4-pro / gpt-5.5-pro 及其变体）削减为非 pro 基础型号，
-	// 防止产生 6–12 倍少计费；同样避免 -mini / -nano 落入更高或更低档基础价（交给精确前缀回退处理）。
-	hasDistinctPriceTier := strings.Contains(withoutDate, "-pro") ||
-		strings.Contains(withoutDate, "-mini") ||
-		strings.Contains(withoutDate, "-nano")
-	if hasDistinctPriceTier {
+	// Keep distinct price tiers (pro/mini/nano) from collapsing into the base
+	// numeric model. Their prefixes are resolved explicitly below.
+	if strings.Contains(withoutDate, "-pro") || strings.Contains(withoutDate, "-mini") || strings.Contains(withoutDate, "-nano") {
 		return variants
 	}
 

@@ -60,6 +60,7 @@
           sticky-through="code"
           sticky-actions-column
           compact
+          fit-columns
           :columns="columns"
           :data="codes"
           :loading="loading"
@@ -91,8 +92,8 @@
           </template>
 
           <template #cell-code="{ value }">
-            <div class="flex items-center gap-2">
-              <code class="min-w-0 whitespace-normal font-mono text-sm text-gray-900 [overflow-wrap:anywhere] md:max-w-52 dark:text-gray-100">{{ value }}</code>
+            <div class="flex min-w-0 items-center gap-1.5">
+              <code class="min-w-0 max-w-full whitespace-normal font-mono text-xs leading-4 text-gray-900 [overflow-wrap:anywhere] dark:text-gray-100">{{ value }}</code>
               <button
                 @click="copyToClipboard(value)"
                 :class="[
@@ -185,9 +186,10 @@
           </template>
 
           <template #cell-actions="{ row }">
-            <div class="flex flex-wrap items-center gap-1">
+            <div class="redeem-row-actions flex flex-wrap items-center justify-center gap-1">
               <button
                 v-if="row.status === 'unused'"
+                data-test="delete-code"
                 @click="handleDelete(row)"
                 class="flex flex-col items-center gap-0.5 rounded-lg p-1.5 text-gray-500 transition-colors hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-900/20 dark:hover:text-red-400"
               >
@@ -201,7 +203,7 @@
                 </svg>
                 <span class="text-xs">{{ t('common.delete') }}</span>
               </button>
-              <span v-else class="text-gray-400 dark:text-dark-500">-</span>
+              <span v-else class="text-xs text-gray-400 dark:text-dark-500" :aria-label="t('admin.redeem.columns.actions')">—</span>
             </div>
           </template>
         </DataTable>
@@ -733,13 +735,13 @@ const downloadGeneratedCodes = () => {
 
 const columns = computed<Column[]>(() => [
   { key: 'select', label: '' },
-  { key: 'code', label: t('admin.redeem.columns.code') },
-  { key: 'type', label: t('admin.redeem.columns.type'), sortable: true },
-  { key: 'value', label: t('admin.redeem.columns.value'), sortable: true },
-  { key: 'status', label: t('admin.redeem.columns.status'), sortable: true },
-  { key: 'used_by', label: t('admin.redeem.columns.usedBy') },
-  { key: 'used_at', label: t('admin.redeem.columns.usedAt'), sortable: true },
-  { key: 'expires_at', label: t('admin.redeem.columns.expiresAt'), sortable: true },
+  { key: 'code', label: t('admin.redeem.columns.code'), class: 'redeem-code-column' },
+  { key: 'type', label: t('admin.redeem.columns.type'), sortable: true, class: 'redeem-type-column' },
+  { key: 'value', label: t('admin.redeem.columns.value'), sortable: true, class: 'redeem-value-column' },
+  { key: 'status', label: t('admin.redeem.columns.status'), sortable: true, class: 'redeem-status-column' },
+  { key: 'used_by', label: t('admin.redeem.columns.usedBy'), class: 'redeem-user-column' },
+  { key: 'used_at', label: t('admin.redeem.columns.usedAt'), sortable: true, class: 'redeem-date-column' },
+  { key: 'expires_at', label: t('admin.redeem.columns.expiresAt'), sortable: true, class: 'redeem-date-column' },
   { key: 'actions', label: t('admin.redeem.columns.actions') }
 ])
 

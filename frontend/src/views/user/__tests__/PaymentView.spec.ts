@@ -28,6 +28,7 @@ const showInfo = vi.hoisted(() => vi.fn())
 const showWarning = vi.hoisted(() => vi.fn())
 const getCheckoutInfo = vi.hoisted(() => vi.fn())
 const bridgeInvoke = vi.hoisted(() => vi.fn())
+const isMobileDeviceMock = vi.hoisted(() => vi.fn(() => true))
 const translate = vi.hoisted(() => vi.fn((key: string) => key))
 // Public settings live in a reactive holder so tests can flip feature flags after mount
 // and exercise the watchers that react to them.
@@ -106,7 +107,7 @@ vi.mock('@/api/payment', () => ({
 }))
 
 vi.mock('@/utils/device', () => ({
-  isMobileDevice: () => true,
+  isMobileDevice: isMobileDeviceMock,
 }))
 
 function checkoutInfoFixture(overrides: Partial<CheckoutInfoResponse> = {}) {
@@ -930,5 +931,137 @@ describe('PaymentView subscription feature flag', () => {
     expect(wrapper.text()).not.toContain('payment.rechargeAccount')
     expect(wrapper.findAllComponents(SubscriptionPlanCard).length).toBeGreaterThan(0)
     wrapper.unmount()
+  })
+})
+
+describe('PaymentView desktop in-page modal and safe external popup launch', () => {
+  beforeEach(() => {
+    vi.useRealTimers()
+    isMobileDeviceMock.mockReturnValue(false)
+    routeState.path = '/purchase'
+    routeState.query = {}
+    routerReplace.mockReset().mockResolvedValue(undefined)
+    routerPush.mockReset().mockResolvedValue(undefined)
+    createOrder.mockReset()
+    showError.mockReset()
+    showInfo.mockReset()
+    showWarning.mockReset()
+    window.localStorage.clear()
+    getCheckoutInfo.mockResolvedValue(checkoutInfoFixture({
+      methods: {
+        alipay: {
+          daily_limit: 0,
+          daily_used: 0,
+          daily_remaining: 0,
+          single_min: 1,
+          single_max: 1000,
+          fee_rate: 0,
+          available: true,
+        },
+      },
+    }))
+  })
+
+  afterEach(() => {
+    isMobileDeviceMock.mockReturnValue(true)
+  })
+
+  it('uses in-page modal instead of window.open for desktop EasyPay hosted cashier URLs', async () => {
+    const openSpy = vi.spyOn(window, 'open').mockReturnValue(null)
+    createOrder.mockResolvedValue({
+      order_id: 901,
+      amount: 10,
+      pay_amount: 10,
+      fee_rate: 0,
+      expires_at: '2099-01-01T00:10:00.000Z',
+      payment_type: 'alipay',
+      payment_mode: 'popup',
+      pay_url: 'https://pay.papamii.cn/pay/qrcode/2027010217101617249/',
+      out_trade_no: 'sub2_modal_901',
+    })
+
+    const wrapper = shallowMount(PaymentView, {
+      global: {
+        stubs: {
+          AppLayout: { template: '<div><slot /></div>' },
+          AmountInput: {
+            props: ['modelValue'],
+            emits: ['update:modelValue'],
+            template: '<button data-test="set-amt" @click="$emit(\'update:modelValue\', 10)" />',
+          },
+          PaymentMethodSelector: true,
+          PaymentStatusPanel: {
+            props: ['orderId', 'paymentMode', 'autoOpenModal', 'payUrl'],
+            template: '<div data-test="status-panel" :data-auto-open="String(autoOpenModal)" :data-mode="paymentMode" />',
+          },
+          ...paymentStubs,
+        },
+      },
+    })
+    await flushPromises()
+    await wrapper.get('[data-test="set-amt"]').trigger('click')
+    await flushPromises()
+    const submitBtn = wrapper.findAll('button').find(b => b.text().includes('payment.createOrder'))
+    expect(submitBtn).toBeDefined()
+    await submitBtn!.trigger('click')
+    await flushPromises()
+
+    expect(openSpy).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-test="status-panel"]').attributes('data-auto-open')).toBe('true')
+    expect(wrapper.get('[data-test="status-panel"]').attributes('data-mode')).toBe('popup')
+
+    wrapper.unmount()
+    openSpy.mockRestore()
+  })
+
+  it('keeps payment status panel and shows hint instead of hijacking page when non-embeddable popup is blocked', async () => {
+    const openSpy = vi.spyOn(window, 'open').mockReturnValue(null)
+    createOrder.mockResolvedValue({
+      order_id: 902,
+      amount: 10,
+      pay_amount: 10,
+      fee_rate: 0,
+      expires_at: '2099-01-01T00:10:00.000Z',
+      payment_type: 'alipay',
+      payment_mode: 'redirect',
+      pay_url: 'https://openapi.alipay.com/gateway.do?charset=utf-8',
+      out_trade_no: 'sub2_alipay_902',
+    })
+
+    const wrapper = shallowMount(PaymentView, {
+      global: {
+        stubs: {
+          AppLayout: { template: '<div><slot /></div>' },
+          AmountInput: {
+            props: ['modelValue'],
+            emits: ['update:modelValue'],
+            template: '<button data-test="set-amt" @click="$emit(\'update:modelValue\', 10)" />',
+          },
+          PaymentMethodSelector: true,
+          PaymentStatusPanel: {
+            props: ['orderId', 'autoOpenModal'],
+            template: '<div data-test="status-panel" :data-auto-open="String(autoOpenModal)" />',
+          },
+          ...paymentStubs,
+        },
+      },
+    })
+    await flushPromises()
+    await wrapper.get('[data-test="set-amt"]').trigger('click')
+    await flushPromises()
+    const submitBtn = wrapper.findAll('button').find(b => b.text().includes('payment.createOrder'))
+    await submitBtn!.trigger('click')
+    await flushPromises()
+
+    expect(openSpy).toHaveBeenCalledWith(
+      'https://openapi.alipay.com/gateway.do?charset=utf-8',
+      'paymentPopup',
+      expect.not.stringContaining('noopener'),
+    )
+    expect(showInfo).toHaveBeenCalledWith('payment.qr.popupBlockedHint')
+    expect(wrapper.find('[data-test="status-panel"]').exists()).toBe(true)
+
+    wrapper.unmount()
+    openSpy.mockRestore()
   })
 })

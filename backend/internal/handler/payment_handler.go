@@ -30,6 +30,14 @@ func NewPaymentHandler(paymentService *service.PaymentService, configService *se
 	}
 }
 
+// ConfigService returns the underlying PaymentConfigService for router-level CSP wiring.
+func (h *PaymentHandler) ConfigService() *service.PaymentConfigService {
+	if h == nil {
+		return nil
+	}
+	return h.configService
+}
+
 // GetPaymentConfig returns the payment system configuration.
 // GET /api/v1/payment/config
 func (h *PaymentHandler) GetPaymentConfig(c *gin.Context) {

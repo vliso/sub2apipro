@@ -112,6 +112,7 @@
           sticky-through="name"
           sticky-actions-column
           compact
+          fit-columns
           :columns="[orderColumn, ...columns]"
           :row-draggable="canDrag"
           @reorder="reorder"
@@ -4333,22 +4334,22 @@ const VERSION_NEW_HIDDEN_COLUMNS: Record<number, string[]> = {
 
 const allColumns = computed<Column[]>(() => {
   const basic: Column[] = [
-    { key: "name", label: t("admin.groups.columns.name"), sortable: true },
-    { key: "id", label: t("admin.groups.columns.id"), sortable: true },
-    { key: "platform", label: t("admin.groups.columns.platform"), sortable: true },
-    { key: "account_count", label: t("admin.groups.columns.accounts"), sortable: true },
-    { key: "status", label: t("admin.groups.columns.status"), sortable: true },
+    { key: "name", label: t("admin.groups.columns.name"), sortable: true, class: "group-name-column" },
+    { key: "id", label: t("admin.groups.columns.id"), sortable: true, class: "group-id-column" },
+    { key: "platform", label: t("admin.groups.columns.platform"), sortable: true, class: "group-platform-column" },
+    { key: "account_count", label: t("admin.groups.columns.accounts"), sortable: true, class: "group-accounts-column" },
+    { key: "status", label: t("admin.groups.columns.status"), sortable: true, class: "group-status-column" },
     { key: "actions", label: t("admin.groups.columns.actions"), sortable: false },
   ];
   if (authStore.isSimpleMode) return basic;
   return [
     ...basic.slice(0, 3),
-    { key: "billing_type", label: t("admin.groups.columns.billingType"), sortable: true },
-    { key: "rate_multiplier", label: t("admin.groups.columns.rateMultiplier"), sortable: true },
-    { key: "is_exclusive", label: t("admin.groups.columns.type"), sortable: true },
+    { key: "billing_type", label: t("admin.groups.columns.billingType"), sortable: true, class: "group-billing-column" },
+    { key: "rate_multiplier", label: t("admin.groups.columns.rateMultiplier"), sortable: true, class: "group-rate-column" },
+    { key: "is_exclusive", label: t("admin.groups.columns.type"), sortable: true, class: "group-type-column" },
     basic[3],
-    { key: "capacity", label: t("admin.groups.columns.capacity"), sortable: false },
-    { key: "usage", label: t("admin.groups.columns.usage"), sortable: false },
+    { key: "capacity", label: t("admin.groups.columns.capacity"), sortable: false, class: "group-capacity-column" },
+    { key: "usage", label: t("admin.groups.columns.usage"), sortable: false, class: "group-usage-column" },
     ...basic.slice(4),
   ];
 });
@@ -6743,5 +6744,27 @@ const { canDrag, orderColumn, reorder } = useDisplayOrder(
 .group-row-actions > button {
   @apply max-w-[4.75rem] whitespace-normal px-1;
   overflow-wrap: anywhere;
+}
+
+/* Keep the name/platform pair visually continuous and let secondary values wrap in-place. */
+:deep(.table-wrapper.dt-fit-columns :is(th, td)[data-column].group-name-column) {
+  width: 14%;
+}
+:deep(.table-wrapper.dt-fit-columns :is(th, td)[data-column].group-id-column) {
+  width: 5%;
+}
+:deep(.table-wrapper.dt-fit-columns :is(th, td)[data-column].group-platform-column) {
+  width: 11%;
+}
+:deep(.table-wrapper.dt-fit-columns :is(th, td)[data-column].group-billing-column),
+:deep(.table-wrapper.dt-fit-columns :is(th, td)[data-column].group-usage-column) {
+  width: 13%;
+}
+:deep(.table-wrapper.dt-fit-columns :is(th, td)[data-column].group-rate-column),
+:deep(.table-wrapper.dt-fit-columns :is(th, td)[data-column].group-type-column),
+:deep(.table-wrapper.dt-fit-columns :is(th, td)[data-column].group-accounts-column),
+:deep(.table-wrapper.dt-fit-columns :is(th, td)[data-column].group-capacity-column),
+:deep(.table-wrapper.dt-fit-columns :is(th, td)[data-column].group-status-column) {
+  width: 8%;
 }
 </style>

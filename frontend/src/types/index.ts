@@ -2114,6 +2114,20 @@ export interface DashboardStats {
   // 性能指标
   rpm: number // 近5分钟平均每分钟请求数
   tpm: number // 近5分钟平均每分钟Token数
+
+  // 选定时间范围统计（范围快照返回，全局 stats 接口可能不提供）
+  range_new_users?: number
+  range_active_users?: number
+  range_requests?: number
+  range_input_tokens?: number
+  range_output_tokens?: number
+  range_cache_creation_tokens?: number
+  range_cache_read_tokens?: number
+  range_tokens?: number
+  range_cost?: number
+  range_actual_cost?: number
+  range_account_cost?: number
+  range_average_duration_ms?: number
 }
 
 export interface UsageStatsResponse {

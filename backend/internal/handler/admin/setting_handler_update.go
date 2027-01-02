@@ -535,17 +535,33 @@ func settingKeyNotOmitted(omitted service.OmittedSettingKeys, key string) bool {
 	return !isOmitted
 }
 
+// settingStringChanged reports whether a string setting key was sent (not omitted)
+// and differs from its previous trimmed value.
+func settingStringChanged(omitted service.OmittedSettingKeys, key, prevVal, nextVal string) bool {
+	return settingKeyNotOmitted(omitted, key) && strings.TrimSpace(prevVal) != strings.TrimSpace(nextVal)
+}
+
+// effectiveBoolSetting returns the post-update boolean value for a toggle that
+// may be omitted in partial-payload admin setting requests.
+func effectiveBoolSetting(omitted service.OmittedSettingKeys, key string, prevVal, nextVal bool) bool {
+	if settingKeyNotOmitted(omitted, key) {
+		return nextVal
+	}
+	return prevVal
+}
+
 // requiresStepUpForSettingsChange 检查本次设置保存是否实际变更了高危安全/身份/外发策略。
-// 仅比较 previousSettings 与最终落库值 next 的差量，避免全量表单保存普通配置时误触发 step-up。
+// 仅比较 previousSettings 与最终落库值 next 的差量，且对省略 *_enabled 的部分更新请求
+// 按生效后的启用态判定，避免通过部分字段提交绕过 Step-Up 2FA。
 func requiresStepUpForSettingsChange(prev, next *service.SystemSettings, omitted service.OmittedSettingKeys) bool {
 	if prev == nil || next == nil {
 		return false
 	}
 	// 关闭全局 TOTP 或会话绑定
-	if prev.TotpEnabled && !next.TotpEnabled {
+	if settingKeyNotOmitted(omitted, service.SettingKeyTotpEnabled) && prev.TotpEnabled && !next.TotpEnabled {
 		return true
 	}
-	if prev.SessionBindingEnabled && !next.SessionBindingEnabled {
+	if settingKeyNotOmitted(omitted, service.SettingKeySessionBindingEnabled) && prev.SessionBindingEnabled && !next.SessionBindingEnabled {
 		return true
 	}
 	// 放宽客户端 IP 信任策略
@@ -553,6 +569,14 @@ func requiresStepUpForSettingsChange(prev, next *service.SystemSettings, omitted
 		return true
 	}
 	if !sameNormalizedStringSlice(prev.ForwardedClientIPHeaders, next.ForwardedClientIPHeaders) {
+		return true
+	}
+	// 修改前端来源地址或回跳白名单（影响 OAuth/支付回调安全边界）
+	if settingStringChanged(omitted, service.SettingKeyFrontendURL, prev.FrontendURL, next.FrontendURL) {
+		return true
+	}
+	if settingKeyNotOmitted(omitted, service.SettingKeyFrontendURLAllowlist) &&
+		!sameNormalizedStringSlice(prev.FrontendURLAllowlist, next.FrontendURLAllowlist) {
 		return true
 	}
 	// 修改 SMTP 目标主机/端口或降级 TLS
@@ -565,51 +589,77 @@ func requiresStepUpForSettingsChange(prev, next *service.SystemSettings, omitted
 	if settingKeyNotOmitted(omitted, service.SettingKeySMTPUseTLS) && prev.SMTPUseTLS && !next.SMTPUseTLS {
 		return true
 	}
-	// 修改第三方 OAuth / OIDC 身份源（防止被劫持管理员会话篡改登录端点接管账号）
+	// 修改第三方 OAuth / OIDC 身份源（防止被劫持管理员会话篡改登录端点、凭证或降级校验开关）
 	if settingKeyNotOmitted(omitted, service.SettingKeyOIDCConnectEnabled) && prev.OIDCConnectEnabled != next.OIDCConnectEnabled {
 		return true
 	}
-	if next.OIDCConnectEnabled && (prev.OIDCConnectClientID != next.OIDCConnectClientID ||
-		prev.OIDCConnectClientSecret != next.OIDCConnectClientSecret ||
-		prev.OIDCConnectIssuerURL != next.OIDCConnectIssuerURL ||
-		prev.OIDCConnectDiscoveryURL != next.OIDCConnectDiscoveryURL ||
-		prev.OIDCConnectAuthorizeURL != next.OIDCConnectAuthorizeURL ||
-		prev.OIDCConnectTokenURL != next.OIDCConnectTokenURL ||
-		prev.OIDCConnectUserInfoURL != next.OIDCConnectUserInfoURL ||
-		prev.OIDCConnectJWKSURL != next.OIDCConnectJWKSURL) {
+	if effectiveBoolSetting(omitted, service.SettingKeyOIDCConnectEnabled, prev.OIDCConnectEnabled, next.OIDCConnectEnabled) && (settingStringChanged(omitted, service.SettingKeyOIDCConnectClientID, prev.OIDCConnectClientID, next.OIDCConnectClientID) ||
+		settingStringChanged(omitted, service.SettingKeyOIDCConnectClientSecret, prev.OIDCConnectClientSecret, next.OIDCConnectClientSecret) ||
+		settingStringChanged(omitted, service.SettingKeyOIDCConnectIssuerURL, prev.OIDCConnectIssuerURL, next.OIDCConnectIssuerURL) ||
+		settingStringChanged(omitted, service.SettingKeyOIDCConnectDiscoveryURL, prev.OIDCConnectDiscoveryURL, next.OIDCConnectDiscoveryURL) ||
+		settingStringChanged(omitted, service.SettingKeyOIDCConnectAuthorizeURL, prev.OIDCConnectAuthorizeURL, next.OIDCConnectAuthorizeURL) ||
+		settingStringChanged(omitted, service.SettingKeyOIDCConnectTokenURL, prev.OIDCConnectTokenURL, next.OIDCConnectTokenURL) ||
+		settingStringChanged(omitted, service.SettingKeyOIDCConnectUserInfoURL, prev.OIDCConnectUserInfoURL, next.OIDCConnectUserInfoURL) ||
+		settingStringChanged(omitted, service.SettingKeyOIDCConnectJWKSURL, prev.OIDCConnectJWKSURL, next.OIDCConnectJWKSURL) ||
+		settingStringChanged(omitted, service.SettingKeyOIDCConnectRedirectURL, prev.OIDCConnectRedirectURL, next.OIDCConnectRedirectURL) ||
+		settingStringChanged(omitted, service.SettingKeyOIDCConnectFrontendRedirectURL, prev.OIDCConnectFrontendRedirectURL, next.OIDCConnectFrontendRedirectURL) ||
+		settingStringChanged(omitted, service.SettingKeyOIDCConnectTokenAuthMethod, prev.OIDCConnectTokenAuthMethod, next.OIDCConnectTokenAuthMethod) ||
+		settingStringChanged(omitted, service.SettingKeyOIDCConnectAllowedSigningAlgs, prev.OIDCConnectAllowedSigningAlgs, next.OIDCConnectAllowedSigningAlgs) ||
+		(settingKeyNotOmitted(omitted, service.SettingKeyOIDCConnectUsePKCE) && prev.OIDCConnectUsePKCE && !next.OIDCConnectUsePKCE) ||
+		(settingKeyNotOmitted(omitted, service.SettingKeyOIDCConnectValidateIDToken) && prev.OIDCConnectValidateIDToken && !next.OIDCConnectValidateIDToken) ||
+		(settingKeyNotOmitted(omitted, service.SettingKeyOIDCConnectRequireEmailVerified) && prev.OIDCConnectRequireEmailVerified && !next.OIDCConnectRequireEmailVerified)) {
 		return true
 	}
 	if settingKeyNotOmitted(omitted, service.SettingKeyLinuxDoConnectEnabled) && prev.LinuxDoConnectEnabled != next.LinuxDoConnectEnabled {
 		return true
 	}
-	if next.LinuxDoConnectEnabled && (prev.LinuxDoConnectClientID != next.LinuxDoConnectClientID || prev.LinuxDoConnectClientSecret != next.LinuxDoConnectClientSecret) {
+	if effectiveBoolSetting(omitted, service.SettingKeyLinuxDoConnectEnabled, prev.LinuxDoConnectEnabled, next.LinuxDoConnectEnabled) && (settingStringChanged(omitted, service.SettingKeyLinuxDoConnectClientID, prev.LinuxDoConnectClientID, next.LinuxDoConnectClientID) ||
+		settingStringChanged(omitted, service.SettingKeyLinuxDoConnectClientSecret, prev.LinuxDoConnectClientSecret, next.LinuxDoConnectClientSecret) ||
+		settingStringChanged(omitted, service.SettingKeyLinuxDoConnectRedirectURL, prev.LinuxDoConnectRedirectURL, next.LinuxDoConnectRedirectURL)) {
 		return true
 	}
 	if settingKeyNotOmitted(omitted, service.SettingKeyGitHubOAuthEnabled) && prev.GitHubOAuthEnabled != next.GitHubOAuthEnabled {
 		return true
 	}
-	if next.GitHubOAuthEnabled && (prev.GitHubOAuthClientID != next.GitHubOAuthClientID || prev.GitHubOAuthClientSecret != next.GitHubOAuthClientSecret) {
+	if effectiveBoolSetting(omitted, service.SettingKeyGitHubOAuthEnabled, prev.GitHubOAuthEnabled, next.GitHubOAuthEnabled) && (settingStringChanged(omitted, service.SettingKeyGitHubOAuthClientID, prev.GitHubOAuthClientID, next.GitHubOAuthClientID) ||
+		settingStringChanged(omitted, service.SettingKeyGitHubOAuthClientSecret, prev.GitHubOAuthClientSecret, next.GitHubOAuthClientSecret) ||
+		settingStringChanged(omitted, service.SettingKeyGitHubOAuthRedirectURL, prev.GitHubOAuthRedirectURL, next.GitHubOAuthRedirectURL) ||
+		settingStringChanged(omitted, service.SettingKeyGitHubOAuthFrontendRedirectURL, prev.GitHubOAuthFrontendRedirectURL, next.GitHubOAuthFrontendRedirectURL)) {
 		return true
 	}
 	if settingKeyNotOmitted(omitted, service.SettingKeyGoogleOAuthEnabled) && prev.GoogleOAuthEnabled != next.GoogleOAuthEnabled {
 		return true
 	}
-	if next.GoogleOAuthEnabled && (prev.GoogleOAuthClientID != next.GoogleOAuthClientID || prev.GoogleOAuthClientSecret != next.GoogleOAuthClientSecret) {
+	if effectiveBoolSetting(omitted, service.SettingKeyGoogleOAuthEnabled, prev.GoogleOAuthEnabled, next.GoogleOAuthEnabled) && (settingStringChanged(omitted, service.SettingKeyGoogleOAuthClientID, prev.GoogleOAuthClientID, next.GoogleOAuthClientID) ||
+		settingStringChanged(omitted, service.SettingKeyGoogleOAuthClientSecret, prev.GoogleOAuthClientSecret, next.GoogleOAuthClientSecret) ||
+		settingStringChanged(omitted, service.SettingKeyGoogleOAuthRedirectURL, prev.GoogleOAuthRedirectURL, next.GoogleOAuthRedirectURL) ||
+		settingStringChanged(omitted, service.SettingKeyGoogleOAuthFrontendRedirectURL, prev.GoogleOAuthFrontendRedirectURL, next.GoogleOAuthFrontendRedirectURL)) {
 		return true
 	}
 	if settingKeyNotOmitted(omitted, service.SettingKeyWeChatConnectEnabled) && prev.WeChatConnectEnabled != next.WeChatConnectEnabled {
 		return true
 	}
-	if next.WeChatConnectEnabled && (prev.WeChatConnectOpenAppID != next.WeChatConnectOpenAppID ||
-		prev.WeChatConnectOpenAppSecret != next.WeChatConnectOpenAppSecret ||
-		prev.WeChatConnectMPAppID != next.WeChatConnectMPAppID ||
-		prev.WeChatConnectMPAppSecret != next.WeChatConnectMPAppSecret) {
+	if effectiveBoolSetting(omitted, service.SettingKeyWeChatConnectEnabled, prev.WeChatConnectEnabled, next.WeChatConnectEnabled) && (settingStringChanged(omitted, service.SettingKeyWeChatConnectAppID, prev.WeChatConnectAppID, next.WeChatConnectAppID) ||
+		settingStringChanged(omitted, service.SettingKeyWeChatConnectAppSecret, prev.WeChatConnectAppSecret, next.WeChatConnectAppSecret) ||
+		settingStringChanged(omitted, service.SettingKeyWeChatConnectOpenAppID, prev.WeChatConnectOpenAppID, next.WeChatConnectOpenAppID) ||
+		settingStringChanged(omitted, service.SettingKeyWeChatConnectOpenAppSecret, prev.WeChatConnectOpenAppSecret, next.WeChatConnectOpenAppSecret) ||
+		settingStringChanged(omitted, service.SettingKeyWeChatConnectMPAppID, prev.WeChatConnectMPAppID, next.WeChatConnectMPAppID) ||
+		settingStringChanged(omitted, service.SettingKeyWeChatConnectMPAppSecret, prev.WeChatConnectMPAppSecret, next.WeChatConnectMPAppSecret) ||
+		settingStringChanged(omitted, service.SettingKeyWeChatConnectMobileAppID, prev.WeChatConnectMobileAppID, next.WeChatConnectMobileAppID) ||
+		settingStringChanged(omitted, service.SettingKeyWeChatConnectMobileAppSecret, prev.WeChatConnectMobileAppSecret, next.WeChatConnectMobileAppSecret) ||
+		settingStringChanged(omitted, service.SettingKeyWeChatConnectRedirectURL, prev.WeChatConnectRedirectURL, next.WeChatConnectRedirectURL) ||
+		settingStringChanged(omitted, service.SettingKeyWeChatConnectFrontendRedirectURL, prev.WeChatConnectFrontendRedirectURL, next.WeChatConnectFrontendRedirectURL)) {
 		return true
 	}
 	if settingKeyNotOmitted(omitted, service.SettingKeyDingTalkConnectEnabled) && prev.DingTalkConnectEnabled != next.DingTalkConnectEnabled {
 		return true
 	}
-	if next.DingTalkConnectEnabled && (prev.DingTalkConnectClientID != next.DingTalkConnectClientID || prev.DingTalkConnectClientSecret != next.DingTalkConnectClientSecret) {
+	if effectiveBoolSetting(omitted, service.SettingKeyDingTalkConnectEnabled, prev.DingTalkConnectEnabled, next.DingTalkConnectEnabled) && (settingStringChanged(omitted, service.SettingKeyDingTalkConnectClientID, prev.DingTalkConnectClientID, next.DingTalkConnectClientID) ||
+		settingStringChanged(omitted, service.SettingKeyDingTalkConnectClientSecret, prev.DingTalkConnectClientSecret, next.DingTalkConnectClientSecret) ||
+		settingStringChanged(omitted, service.SettingKeyDingTalkConnectRedirectURL, prev.DingTalkConnectRedirectURL, next.DingTalkConnectRedirectURL) ||
+		settingStringChanged(omitted, service.SettingKeyDingTalkConnectCorpRestrictionPolicy, prev.DingTalkConnectCorpRestrictionPolicy, next.DingTalkConnectCorpRestrictionPolicy) ||
+		settingStringChanged(omitted, service.SettingKeyDingTalkConnectInternalCorpID, prev.DingTalkConnectInternalCorpID, next.DingTalkConnectInternalCorpID) ||
+		(settingKeyNotOmitted(omitted, service.SettingKeyDingTalkConnectBypassRegistration) && prev.DingTalkConnectBypassRegistration != next.DingTalkConnectBypassRegistration)) {
 		return true
 	}
 	return false
@@ -623,6 +673,24 @@ func settingsAuditRequest(req UpdateSettingsRequest) UpdateSettingsRequest {
 	req.GeetestCaptchaKey = strings.TrimSpace(req.GeetestCaptchaKey)
 	req.GeetestOneLoginAppKey = strings.TrimSpace(req.GeetestOneLoginAppKey)
 	return req
+}
+
+func anySentSettingKey(sentFields map[string]json.RawMessage, keys ...string) bool {
+	for _, k := range keys {
+		if _, ok := sentFields[k]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+func anySentSettingPrefix(sentFields map[string]json.RawMessage, prefix string) bool {
+	for k := range sentFields {
+		if strings.HasPrefix(k, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func (h *SettingHandler) UpdateSettings(c *gin.Context) {
@@ -840,8 +908,16 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		req.TencentCaptchaRegion = service.TencentCaptchaRegionCN
 	}
 
-	// Turnstile 参数验证
-	if req.TurnstileEnabled {
+	// Turnstile 参数验证：仅当请求显式触及 Turnstile 字段且生效态为启用时校验，
+	// 避免无关字段的部分更新被既有残缺配置阻断，同时防止省略 turnstile_enabled 绕过校验。
+	if turnstileEnabled && anySentSettingKey(sentFields,
+		service.SettingKeyTurnstileEnabled,
+		service.SettingKeyTurnstileSiteKey,
+		service.SettingKeyTurnstileSecretKey,
+	) {
+		if _, sent := sentFields["turnstile_site_key"]; !sent {
+			req.TurnstileSiteKey = previousSettings.TurnstileSiteKey
+		}
 		// 检查必填字段
 		if req.TurnstileSiteKey == "" {
 			response.BadRequest(c, "Turnstile Site Key is required when enabled")
@@ -1036,8 +1112,18 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		return
 	}
 
-	// LinuxDo Connect 参数验证
-	if req.LinuxDoConnectEnabled {
+	// LinuxDo Connect 参数验证（部分提交省略 linuxdo_connect_enabled 时沿用已保存启用态）
+	linuxDoConnectEnabled := req.LinuxDoConnectEnabled
+	if _, sent := sentFields[service.SettingKeyLinuxDoConnectEnabled]; !sent {
+		linuxDoConnectEnabled = previousSettings.LinuxDoConnectEnabled
+	}
+	if linuxDoConnectEnabled && anySentSettingPrefix(sentFields, "linuxdo_connect_") {
+		if _, sent := sentFields[service.SettingKeyLinuxDoConnectClientID]; !sent {
+			req.LinuxDoConnectClientID = previousSettings.LinuxDoConnectClientID
+		}
+		if _, sent := sentFields[service.SettingKeyLinuxDoConnectRedirectURL]; !sent {
+			req.LinuxDoConnectRedirectURL = previousSettings.LinuxDoConnectRedirectURL
+		}
 		req.LinuxDoConnectClientID = strings.TrimSpace(req.LinuxDoConnectClientID)
 		req.LinuxDoConnectClientSecret = strings.TrimSpace(req.LinuxDoConnectClientSecret)
 		req.LinuxDoConnectRedirectURL = strings.TrimSpace(req.LinuxDoConnectRedirectURL)
@@ -1070,7 +1156,20 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 	// 避免任何直连 admin API 的客户端把死值写回 DB（前端 UI 已无此选项）。
 	req.DingTalkConnectCorpRestrictionPolicy = service.CoerceDingTalkCorpPolicyForWrite(req.DingTalkConnectCorpRestrictionPolicy)
 
-	if req.DingTalkConnectEnabled {
+	dingTalkConnectEnabled := req.DingTalkConnectEnabled
+	if _, sent := sentFields[service.SettingKeyDingTalkConnectEnabled]; !sent {
+		dingTalkConnectEnabled = previousSettings.DingTalkConnectEnabled
+	}
+	if dingTalkConnectEnabled && anySentSettingPrefix(sentFields, "dingtalk_connect_") {
+		if _, sent := sentFields[service.SettingKeyDingTalkConnectClientID]; !sent {
+			req.DingTalkConnectClientID = previousSettings.DingTalkConnectClientID
+		}
+		if _, sent := sentFields[service.SettingKeyDingTalkConnectRedirectURL]; !sent {
+			req.DingTalkConnectRedirectURL = previousSettings.DingTalkConnectRedirectURL
+		}
+		if _, sent := sentFields[service.SettingKeyDingTalkConnectInternalCorpID]; !sent {
+			req.DingTalkConnectInternalCorpID = previousSettings.DingTalkConnectInternalCorpID
+		}
 		req.DingTalkConnectClientID = strings.TrimSpace(req.DingTalkConnectClientID)
 		req.DingTalkConnectClientSecret = strings.TrimSpace(req.DingTalkConnectClientSecret)
 		req.DingTalkConnectRedirectURL = strings.TrimSpace(req.DingTalkConnectRedirectURL)
@@ -1159,7 +1258,20 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		}
 	}
 
-	if req.WeChatConnectEnabled {
+	weChatConnectEnabled := req.WeChatConnectEnabled
+	if _, sent := sentFields[service.SettingKeyWeChatConnectEnabled]; !sent {
+		weChatConnectEnabled = previousSettings.WeChatConnectEnabled
+	}
+	if weChatConnectEnabled && anySentSettingPrefix(sentFields, "wechat_connect_") {
+		if _, sent := sentFields[service.SettingKeyWeChatConnectOpenEnabled]; !sent {
+			req.WeChatConnectOpenEnabled = previousSettings.WeChatConnectOpenEnabled
+		}
+		if _, sent := sentFields[service.SettingKeyWeChatConnectMPEnabled]; !sent {
+			req.WeChatConnectMPEnabled = previousSettings.WeChatConnectMPEnabled
+		}
+		if _, sent := sentFields[service.SettingKeyWeChatConnectMobileEnabled]; !sent {
+			req.WeChatConnectMobileEnabled = previousSettings.WeChatConnectMobileEnabled
+		}
 		req.WeChatConnectAppID = strings.TrimSpace(req.WeChatConnectAppID)
 		req.WeChatConnectAppSecret = strings.TrimSpace(req.WeChatConnectAppSecret)
 		req.WeChatConnectOpenAppID = strings.TrimSpace(req.WeChatConnectOpenAppID)
@@ -1288,13 +1400,17 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		}
 	}
 
-	// Generic OIDC 参数验证
+	// Generic OIDC 参数验证（部分提交省略 oidc_connect_enabled 时沿用已保存启用态）
 	oidcUsePKCE, oidcValidateIDToken, err := h.settingService.OIDCSecurityWriteDefaults(c.Request.Context())
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
 	}
-	if req.OIDCConnectEnabled {
+	oidcConnectEnabled := req.OIDCConnectEnabled
+	if _, sent := sentFields[service.SettingKeyOIDCConnectEnabled]; !sent {
+		oidcConnectEnabled = previousSettings.OIDCConnectEnabled
+	}
+	if oidcConnectEnabled && anySentSettingPrefix(sentFields, "oidc_connect_") {
 		req.OIDCConnectProviderName = strings.TrimSpace(req.OIDCConnectProviderName)
 		req.OIDCConnectClientID = strings.TrimSpace(req.OIDCConnectClientID)
 		req.OIDCConnectClientSecret = strings.TrimSpace(req.OIDCConnectClientSecret)
@@ -1861,7 +1977,7 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		SMTPFrom:                            req.SMTPFrom,
 		SMTPFromName:                        req.SMTPFromName,
 		SMTPUseTLS:                          req.SMTPUseTLS,
-		TurnstileEnabled:                    req.TurnstileEnabled,
+		TurnstileEnabled:                    turnstileEnabled,
 		TurnstileSiteKey:                    req.TurnstileSiteKey,
 		TurnstileSecretKey:                  req.TurnstileSecretKey,
 		TencentCaptchaEnabled:               req.TencentCaptchaEnabled,
@@ -1892,11 +2008,11 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 			return previousSettings.APIKeyACLTrustForwardedIP
 		}(),
 		ForwardedClientIPHeaders:               forwardedClientIPHeaders,
-		LinuxDoConnectEnabled:                  req.LinuxDoConnectEnabled,
+		LinuxDoConnectEnabled:                  linuxDoConnectEnabled,
 		LinuxDoConnectClientID:                 req.LinuxDoConnectClientID,
 		LinuxDoConnectClientSecret:             req.LinuxDoConnectClientSecret,
 		LinuxDoConnectRedirectURL:              req.LinuxDoConnectRedirectURL,
-		DingTalkConnectEnabled:                 req.DingTalkConnectEnabled,
+		DingTalkConnectEnabled:                 dingTalkConnectEnabled,
 		DingTalkConnectClientID:                req.DingTalkConnectClientID,
 		DingTalkConnectClientSecret:            req.DingTalkConnectClientSecret,
 		DingTalkConnectRedirectURL:             req.DingTalkConnectRedirectURL,
@@ -1912,7 +2028,7 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		DingTalkConnectSyncCorpEmailAttrName:   req.DingTalkConnectSyncCorpEmailAttrName,
 		DingTalkConnectSyncDisplayNameAttrName: req.DingTalkConnectSyncDisplayNameAttrName,
 		DingTalkConnectSyncDeptAttrName:        req.DingTalkConnectSyncDeptAttrName,
-		WeChatConnectEnabled:                   req.WeChatConnectEnabled,
+		WeChatConnectEnabled:                   weChatConnectEnabled,
 		WeChatConnectAppID:                     req.WeChatConnectAppID,
 		WeChatConnectAppSecret:                 req.WeChatConnectAppSecret,
 		WeChatConnectOpenAppID:                 req.WeChatConnectOpenAppID,
@@ -1928,7 +2044,7 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		WeChatConnectScopes:                    req.WeChatConnectScopes,
 		WeChatConnectRedirectURL:               req.WeChatConnectRedirectURL,
 		WeChatConnectFrontendRedirectURL:       req.WeChatConnectFrontendRedirectURL,
-		OIDCConnectEnabled:                     req.OIDCConnectEnabled,
+		OIDCConnectEnabled:                     oidcConnectEnabled,
 		OIDCConnectProviderName:                req.OIDCConnectProviderName,
 		OIDCConnectClientID:                    req.OIDCConnectClientID,
 		OIDCConnectClientSecret:                req.OIDCConnectClientSecret,
@@ -1950,67 +2066,77 @@ func (h *SettingHandler) UpdateSettings(c *gin.Context) {
 		OIDCConnectUserInfoEmailPath:           req.OIDCConnectUserInfoEmailPath,
 		OIDCConnectUserInfoIDPath:              req.OIDCConnectUserInfoIDPath,
 		OIDCConnectUserInfoUsernamePath:        req.OIDCConnectUserInfoUsernamePath,
-		GitHubOAuthEnabled:                     req.GitHubOAuthEnabled,
-		GitHubOAuthClientID:                    req.GitHubOAuthClientID,
-		GitHubOAuthClientSecret:                req.GitHubOAuthClientSecret,
-		GitHubOAuthRedirectURL:                 req.GitHubOAuthRedirectURL,
-		GitHubOAuthFrontendRedirectURL:         req.GitHubOAuthFrontendRedirectURL,
-		GoogleOAuthEnabled:                     req.GoogleOAuthEnabled,
-		GoogleOAuthClientID:                    req.GoogleOAuthClientID,
-		GoogleOAuthClientSecret:                req.GoogleOAuthClientSecret,
-		GoogleOAuthRedirectURL:                 req.GoogleOAuthRedirectURL,
-		GoogleOAuthFrontendRedirectURL:         req.GoogleOAuthFrontendRedirectURL,
-		SiteName:                               req.SiteName,
-		SiteLogo:                               req.SiteLogo,
-		SiteLogoLight:                          siteLogoLight,
-		SiteLogoDark:                           siteLogoDark,
-		SiteFavicon:                            siteFavicon,
-		DefaultThemeMode:                       defaultThemeMode,
-		SiteCurrency:                           siteCurrency,
-		SiteCurrencyRate:                       siteCurrencyRate,
-		LoginAllowUsername:                     loginAllowUsername,
-		PasswordMinLength:                      passwordMinLength,
-		PasswordMaxLength:                      passwordMaxLength,
-		VerifyCodeTTLMinutes:                   verifyCodeTTLMinutes,
-		VerifyCodeCooldownSeconds:              verifyCodeCooldownSeconds,
-		CaptchaOnLogin:                         captchaOnLogin,
-		CaptchaOnSendCode:                      captchaOnSendCode,
-		CaptchaOnRegister:                      captchaOnRegister,
-		CaptchaOnResetPassword:                 captchaOnResetPassword,
-		WebsiteOptimization:                    req.WebsiteOptimization,
-		SiteSubtitle:                           req.SiteSubtitle,
-		APIBaseURL:                             req.APIBaseURL,
-		ContactInfo:                            req.ContactInfo,
-		DocURL:                                 req.DocURL,
-		HomeContent:                            req.HomeContent,
-		CompactHomeEnabled:                     req.CompactHomeEnabled,
-		HideCcsImportButton:                    req.HideCcsImportButton,
-		PurchaseSubscriptionEnabled:            purchaseEnabled,
-		PurchaseSubscriptionURL:                purchaseURL,
-		TableDefaultPageSize:                   req.TableDefaultPageSize,
-		TablePageSizeOptions:                   req.TablePageSizeOptions,
-		CustomMenuItems:                        customMenuJSON,
-		CustomEndpoints:                        customEndpointsJSON,
-		DefaultConcurrency:                     req.DefaultConcurrency,
-		DefaultBalance:                         req.DefaultBalance,
-		AffiliateRebateRate:                    affiliateRebateRate,
-		AffiliateRebateFreezeHours:             affiliateRebateFreezeHours,
-		AffiliateRebateDurationDays:            affiliateRebateDurationDays,
-		AffiliateRebatePerInviteeCap:           affiliateRebatePerInviteeCap,
-		AdminRechargeRebateEnabled:             adminRechargeRebateEnabled,
-		DefaultUserRPMLimit:                    req.DefaultUserRPMLimit,
-		DefaultSubscriptions:                   defaultSubscriptions,
-		EnableModelFallback:                    req.EnableModelFallback,
-		FallbackModelAnthropic:                 req.FallbackModelAnthropic,
-		FallbackModelOpenAI:                    req.FallbackModelOpenAI,
-		FallbackModelGemini:                    req.FallbackModelGemini,
-		FallbackModelAntigravity:               req.FallbackModelAntigravity,
-		EnableIdentityPatch:                    req.EnableIdentityPatch,
-		IdentityPatchPrompt:                    req.IdentityPatchPrompt,
-		MinClaudeCodeVersion:                   req.MinClaudeCodeVersion,
-		MaxClaudeCodeVersion:                   req.MaxClaudeCodeVersion,
-		AllowUngroupedKeyScheduling:            req.AllowUngroupedKeyScheduling,
-		BackendModeEnabled:                     req.BackendModeEnabled,
+		GitHubOAuthEnabled: func() bool {
+			if _, sent := sentFields[service.SettingKeyGitHubOAuthEnabled]; !sent {
+				return previousSettings.GitHubOAuthEnabled
+			}
+			return req.GitHubOAuthEnabled
+		}(),
+		GitHubOAuthClientID:            req.GitHubOAuthClientID,
+		GitHubOAuthClientSecret:        req.GitHubOAuthClientSecret,
+		GitHubOAuthRedirectURL:         req.GitHubOAuthRedirectURL,
+		GitHubOAuthFrontendRedirectURL: req.GitHubOAuthFrontendRedirectURL,
+		GoogleOAuthEnabled: func() bool {
+			if _, sent := sentFields[service.SettingKeyGoogleOAuthEnabled]; !sent {
+				return previousSettings.GoogleOAuthEnabled
+			}
+			return req.GoogleOAuthEnabled
+		}(),
+		GoogleOAuthClientID:            req.GoogleOAuthClientID,
+		GoogleOAuthClientSecret:        req.GoogleOAuthClientSecret,
+		GoogleOAuthRedirectURL:         req.GoogleOAuthRedirectURL,
+		GoogleOAuthFrontendRedirectURL: req.GoogleOAuthFrontendRedirectURL,
+		SiteName:                       req.SiteName,
+		SiteLogo:                       req.SiteLogo,
+		SiteLogoLight:                  siteLogoLight,
+		SiteLogoDark:                   siteLogoDark,
+		SiteFavicon:                    siteFavicon,
+		DefaultThemeMode:               defaultThemeMode,
+		SiteCurrency:                   siteCurrency,
+		SiteCurrencyRate:               siteCurrencyRate,
+		LoginAllowUsername:             loginAllowUsername,
+		PasswordMinLength:              passwordMinLength,
+		PasswordMaxLength:              passwordMaxLength,
+		VerifyCodeTTLMinutes:           verifyCodeTTLMinutes,
+		VerifyCodeCooldownSeconds:      verifyCodeCooldownSeconds,
+		CaptchaOnLogin:                 captchaOnLogin,
+		CaptchaOnSendCode:              captchaOnSendCode,
+		CaptchaOnRegister:              captchaOnRegister,
+		CaptchaOnResetPassword:         captchaOnResetPassword,
+		WebsiteOptimization:            req.WebsiteOptimization,
+		SiteSubtitle:                   req.SiteSubtitle,
+		APIBaseURL:                     req.APIBaseURL,
+		ContactInfo:                    req.ContactInfo,
+		DocURL:                         req.DocURL,
+		HomeContent:                    req.HomeContent,
+		CompactHomeEnabled:             req.CompactHomeEnabled,
+		HideCcsImportButton:            req.HideCcsImportButton,
+		PurchaseSubscriptionEnabled:    purchaseEnabled,
+		PurchaseSubscriptionURL:        purchaseURL,
+		TableDefaultPageSize:           req.TableDefaultPageSize,
+		TablePageSizeOptions:           req.TablePageSizeOptions,
+		CustomMenuItems:                customMenuJSON,
+		CustomEndpoints:                customEndpointsJSON,
+		DefaultConcurrency:             req.DefaultConcurrency,
+		DefaultBalance:                 req.DefaultBalance,
+		AffiliateRebateRate:            affiliateRebateRate,
+		AffiliateRebateFreezeHours:     affiliateRebateFreezeHours,
+		AffiliateRebateDurationDays:    affiliateRebateDurationDays,
+		AffiliateRebatePerInviteeCap:   affiliateRebatePerInviteeCap,
+		AdminRechargeRebateEnabled:     adminRechargeRebateEnabled,
+		DefaultUserRPMLimit:            req.DefaultUserRPMLimit,
+		DefaultSubscriptions:           defaultSubscriptions,
+		EnableModelFallback:            req.EnableModelFallback,
+		FallbackModelAnthropic:         req.FallbackModelAnthropic,
+		FallbackModelOpenAI:            req.FallbackModelOpenAI,
+		FallbackModelGemini:            req.FallbackModelGemini,
+		FallbackModelAntigravity:       req.FallbackModelAntigravity,
+		EnableIdentityPatch:            req.EnableIdentityPatch,
+		IdentityPatchPrompt:            req.IdentityPatchPrompt,
+		MinClaudeCodeVersion:           req.MinClaudeCodeVersion,
+		MaxClaudeCodeVersion:           req.MaxClaudeCodeVersion,
+		AllowUngroupedKeyScheduling:    req.AllowUngroupedKeyScheduling,
+		BackendModeEnabled:             req.BackendModeEnabled,
 		AllowUserViewErrorRequests: func() bool {
 			if req.AllowUserViewErrorRequests != nil {
 				return *req.AllowUserViewErrorRequests

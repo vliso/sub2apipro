@@ -173,7 +173,9 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 	failedAccountIDs := make(map[int64]struct{})
 	sameAccountRetryCount := make(map[int64]int)
 	var lastFailoverErr *service.UpstreamFailoverError
+	var lastFailoverAccountID int64
 	var oauth429FailoverState service.OpenAIOAuth429FailoverState
+	var pendingSwitchFields []zap.Field
 
 	// 分组利润控制：chat completions 文本入口请求级装门并固定 pricingAt。
 	ccPricingCtx, pricingAt := h.gatewayService.WithOpenAIRequestPricingContext(c.Request.Context(), apiKey.GroupID)
@@ -186,18 +188,8 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 	var lastPolicyFailure compositePoolAttemptPolicyFailure
 	selectionCtx := c.Request.Context()
 
-	// Keep at most one switch until the next selection. If it fails, attach
-	// the previous attempt to the terminal warning instead of writing two.
-	var pendingSwitch []zap.Field
-	flushSwitch := func() {
-		if pendingSwitch != nil {
-			reqLog.Warn("openai_chat_completions.upstream_failover_switching", pendingSwitch...)
-			pendingSwitch = nil
-		}
-	}
 	for {
 		if failoverClientGone(c) {
-			flushSwitch()
 			return
 		}
 		reqLog.Debug("openai_chat_completions.account_selecting", zap.Int("excluded_account_count", len(failedAccountIDs)))
@@ -217,17 +209,23 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 		)
 		if err != nil {
 			if failoverClientGone(c) {
-				flushSwitch()
 				reqLog.Info("openai_chat_completions.account_select_aborted_client_disconnected", zap.Error(err))
 				return
 			}
-			fields := append(pendingSwitch,
+			selectionFailureFields := []zap.Field{
 				zap.Error(openAICompatibleSelectionErrorForLog(err, requestPlatform)),
 				zap.Int("excluded_account_count", len(failedAccountIDs)),
-			)
-			reqLog.Warn("openai_chat_completions.account_select_failed", fields...)
+			}
+			if lastFailoverErr != nil && lastFailoverAccountID != 0 {
+				selectionFailureFields = append(selectionFailureFields,
+					zap.Int64("account_id", lastFailoverAccountID),
+					zap.Int("switch_count", switchCount),
+					zap.Int("upstream_status", lastFailoverErr.StatusCode),
+				)
+			}
+			reqLog.Warn("openai_chat_completions.account_select_failed", selectionFailureFields...)
 			if len(failedAccountIDs) == 0 {
-				cls := classifyOpenAICompatibleNoAccountErrorFromGin(c, h.gatewayService, apiKey, reqModel, reqModel)
+				cls := classifyOpenAICompatibleNoAccountSelectionErrorFromGin(c, h.gatewayService, apiKey, forwardModel, reqModel, err)
 				cls = classifySelectionFailureError(err, cls)
 				cls = customizeCompositeNoAccountResponse(c, apiKey, err, cls)
 				if !cls.ModelNotFound {
@@ -238,19 +236,26 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 			} else {
 				if lastFailoverErr != nil {
 					h.handleFailoverExhausted(c, lastFailoverErr, streamStarted)
-				} else if lastPolicyFailure.denied() {
+				} else if shouldRespondCompositePoolPolicyFailureOnSelectionError(lastPolicyFailure, err) {
 					respondCompositePoolAttemptPolicyFailure(c, lastPolicyFailure, func(cc *gin.Context, status int, code, message string) {
 						h.handleStreamingAwareError(cc, status, code, message, streamStarted)
 					})
+				} else if lastPolicyFailure.isChannelRestrictionOnly() {
+					cls := classifyNoAccountErrorWithContext(c, selectionCtx, h.gatewayService, apiKey, forwardModel, reqModel, openAICompatibleRequestPlatform(selectionCtx, apiKey))
+					cls = classifySelectionFailureError(err, cls)
+					cls = customizeCompositeNoAccountResponse(c, apiKey, err, cls)
+					if !cls.ModelNotFound {
+						markOpsRoutingCapacityLimitedIfNoAvailable(c, err)
+					}
+					h.handleStreamingAwareError(c, cls.Status, cls.ErrType, cls.Message, streamStarted)
 				} else {
 					h.handleStreamingAwareError(c, http.StatusBadGateway, "api_error", "Upstream request failed", streamStarted)
 				}
 				return
 			}
 		}
-		flushSwitch()
 		if selection == nil || selection.Account == nil {
-			cls := classifyOpenAICompatibleNoAccountErrorFromGin(c, h.gatewayService, apiKey, reqModel, reqModel)
+			cls := classifyOpenAICompatibleNoAccountErrorFromGin(c, h.gatewayService, apiKey, forwardModel, reqModel)
 			cls = customizeCompositeNoAccountResponse(c, apiKey, nil, cls)
 			if !cls.ModelNotFound {
 				markOpsRoutingCapacityLimited(c)
@@ -261,6 +266,13 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 		account := selection.Account
 		if rejectSelectedAccountIfModerated(c, account.ID, selectionReleaseFunc(selection), h.openAISecurityAuditError) {
 			return
+		}
+		if len(pendingSwitchFields) > 0 {
+			// Emit the switch event only after the replacement account is
+			// actually selected. Exhaustion with no replacement stays a single
+			// terminal selection failure in the request log.
+			reqLog.Warn("openai_chat_completions.upstream_failover_switching", pendingSwitchFields...)
+			pendingSwitchFields = nil
 		}
 		sessionHash = ensureOpenAIPoolModeSessionHash(sessionHash, account)
 		reqLog.Debug("openai_chat_completions.account_selected", zap.Int64("account_id", account.ID), zap.String("account_name", account.Name))
@@ -302,14 +314,18 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 				if attemptPolicy.Failure.deniesPlatform() {
 					poolDenials.deny(account.Platform)
 				}
-				lastPolicyFailure = attemptPolicy.Failure
+				lastPolicyFailure = mergeCompositePoolAttemptPolicyFailure(lastPolicyFailure, attemptPolicy.Failure)
 				// 同时排除该账号：下一轮 masked ctx 下 sticky 层对 excluded 账号
 				// 提前返回（不 clear），不会把原 sticky 账号当 platform mismatch
 				// 清掉粘性绑定；其它平台成功后按用户目标正常改绑。
 				failedAccountIDs[account.ID] = struct{}{}
 				retryCtx, ok := compositePoolSelectionRetryContext(c.Request.Context(), poolDenials)
 				if !ok {
-					respondCompositePoolAttemptPolicyFailure(c, attemptPolicy.Failure, streamAwareWrite)
+					if lastFailoverErr != nil {
+						h.handleFailoverExhausted(c, lastFailoverErr, streamStarted)
+					} else {
+						respondCompositePoolAttemptPolicyFailure(c, lastPolicyFailure, streamAwareWrite)
+					}
 					return
 				}
 				selectionCtx = retryCtx
@@ -489,6 +505,7 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 					h.gatewayService.RecordOpenAIAccountSwitch()
 					failedAccountIDs[account.ID] = struct{}{}
 					lastFailoverErr = failoverErr
+					lastFailoverAccountID = account.ID
 					if switchCount >= maxAccountSwitches {
 						h.handleFailoverExhausted(c, failoverErr, streamStarted)
 						return
@@ -498,12 +515,13 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 						h.handleFailoverExhausted(c, failoverErr, streamStarted)
 						return
 					}
-					pendingSwitch = appendUpstreamRetryAfterField([]zap.Field{
+					switchFields := appendUpstreamRetryAfterField([]zap.Field{
 						zap.Int64("account_id", account.ID),
 						zap.Int("upstream_status", failoverErr.StatusCode),
 						zap.Int("switch_count", switchCount),
 						zap.Int("max_switches", maxAccountSwitches),
 					}, failoverErr)
+					pendingSwitchFields = switchFields
 					continue
 				}
 				if shouldReportOpenAIHTTPAccountFailure(c, err) {

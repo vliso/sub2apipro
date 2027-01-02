@@ -94,11 +94,15 @@ func TestEasyPayV2CreateQueryVerifyRefundClose(t *testing.T) {
 		case "/api/pay/create":
 			assert.Equal(t, "web", got["method"])
 			assert.Equal(t, "pc", got["device"])
-			assert.Equal(t, "wxpay", got["type"])
+			assert.Contains(t, []string{"wxpay", "alipay"}, got["type"])
 			if got["out_trade_no"] == "empty_payment_info" {
 				_, _ = w.Write(signAsPlatform(map[string]string{
 					"code": "0", "trade_no": "empty", "pay_type": "qrcode", "pay_info": "", "timestamp": "1735100001",
 				}))
+				return
+			}
+			if got["out_trade_no"] == "fallback_404_order" {
+				http.NotFound(w, r)
 				return
 			}
 			_, _ = w.Write(signAsPlatform(map[string]string{
@@ -176,10 +180,22 @@ func TestEasyPayV2CreateQueryVerifyRefundClose(t *testing.T) {
 	})
 	require.ErrorContains(t, err, "missing payment information")
 
-	// 2. Popup redirect payment (/api/pay/submit)
+	// 2. Popup mode: prefers /api/pay/create for a stable reopenable cashier URL / QR code,
+	//    and falls back to signed /api/pay/submit only when /api/pay/create fails.
 	ep.config["paymentMode"] = paymentModePopup
-	redirResp, err := ep.CreatePayment(ctx, payment.CreatePaymentRequest{
+	popupAPIResp, err := ep.CreatePayment(ctx, payment.CreatePaymentRequest{
 		OrderID:     "sub2_20261225ABCD1234",
+		Amount:      "10.00",
+		PaymentType: payment.TypeAlipay,
+		Subject:     "VSVE 10.00 CNY",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "EPV2_9001", popupAPIResp.TradeNo)
+	assert.Equal(t, "weixin://wxpay/bizpayurl?pr=TESTV2", popupAPIResp.QRCode)
+
+	// When /api/pay/create is unsupported (HTTP 404), popup mode falls back to signed /api/pay/submit.
+	redirResp, err := ep.CreatePayment(ctx, payment.CreatePaymentRequest{
+		OrderID:     "fallback_404_order",
 		Amount:      "10.00",
 		PaymentType: payment.TypeAlipay,
 		Subject:     "VSVE 10.00 CNY",
@@ -266,4 +282,95 @@ func TestEasyPayV2Amount(t *testing.T) {
 	if _, err := easyPayV2Amount("", false); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestEasyPayV2_QueryOrderNotFoundAndCancelFallback(t *testing.T) {
+	merchantPriv, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	platformPriv, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	platformPub := &platformPriv.PublicKey
+
+	signResp := func(fields map[string]string) map[string]any {
+		sig, signErr := easyPayV2Sign(fields, platformPriv)
+		require.NoError(t, signErr)
+		out := make(map[string]any, len(fields)+2)
+		for k, v := range fields {
+			out[k] = v
+		}
+		out["sign"] = sig
+		out["sign_type"] = "RSA"
+		return out
+	}
+
+	var closeMode string
+	var queryStatus string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.NoError(t, r.ParseForm())
+		switch r.URL.Path {
+		case "/api/pay/query":
+			if queryStatus == "not_found" {
+				_ = json.NewEncoder(w).Encode(map[string]any{"code": -1, "msg": "订单不存在"})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(signResp(map[string]string{
+				"code":         "0",
+				"trade_no":     "EPV2_888",
+				"out_trade_no": r.Form.Get("out_trade_no"),
+				"status":       queryStatus,
+				"money":        "10.00",
+				"timestamp":    "1735100001",
+			}))
+		case "/api/pay/close":
+			switch closeMode {
+			case "http_404":
+				http.NotFound(w, r)
+			case "unsupported":
+				_ = json.NewEncoder(w).Encode(map[string]any{"code": -1, "msg": "当前通道不支持关闭订单"})
+			case "already_paid":
+				_ = json.NewEncoder(w).Encode(map[string]any{"code": -1, "msg": "订单已支付，无法关闭"})
+			case "not_found":
+				_ = json.NewEncoder(w).Encode(map[string]any{"code": -1, "msg": "订单不存在"})
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	ep, err := NewEasyPayV2("1", map[string]string{
+		"pid":               "1140",
+		"privateKey":        encodePKCS8PEM(t, merchantPriv),
+		"platformPublicKey": encodeRawBase64Pub(t, platformPub),
+		"apiBase":           srv.URL,
+		"notifyUrl":         "https://site.example.com/api/v1/payment/webhook/easypay_v2",
+		"returnUrl":         "https://site.example.com/payment/result",
+	})
+	require.NoError(t, err)
+	ctx := context.Background()
+
+	// 1. Upstream "订单不存在" during QueryOrder wraps payment.ErrOrderNotFound so cancellation succeeds while webhook confirm still fails.
+	queryStatus = "not_found"
+	_, err = ep.QueryOrder(ctx, "sub2_uncreated")
+	require.ErrorIs(t, err, payment.ErrOrderNotFound)
+
+	// 2. Upstream 404 or unsupported /api/pay/close with unpaid re-check succeeds locally.
+	queryStatus = "0"
+	closeMode = "http_404"
+	require.NoError(t, ep.CancelPayment(ctx, "sub2_unpaid"))
+
+	closeMode = "unsupported"
+	require.NoError(t, ep.CancelPayment(ctx, "sub2_unpaid"))
+
+	queryStatus = "not_found"
+	closeMode = "not_found"
+	require.NoError(t, ep.CancelPayment(ctx, "sub2_uncreated"))
+
+	// 3. Upstream close failing because order was already paid must return an error!
+	queryStatus = "1"
+	closeMode = "already_paid"
+	require.Error(t, ep.CancelPayment(ctx, "sub2_paid"))
+
+	closeMode = "unsupported"
+	require.Error(t, ep.CancelPayment(ctx, "sub2_paid"))
 }

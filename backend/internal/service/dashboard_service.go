@@ -131,6 +131,66 @@ func (s *DashboardService) GetDashboardStats(ctx context.Context) (*usagestats.D
 	return stats, nil
 }
 
+// GetDashboardStatsForRange overlays usage metrics for the selected window on
+// the global dashboard stats. Global values remain available for cumulative KPI subtext.
+func (s *DashboardService) GetDashboardStatsForRange(ctx context.Context, start, end time.Time) (*usagestats.DashboardStats, error) {
+	start = start.UTC()
+	end = end.UTC()
+	if !end.After(start) {
+		return nil, errors.New("invalid dashboard statistics range")
+	}
+
+	stats, err := s.GetDashboardStats(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("get dashboard stats: %w", err)
+	}
+
+	fetcher, ok := s.usageRepo.(dashboardStatsRangeFetcher)
+	if !ok {
+		populateDashboardRangeFallback(stats)
+		return stats, nil
+	}
+	ranged, err := fetcher.GetDashboardStatsWithRange(ctx, start, end)
+	if err != nil {
+		return nil, fmt.Errorf("get dashboard stats for range: %w", err)
+	}
+	if ranged == nil {
+		populateDashboardRangeFallback(stats)
+		return stats, nil
+	}
+
+	stats.RangeNewUsers = ranged.TodayNewUsers
+	stats.RangeActiveUsers = ranged.ActiveUsers
+	stats.RangeRequests = ranged.TotalRequests
+	stats.RangeInputTokens = ranged.TotalInputTokens
+	stats.RangeOutputTokens = ranged.TotalOutputTokens
+	stats.RangeCacheCreationTokens = ranged.TotalCacheCreationTokens
+	stats.RangeCacheReadTokens = ranged.TotalCacheReadTokens
+	stats.RangeTokens = ranged.TotalTokens
+	stats.RangeCost = ranged.TotalCost
+	stats.RangeActualCost = ranged.TotalActualCost
+	stats.RangeAccountCost = ranged.TotalAccountCost
+	stats.RangeAverageDurationMs = ranged.AverageDurationMs
+	return stats, nil
+}
+
+// populateDashboardRangeFallback preserves the legacy calendar-day behavior
+// for repository implementations that predate the range reader interface.
+func populateDashboardRangeFallback(stats *usagestats.DashboardStats) {
+	stats.RangeNewUsers = stats.TodayNewUsers
+	stats.RangeActiveUsers = stats.ActiveUsers
+	stats.RangeRequests = stats.TodayRequests
+	stats.RangeInputTokens = stats.TodayInputTokens
+	stats.RangeOutputTokens = stats.TodayOutputTokens
+	stats.RangeCacheCreationTokens = stats.TodayCacheCreationTokens
+	stats.RangeCacheReadTokens = stats.TodayCacheReadTokens
+	stats.RangeTokens = stats.TodayTokens
+	stats.RangeCost = stats.TodayCost
+	stats.RangeActualCost = stats.TodayActualCost
+	stats.RangeAccountCost = stats.TodayAccountCost
+	stats.RangeAverageDurationMs = stats.AverageDurationMs
+}
+
 func (s *DashboardService) GetUsageTrendWithFilters(ctx context.Context, startTime, endTime time.Time, granularity string, userID, apiKeyID, accountID, groupID int64, model string, requestType *int16, stream *bool, billingType *int8) ([]usagestats.TrendDataPoint, error) {
 	trend, err := s.usageRepo.GetUsageTrendWithFilters(ctx, startTime, endTime, granularity, userID, apiKeyID, accountID, groupID, model, requestType, stream, billingType)
 	if err != nil {

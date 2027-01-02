@@ -21,7 +21,9 @@ VERSION_RE = re.compile(r'\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?')
 
 
 def config(simple=False):
-    return yaml.safe_load((SIMPLE_CONFIG if simple else FULL_CONFIG).read_text())
+    # Release configs contain non-ASCII release notes. Pin UTF-8 explicitly so
+    # local Windows tooling does not depend on the machine's legacy code page.
+    return yaml.safe_load((SIMPLE_CONFIG if simple else FULL_CONFIG).read_text(encoding='utf-8'))
 
 
 def targets(simple=False):

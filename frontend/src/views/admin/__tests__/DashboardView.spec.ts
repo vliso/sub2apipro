@@ -171,4 +171,49 @@ describe('admin DashboardView', () => {
       granularity: 'hour'
     }))
   })
+
+  it('reloads range-aware KPI stats when switching to 7 days', async () => {
+    getSnapshotV2.mockImplementation(async (params: Record<string, unknown>) => ({
+      stats: {
+        ...createDashboardStats(),
+        range_requests: params.start_date === params.end_date ? 24 : 168,
+        range_tokens: params.start_date === params.end_date ? 240 : 1680
+      },
+      trend: [],
+      models: []
+    }))
+
+    const wrapper = mount(DashboardView, {
+      global: {
+        stubs: {
+          AppLayout: { template: '<div><slot /></div>' },
+          LoadingSpinner: true,
+          Icon: true,
+          DateRangePicker: true,
+          Select: true,
+          ModelDistributionChart: true,
+          TokenUsageTrend: true,
+          Line: true
+        }
+      }
+    })
+
+    await flushPromises()
+    const sevenDayTab = wrapper.findAll('[role="tab"]').find(tab => tab.text() === '7D')
+    expect(sevenDayTab).toBeDefined()
+    await sevenDayTab!.trigger('click')
+    await flushPromises()
+
+    expect(getSnapshotV2).toHaveBeenLastCalledWith(expect.objectContaining({
+      granularity: 'day',
+      include_stats: true,
+      start_date: expect.any(String),
+      end_date: expect.any(String)
+    }))
+    expect(getSnapshotV2.mock.calls.length).toBeGreaterThanOrEqual(2)
+    const initialParams = getSnapshotV2.mock.calls[0][0]
+    const rangeParams = getSnapshotV2.mock.calls.at(-1)?.[0]
+    expect(rangeParams.start_date).not.toBe(initialParams.start_date)
+    expect(rangeParams.granularity).toBe('day')
+  })
 })

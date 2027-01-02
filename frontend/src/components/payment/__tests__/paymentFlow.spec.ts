@@ -1,10 +1,13 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { CreateOrderResult, MethodLimit } from '@/types/payment'
 import {
   buildCreateOrderPayload,
+  canEmbedPaymentUrlInModal,
   decidePaymentLaunch,
   getVisibleMethods,
+  openExternalPaymentWindow,
   readPaymentRecoverySnapshot,
+  resolveDesktopInPageModalMode,
   type PaymentRecoverySnapshot,
 } from '@/components/payment/paymentFlow'
 
@@ -489,5 +492,78 @@ describe('readPaymentRecoverySnapshot', () => {
     expect(restored?.currency).toBe('')
     expect(restored?.countryCode).toBe('')
     expect(restored?.paymentEnv).toBe('')
+  })
+})
+
+describe('in-page modal embedding and external popup launching', () => {
+  it('routes popup mode with qr_code-only response to qr_waiting instead of unhandled', () => {
+    const decision = decidePaymentLaunch(
+      createOrderResult({
+        payment_mode: 'popup',
+        qr_code: 'https://qr.alipay.com/bax0001',
+        pay_url: '',
+      }),
+      {
+        visibleMethod: 'alipay',
+        orderType: 'balance',
+        isMobile: false,
+      },
+    )
+    expect(decision.kind).toBe('qr_waiting')
+    expect(decision.paymentState.paymentMode).toBe('popup')
+    expect(decision.paymentState.qrCode).toBe('https://qr.alipay.com/bax0001')
+  })
+
+  it('allows EasyPay hosted cashier URLs in modal iframe while excluding X-Frame-Options denied, same-origin, and mixed-content hosts', () => {
+    expect(canEmbedPaymentUrlInModal('https://pay.papamii.cn/pay/qrcode/2027010217101617249/')).toBe(true)
+    expect(canEmbedPaymentUrlInModal('https://openapi.alipay.com/gateway.do?foo=1')).toBe(false)
+    expect(canEmbedPaymentUrlInModal('https://checkout.stripe.com/c/pay/cs_123')).toBe(false)
+    expect(canEmbedPaymentUrlInModal('https://checkout.airwallex.com/pay/123')).toBe(false)
+    expect(canEmbedPaymentUrlInModal('https://www.paypal.com/checkoutnow?token=1')).toBe(false)
+    expect(canEmbedPaymentUrlInModal(`${window.location.origin}/payment/result`)).toBe(false)
+    expect(canEmbedPaymentUrlInModal('javascript:alert(1)')).toBe(false)
+
+    // Unified desktop modal mode prioritizes popup QR when both payUrl and qrCode exist.
+    expect(resolveDesktopInPageModalMode({
+      isMobile: false,
+      paymentMode: 'popup',
+      payUrl: 'https://pay.papamii.cn/pay/1',
+      qrCode: 'https://qr.alipay.com/bax1',
+    })).toBe('qr')
+    expect(resolveDesktopInPageModalMode({
+      isMobile: false,
+      paymentMode: 'popup',
+      payUrl: 'https://pay.papamii.cn/pay/1',
+      qrCode: '',
+    })).toBe('iframe')
+    expect(resolveDesktopInPageModalMode({
+      isMobile: true,
+      paymentMode: 'popup',
+      payUrl: 'https://pay.papamii.cn/pay/1',
+      qrCode: 'https://qr.alipay.com/bax1',
+    })).toBe('none')
+  })
+
+  it('opens external popup without noopener feature and clears opener without hijacking current page when blocked', () => {
+    const fakeWin = { closed: false, opener: window, focus: vi.fn() } as unknown as Window
+    const openSpy = vi.spyOn(window, 'open').mockReturnValueOnce(fakeWin).mockReturnValueOnce(null)
+
+    const ok = openExternalPaymentWindow('https://pay.example.com/checkout/1')
+    expect(ok.valid).toBe(true)
+    expect(ok.opened).toBe(true)
+    expect(fakeWin.opener).toBeNull()
+    expect(openSpy).toHaveBeenNthCalledWith(
+      1,
+      'https://pay.example.com/checkout/1',
+      'paymentPopup',
+      expect.not.stringContaining('noopener'),
+    )
+
+    const blocked = openExternalPaymentWindow('https://pay.example.com/checkout/2')
+    expect(blocked.valid).toBe(true)
+    expect(blocked.opened).toBe(false)
+    expect(blocked.popupWindow).toBeNull()
+
+    openSpy.mockRestore()
   })
 })

@@ -69,12 +69,15 @@ func NewEasyPayV2(instanceID string, config map[string]string) (*EasyPayV2, erro
 		cfg[k] = v
 	}
 	cfg["apiBase"] = normalizeEasyPayV2APIBase(cfg["apiBase"])
+	if err := validateEasyPayAPIBase(cfg["apiBase"]); err != nil {
+		return nil, err
+	}
 	return &EasyPayV2{
 		instanceID:  instanceID,
 		config:      cfg,
 		privateKey:  privKey,
 		platformKey: pubKey,
-		httpClient:  &http.Client{Timeout: easypayHTTPTimeout},
+		httpClient:  newSafeEasyPayHTTPClient(),
 		nowFunc:     time.Now,
 	}, nil
 }
@@ -156,7 +159,22 @@ func (e *EasyPayV2) MerchantIdentityMetadata() map[string]string {
 
 func (e *EasyPayV2) CreatePayment(ctx context.Context, req payment.CreatePaymentRequest) (*payment.CreatePaymentResponse, error) {
 	if strings.EqualFold(strings.TrimSpace(e.config["paymentMode"]), paymentModePopup) {
-		return e.createRedirectPayment(req)
+		// 优先走 /api/pay/create 拿到带 trade_no 的稳定收银台链接或二维码，
+		// 避免一次性 /api/pay/submit 在重新打开支付窗口时因上游附加费率改写参数而报「支付参数有变化」。
+		// 仅当上游明确未开放 /api/pay/create（HTTP 404/405 或不支持 API 建单提示）时才回退 /api/pay/submit，
+		// 验签失败、超时及普通业务错误必须如实向上抛错。
+		resp, err := e.createAPIPayment(ctx, req)
+		if err == nil && resp != nil {
+			return resp, nil
+		}
+		var upstreamErr *easyPayV2UpstreamError
+		if errors.As(err, &upstreamErr) &&
+			(upstreamErr.httpStatus == http.StatusNotFound ||
+				upstreamErr.httpStatus == http.StatusMethodNotAllowed ||
+				(upstreamErr.business && isEasyPayV2CreateUnsupportedMessage(upstreamErr.msg))) {
+			return e.createRedirectPayment(req)
+		}
+		return nil, err
 	}
 	return e.createAPIPayment(ctx, req)
 }
@@ -201,6 +219,10 @@ func (e *EasyPayV2) createAPIPayment(ctx context.Context, req payment.CreatePaym
 	if req.IsMobile {
 		device = easypayV2DeviceMobile
 	}
+	clientIP := strings.TrimSpace(req.ClientIP)
+	if clientIP == "" {
+		clientIP = "127.0.0.1"
+	}
 	params := map[string]string{
 		"pid":          strings.TrimSpace(e.config["pid"]),
 		"method":       easypayV2MethodWeb,
@@ -211,7 +233,7 @@ func (e *EasyPayV2) createAPIPayment(ctx context.Context, req payment.CreatePaym
 		"return_url":   returnURL,
 		"name":         req.Subject,
 		"money":        req.Amount,
-		"clientip":     req.ClientIP,
+		"clientip":     clientIP,
 		"timestamp":    e.timestamp(),
 	}
 	if chID := e.resolveChannelID(paymentType); chID != "" {
@@ -300,6 +322,12 @@ func (e *EasyPayV2) queryOrder(ctx context.Context, outTradeNo string) (*easyPay
 	}
 	fields, err := e.signedPostJSON(ctx, e.apiBase()+"/api/pay/query", params)
 	if err != nil {
+		// 上游业务接口明确返回「订单不存在」时包装 payment.ErrOrderNotFound：
+		// 取消/过期链路据此放行本地关闭，而 Webhook 二次核验仍按错误拒绝伪造回调。
+		var upstreamErr *easyPayV2UpstreamError
+		if errors.As(err, &upstreamErr) && upstreamErr.business && isEasyPayOrderNotFoundMessage(upstreamErr.msg) {
+			return nil, fmt.Errorf("easypay_v2 query: %w (%s)", payment.ErrOrderNotFound, upstreamErr.msg)
+		}
 		return nil, fmt.Errorf("easypay_v2 query: %w", err)
 	}
 	if echoed := strings.TrimSpace(fields["out_trade_no"]); echoed != "" && echoed != strings.TrimSpace(outTradeNo) {
@@ -458,6 +486,31 @@ func (e *EasyPayV2) CancelPayment(ctx context.Context, outTradeNo string) error 
 		"timestamp":    e.timestamp(),
 	}
 	if _, err := e.signedPostJSON(ctx, e.apiBase()+"/api/pay/close", params); err != nil {
+		// 仅当上游明确不支持 /api/pay/close（404/405 或不支持关闭提示）或返回订单不存在/已关闭提示时，
+		// 才通过带签名的 queryOrder 二次核验状态；瞬时业务错（系统繁忙、签名错误等）一律报错，
+		// 防止未关单状态下滥用取消绕过待支付数与日限额。
+		var upstreamErr *easyPayV2UpstreamError
+		if errors.As(err, &upstreamErr) && !isEasyPayOrderAlreadyPaidMessage(upstreamErr.msg) {
+			unsupportedClose := upstreamErr.httpStatus == http.StatusNotFound ||
+				upstreamErr.httpStatus == http.StatusMethodNotAllowed ||
+				(upstreamErr.business && isEasyPayCloseUnsupportedMessage(upstreamErr.msg))
+			possiblyClosedOrMissing := upstreamErr.business &&
+				(isEasyPayOrderNotFoundMessage(upstreamErr.msg) || isEasyPayOrderAlreadyClosedMessage(upstreamErr.msg))
+			if unsupportedClose || possiblyClosedOrMissing {
+				recheck, qErr := e.queryOrder(ctx, outTradeNo)
+				if errors.Is(qErr, payment.ErrOrderNotFound) {
+					return nil
+				}
+				if qErr == nil && recheck != nil {
+					if recheck.status == payment.ProviderStatusFailed || recheck.status == payment.ProviderStatusRefunded {
+						return nil
+					}
+					if unsupportedClose && recheck.status != payment.ProviderStatusPaid {
+						return nil
+					}
+				}
+			}
+		}
 		return fmt.Errorf("easypay_v2 close: %w", err)
 	}
 	return nil
@@ -523,6 +576,20 @@ func (e *EasyPayV2) upstreamPaymentType(paymentType string) string {
 	return paymentType
 }
 
+type easyPayV2UpstreamError struct {
+	httpStatus int
+	code       string
+	msg        string
+	business   bool
+}
+
+func (e *easyPayV2UpstreamError) Error() string {
+	if e.business {
+		return fmt.Sprintf("upstream error (code=%s): %s", e.code, e.msg)
+	}
+	return fmt.Sprintf("HTTP %d: %s", e.httpStatus, e.msg)
+}
+
 func (e *EasyPayV2) signedPostJSON(ctx context.Context, endpoint string, params map[string]string) (map[string]string, error) {
 	signed := cloneStringMap(params)
 	sign, err := easyPayV2Sign(signed, e.privateKey)
@@ -543,7 +610,7 @@ func (e *EasyPayV2) signedPostJSON(ctx context.Context, endpoint string, params 
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	client := e.httpClient
 	if client == nil {
-		client = &http.Client{Timeout: easypayHTTPTimeout}
+		client = newSafeEasyPayHTTPClient()
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -559,7 +626,10 @@ func (e *EasyPayV2) signedPostJSON(ctx context.Context, endpoint string, params 
 		return nil, err
 	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, summarizeEasyPayResponse(body))
+		return nil, &easyPayV2UpstreamError{
+			httpStatus: resp.StatusCode,
+			msg:        summarizeEasyPayResponse(body),
+		}
 	}
 
 	rawMap, err := decodeEasyPayV2JSONMap(body)
@@ -572,7 +642,12 @@ func (e *EasyPayV2) signedPostJSON(ctx context.Context, endpoint string, params 
 		if msg == "" {
 			msg = summarizeEasyPayResponse(body)
 		}
-		return nil, fmt.Errorf("upstream error (code=%s): %s", codeStr, msg)
+		return nil, &easyPayV2UpstreamError{
+			httpStatus: resp.StatusCode,
+			code:       codeStr,
+			msg:        msg,
+			business:   true,
+		}
 	}
 	respSign := strings.TrimSpace(fields["sign"])
 	if respSign == "" {
@@ -716,4 +791,131 @@ func decodePEMOrBase64Key(raw string) ([]byte, error) {
 		return der, nil
 	}
 	return nil, fmt.Errorf("invalid PEM or Base64 key encoding")
+}
+
+// isEasyPayOrderNotFoundMessage reports whether an EasyPay V1/V2 business error
+// message indicates the order has never been created on the upstream gateway
+// (common in popup/redirect mode before the buyer visits the cashier).
+func isEasyPayOrderNotFoundMessage(msg string) bool {
+	lower := strings.ToLower(strings.TrimSpace(msg))
+	if lower == "" {
+		return false
+	}
+	for _, marker := range []string{
+		"订单不存在",
+		"交易不存在",
+		"查无此单",
+		"未找到订单",
+		"找不到订单",
+		"order not found",
+		"order does not exist",
+		"order not exist",
+		"trade_not_exist",
+		"ordernotexist",
+	} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+// isEasyPayOrderAlreadyClosedMessage reports whether an EasyPay close error
+// indicates the upstream order is already closed/cancelled.
+func isEasyPayOrderAlreadyClosedMessage(msg string) bool {
+	lower := strings.ToLower(strings.TrimSpace(msg))
+	if lower == "" {
+		return false
+	}
+	for _, marker := range []string{
+		"已关闭",
+		"已取消",
+		"已失效",
+		"already closed",
+		"order closed",
+		"orderclosed",
+		"already cancelled",
+		"already canceled",
+	} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+// isEasyPayV2CreateUnsupportedMessage reports whether an EasyPay V2 /api/pay/create
+// business error explicitly indicates that the API endpoint is unsupported/disabled,
+// allowing popup mode to fall back safely to /api/pay/submit.
+func isEasyPayV2CreateUnsupportedMessage(msg string) bool {
+	lower := strings.ToLower(strings.TrimSpace(msg))
+	if lower == "" {
+		return false
+	}
+	for _, marker := range []string{
+		"不支持api",
+		"不支持此接口",
+		"接口不存在",
+		"接口未开放",
+		"未开启api",
+		"未开通api",
+		"not supported",
+		"unsupported",
+		"unknown action",
+		"invalid method",
+	} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+// isEasyPayCloseUnsupportedMessage reports whether an EasyPay V2 /api/pay/close
+// business error indicates the gateway or channel does not support closing orders.
+func isEasyPayCloseUnsupportedMessage(msg string) bool {
+	lower := strings.ToLower(strings.TrimSpace(msg))
+	if lower == "" {
+		return false
+	}
+	for _, marker := range []string{
+		"不支持关闭",
+		"不支持关单",
+		"不支持取消",
+		"暂不支持",
+		"接口不存在",
+		"接口未开放",
+		"not supported",
+		"unsupported",
+		"unknown action",
+	} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+// isEasyPayOrderAlreadyPaidMessage reports whether an EasyPay close error
+// indicates the order has already been paid and must never be cancelled.
+func isEasyPayOrderAlreadyPaidMessage(msg string) bool {
+	lower := strings.ToLower(strings.TrimSpace(msg))
+	if lower == "" {
+		return false
+	}
+	for _, marker := range []string{
+		"已支付",
+		"支付成功",
+		"已完成支付",
+		"已付款",
+		"already paid",
+		"orderpaid",
+		"trade_has_success",
+		"trade_success",
+	} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
 }

@@ -879,7 +879,13 @@ func classifyCreatePaymentError(req CreateOrderRequest, providerKey string, err 
 			"action": "open_in_wechat_or_scan_qr",
 		})
 	}
-	return infraerrors.ServiceUnavailable("PAYMENT_GATEWAY_ERROR", fmt.Sprintf("payment gateway error: %s", err.Error()))
+	// 详细网关错误（可能包含上游原始响应体）仅写服务端日志，避免向终端用户透传敏感信息或内网响应。
+	slog.Warn("[Payment] create payment gateway error",
+		"provider", providerKey,
+		"paymentType", req.PaymentType,
+		"error", err,
+	)
+	return infraerrors.ServiceUnavailable("PAYMENT_GATEWAY_ERROR", "payment gateway temporarily unavailable, please try again later")
 }
 
 func buildCreateOrderResponse(order *dbent.PaymentOrder, req CreateOrderRequest, payAmount float64, sel *payment.InstanceSelection, pr *payment.CreatePaymentResponse, resultType payment.CreatePaymentResultType) *CreateOrderResponse {

@@ -7,7 +7,6 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ip"
-	"github.com/Wei-Shaw/sub2api/internal/pkg/safego"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 )
@@ -263,7 +262,7 @@ func (h *GatewayHandler) recordGatewayCyberPolicyIfMarked(
 	recordAction := mark.EffectiveAction()
 	recordCategory := mark.EffectiveCategory()
 
-	safego.Go("gateway_cyber_policy_record", func() {
+	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		if cmSvc != nil {
@@ -315,7 +314,7 @@ func (h *GatewayHandler) recordGatewayCyberPolicyIfMarked(
 		if opsSvc != nil {
 			enqueueOpsErrorLog(opsSvc, buildCyberPolicyOpsErrorEntry(opsMeta, mark))
 		}
-	})
+	}()
 }
 
 // recordGatewayOpenAISafetyIfMarked records non-Claude / compatible-provider

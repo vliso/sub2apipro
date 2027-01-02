@@ -95,6 +95,13 @@ func (r *apiKeyRepository) CreateWithActiveLimit(ctx context.Context, key *servi
 		return r.createWithActiveLimitTx(ctx, tx.Client(), key, maxActive)
 	}
 
+	// 非 PostgreSQL 方言（如 SQLite 单测）需把回退互斥锁覆盖到 tx.Commit() 完成，
+	// 防止前一个事务尚未提交时下一个并发协程读到旧计数或触发 SQLITE_BUSY。
+	if r.client.Driver().Dialect() != dialect.Postgres {
+		apiKeyCreateLimitFallbackMu.Lock()
+		defer apiKeyCreateLimitFallbackMu.Unlock()
+	}
+
 	tx, err := r.client.Tx(ctx)
 	if err != nil {
 		return err
@@ -116,9 +123,6 @@ func (r *apiKeyRepository) createWithActiveLimitTx(ctx context.Context, client *
 		if _, err := client.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, lockID); err != nil {
 			return fmt.Errorf("lock api key create limit: %w", err)
 		}
-	} else {
-		apiKeyCreateLimitFallbackMu.Lock()
-		defer apiKeyCreateLimitFallbackMu.Unlock()
 	}
 
 	count, err := client.APIKey.Query().

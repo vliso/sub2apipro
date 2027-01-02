@@ -399,6 +399,9 @@ func (w *Wxpay) QueryOrder(ctx context.Context, tradeNo string) (*payment.QueryO
 		OutTradeNo: core.String(tradeNo), Mchid: core.String(w.config["mchId"]),
 	})
 	if err != nil {
+		if isWxpayOrderNotExist(err) {
+			return nil, fmt.Errorf("wxpay query order: %w (%v)", payment.ErrOrderNotFound, err)
+		}
 		return nil, fmt.Errorf("wxpay query order: %w", err)
 	}
 	var amt float64
@@ -557,9 +560,20 @@ func (w *Wxpay) CancelPayment(ctx context.Context, tradeNo string) error {
 		OutTradeNo: core.String(tradeNo), Mchid: core.String(w.config["mchId"]),
 	})
 	if err != nil {
+		if isWxpayOrderNotExist(err) || isWxpayOrderClosed(err) {
+			return nil
+		}
 		return fmt.Errorf("wxpay cancel payment: %w", err)
 	}
 	return nil
+}
+
+func isWxpayOrderNotExist(err error) bool {
+	return err != nil && strings.Contains(strings.ToUpper(err.Error()), "ORDERNOTEXIST")
+}
+
+func isWxpayOrderClosed(err error) bool {
+	return err != nil && strings.Contains(strings.ToUpper(err.Error()), "ORDERCLOSED")
 }
 
 var (

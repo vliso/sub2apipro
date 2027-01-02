@@ -463,7 +463,11 @@ func TestAlipayRefundRecordsOutRequestNoAsRefundID(t *testing.T) {
 				t.Fatalf("unexpected refund param: %+v", param)
 			}
 			gotOutRequestNo = param.OutRequestNo
-			return &alipay.TradeRefundRsp{TradeNo: "2026101522001", FundChange: tc.fundChange}, nil
+			return &alipay.TradeRefundRsp{
+				Error:      alipay.Error{Code: alipay.CodeSuccess, Msg: "Success"},
+				TradeNo:    "2026101522001",
+				FundChange: tc.fundChange,
+			}, nil
 		}
 
 		provider := &Alipay{client: &alipay.Client{}}
@@ -489,7 +493,11 @@ func TestAlipayRefundOutRequestNoIsStableAcrossRetries(t *testing.T) {
 	var outRequestNos []string
 	alipayTradeRefund = func(_ context.Context, _ *alipay.Client, param alipay.TradeRefund) (*alipay.TradeRefundRsp, error) {
 		outRequestNos = append(outRequestNos, param.OutRequestNo)
-		return &alipay.TradeRefundRsp{TradeNo: "2026101522001", FundChange: alipayFundChangeYes}, nil
+		return &alipay.TradeRefundRsp{
+			Error:      alipay.Error{Code: alipay.CodeSuccess, Msg: "Success"},
+			TradeNo:    "2026101522001",
+			FundChange: alipayFundChangeYes,
+		}, nil
 	}
 
 	provider := &Alipay{client: &alipay.Client{}}
@@ -525,7 +533,11 @@ func TestAlipayRefundRetryDoesNotDoubleRefund(t *testing.T) {
 			seen[param.OutRequestNo] = struct{}{}
 			refundedCents += refundCents
 		}
-		return &alipay.TradeRefundRsp{TradeNo: "2026101522001", FundChange: alipayFundChangeYes}, nil
+		return &alipay.TradeRefundRsp{
+			Error:      alipay.Error{Code: alipay.CodeSuccess, Msg: "Success"},
+			TradeNo:    "2026101522001",
+			FundChange: alipayFundChangeYes,
+		}, nil
 	}
 
 	provider := &Alipay{client: &alipay.Client{}}
@@ -538,6 +550,31 @@ func TestAlipayRefundRetryDoesNotDoubleRefund(t *testing.T) {
 
 	if refundedCents != refundCents {
 		t.Fatalf("retry refunded %d cents, want %d (one refund only)", refundedCents, refundCents)
+	}
+}
+
+func TestAlipayRefundRejectsSignedBusinessFailure(t *testing.T) {
+	origRefund := alipayTradeRefund
+	t.Cleanup(func() { alipayTradeRefund = origRefund })
+
+	alipayTradeRefund = func(_ context.Context, _ *alipay.Client, _ alipay.TradeRefund) (*alipay.TradeRefundRsp, error) {
+		return &alipay.TradeRefundRsp{
+			Error: alipay.Error{
+				Code:    "40004",
+				Msg:     "Business Failed",
+				SubCode: "ACQ.SELLER_BALANCE_NOT_ENOUGH",
+				SubMsg:  "卖家余额不足",
+			},
+		}, nil
+	}
+
+	provider := &Alipay{client: &alipay.Client{}}
+	_, err := provider.Refund(context.Background(), payment.RefundRequest{OrderID: "sub2_9", Amount: "10.00", Reason: "r"})
+	if err == nil {
+		t.Fatal("expected error for signed Alipay business failure response")
+	}
+	if !strings.Contains(err.Error(), "40004") || !strings.Contains(err.Error(), "卖家余额不足") {
+		t.Fatalf("unexpected error: %v", err)
 	}
 }
 

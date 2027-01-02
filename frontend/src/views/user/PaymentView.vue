@@ -30,6 +30,8 @@
             :payment-type="paymentState.paymentType"
             :pay-url="paymentState.payUrl"
             :order-type="paymentState.orderType"
+            :payment-mode="paymentState.paymentMode"
+            :auto-open-modal="autoOpenPaymentModal"
             :currency="paymentState.currency || selectedCurrency"
             :out-trade-no="paymentState.outTradeNo"
             :mobile-alipay-deep-link="paymentState.alipayMobilePrecreateDeepLink"
@@ -374,12 +376,14 @@ import { formatBalanceRechargeMultiplier, formatRechargeBonusNumber, normalizeRe
 import AppLayout from '@/components/layout/AppLayout.vue'
 import AmountInput from '@/components/payment/AmountInput.vue'
 import PaymentMethodSelector from '@/components/payment/PaymentMethodSelector.vue'
-import { METHOD_ORDER, getPaymentPopupFeatures, isBuiltInAlipayMethod, isBuiltInWxpayMethod } from '@/components/payment/providerConfig'
+import { METHOD_ORDER, isBuiltInAlipayMethod, isBuiltInWxpayMethod } from '@/components/payment/providerConfig'
 import {
   buildCreateOrderPayload,
   decidePaymentLaunch,
   getVisibleMethods,
   normalizeVisibleMethod,
+  openExternalPaymentWindow,
+  resolveDesktopInPageModalMode,
   safeClearPaymentRecoverySnapshot,
   safeReadPaymentRecoverySnapshot,
   safeWritePaymentRecoverySnapshot,
@@ -433,6 +437,7 @@ const selectedPlan = ref<SubscriptionPlan | null>(null)
 const previewImage = ref('')
 
 const paymentPhase = ref<'select' | 'paying'>('select')
+const autoOpenPaymentModal = ref(false)
 
 interface CreateOrderOptions {
   openid?: string
@@ -522,6 +527,7 @@ function removeRecoverySnapshot() {
 
 function resetPayment() {
   paymentPhase.value = 'select'
+  autoOpenPaymentModal.value = false
   paymentState.value = emptyPaymentState()
   removeRecoverySnapshot()
 }
@@ -981,17 +987,14 @@ async function createOrder(orderAmount: number, orderType: OrderType, planId?: n
 
     const result = await paymentStore.createOrder(payload) as CreateOrderResult & { resume_token?: string }
     const openWindow = (url: string, opts: { allowRelative?: boolean; allowOpener?: boolean } = {}) => {
-      const safe = sanitizeUrl(url, { allowRelative: opts.allowRelative })
-      if (!safe) {
+      const outcome = openExternalPaymentWindow(url, opts)
+      if (!outcome.valid) {
         appStore.showError(t('payment.qr.invalidLink'))
         return
       }
-      const features = opts.allowOpener
-        ? getPaymentPopupFeatures()
-        : `${getPaymentPopupFeatures()},noopener,noreferrer`
-      const win = window.open(safe, 'paymentPopup', features)
-      if (!win || win.closed) {
-        window.location.assign(safe)
+      // 浏览器拦截弹窗时保留当前支付状态页，提示用户手动点击同步打开，避免劫持当前页面。
+      if (!outcome.opened) {
+        appStore.showInfo(t('payment.qr.popupBlockedHint'))
       }
     }
     const visibleMethod = normalizeVisibleMethod(requestType) || requestType
@@ -1053,6 +1056,14 @@ async function createOrder(orderAmount: number, orderType: OrderType, planId?: n
       return
     }
 
+    const desktopModalMode = resolveDesktopInPageModalMode({
+      isMobile: isMobileDevice(),
+      paymentMode: decision.paymentState.paymentMode,
+      payUrl: decision.paymentState.payUrl,
+      qrCode: decision.paymentState.qrCode,
+    })
+    const desktopInPageModal = desktopModalMode !== 'none'
+    autoOpenPaymentModal.value = desktopInPageModal
     paymentState.value = decision.paymentState
     paymentPhase.value = 'paying'
     persistRecoverySnapshot(decision.recovery)
@@ -1123,6 +1134,10 @@ async function createOrder(orderAmount: number, orderType: OrderType, planId?: n
           return
         }
         window.location.assign(safePayUrl)
+        return
+      }
+      // 可内嵌的收银台（如易支付）由 PaymentStatusPanel 在页内弹出 BaseDialog 展示，不再弹外部浏览器窗口。
+      if (desktopInPageModal) {
         return
       }
       openWindow(decision.paymentState.payUrl, { allowRelative: false, allowOpener: false })
@@ -1248,6 +1263,7 @@ async function attemptMobileQrFallback(err: unknown, context: MobileQrFallbackCo
 
     errorMessage.value = ''
     errorHintMessage.value = ''
+    autoOpenPaymentModal.value = false
     paymentState.value = decision.paymentState
     paymentPhase.value = 'paying'
     persistRecoverySnapshot(decision.recovery)
@@ -1341,6 +1357,7 @@ onMounted(async () => {
         { resumeToken: routeResumeToken },
       )
       if (restored) {
+        autoOpenPaymentModal.value = false
         paymentState.value = restored
         paymentPhase.value = 'paying'
         const restoredMethod = normalizeVisibleMethod(restored.paymentType)

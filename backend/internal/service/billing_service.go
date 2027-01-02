@@ -207,7 +207,9 @@ type UsageTokens struct {
 	ImageOutputTokens      int
 }
 
-// contextTokens 使用各网关归一后的输入、缓存创建和读取量，输出不参与区间匹配。
+// contextTokens returns the input-side token total used by context-tier
+// pricing. Output tokens are excluded because ladder selection is based on
+// prompt and cache input volume across gateways.
 func (u UsageTokens) contextTokens() int {
 	return u.InputTokens + u.CacheCreationTokens + u.CacheReadTokens
 }
@@ -289,7 +291,7 @@ var ErrModelPricingUnavailable = errors.New("pricing not found")
 //	https://api-docs.deepseek.com/quick_start/pricing
 //
 // 高峰价 = 2× 低谷价；高峰时段 01:00–04:00 与 06:00–10:00 UTC（仅工作日），
-// 北京时间周末和法定节假日全天低谷。时段判定见 deepseekPeakMultiplierAt。
+// 北京时间周六/周日全天低谷。时段判定见 deepseekPeakMultiplierAt。
 const (
 	deepseekFlashOffPeakInputPrice  = 1.5e-7  // $0.15 per MTok (cache miss)
 	deepseekFlashOffPeakOutputPrice = 6.0e-7  // $0.60 per MTok
@@ -309,17 +311,20 @@ func isDeepSeekModel(model string) bool {
 	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(model)), "deepseek-")
 }
 
+// deepseekPeakMultiplierAt 返回指定时刻的 DeepSeek 官方峰谷定价因子。
+// 官方口径（2026-08-23 起生效）：高峰价 = 2× 低谷价；高峰时段为
+// 01:00–04:00 与 06:00–10:00 UTC（半开区间），仅工作日；
+// 周末（北京时间周六/周日）全天低谷。北京时间用固定 +8 偏移（无夏令时）。
 var deepseekBeijing = time.FixedZone("Asia/Shanghai", 8*3600)
 
-// 按《全国年节及纪念日放假办法》第二条的全体公民假日计算。
-// 农历节日与清明按北京时间每年核对。调休补班的周末始终按低谷计费。
+// deepseekStatutoryHoliday returns the fixed public-holiday dates covered by
+// the current pricing policy. Weekend make-up workdays remain off-peak.
 func deepseekStatutoryHoliday(beijing time.Time) bool {
 	year, month, day := beijing.Date()
 	if (month == time.January && day == 1) || (month == time.May && day <= 2) ||
 		(month == time.October && day <= 3) {
 		return true
 	}
-	// 春节（除夕至初三）、清明、端午、中秋。
 	switch year {
 	case 2026:
 		return (month == time.February && day >= 16 && day <= 19) ||
@@ -329,22 +334,25 @@ func deepseekStatutoryHoliday(beijing time.Time) bool {
 		return (month == time.February && day >= 5 && day <= 8) ||
 			(month == time.April && day == 5) || (month == time.June && day == 9) ||
 			(month == time.September && day == 15)
+	default:
+		return false
 	}
-	return false
 }
 
-// deepseekPeakMultiplierAt 按北京时间 09:00–12:00、14:00–18:00 两个半开区间
-// 应用高峰倍率。周末及中国法定节假日全天为低谷。
 func deepseekPeakMultiplierAt(now time.Time) float64 {
 	beijing := now.In(deepseekBeijing)
-	hour := beijing.Hour()
-	if hour < 9 || (hour >= 12 && hour < 14) || hour >= 18 {
+	switch beijing.Weekday() {
+	case time.Saturday, time.Sunday:
 		return 1.0
 	}
-	if day := beijing.Weekday(); day == time.Saturday || day == time.Sunday || deepseekStatutoryHoliday(beijing) {
+	if deepseekStatutoryHoliday(beijing) {
 		return 1.0
 	}
-	return 2.0
+	switch h := now.UTC().Hour(); {
+	case h >= 1 && h < 4, h >= 6 && h < 10:
+		return 2.0
+	}
+	return 1.0
 }
 
 // isDeepSeekProModel 判断模型名是否归入 deepseek-v4-pro 档（含版本化名称，
@@ -526,41 +534,38 @@ func (s *BillingService) initFallbackPricing() {
 		SupportsCacheBreakdown:     false,
 	}
 
-	// Gemini 3.6 Flash (Google AI pricing: $0.75 input / $3.75 output /
-	// $0.075 cached input per MTok, promotional through 2026-12-31; official
-	// rates double to $1.50/$7.50/$0.15 from 2027-01-01). Antigravity's
+	// Gemini 3.6 Flash (Google AI pricing: $1.50 input / $7.50 output /
+	// $0.15 cached input per MTok; Priority is 1.8x). Antigravity's
 	// -high/-low/-medium/-tiered aliases are matched below so unavailable
 	// remote pricing never records token-bearing requests at $0.
-	s.fallbackPrices["gemini-3.6-flash"] = &ModelPricing{
-		InputPricePerToken:     0.75e-6,
-		OutputPricePerToken:    3.75e-6,
-		CacheReadPricePerToken: 0.075e-6,
+	s.fallbackPrices["gemini-3.6-flash"] = pricingWithPriorityMultiplier(&ModelPricing{
+		InputPricePerToken:     1.5e-6,
+		OutputPricePerToken:    7.5e-6,
+		CacheReadPricePerToken: 0.15e-6,
 		SupportsCacheBreakdown: false,
-	}
+	}, 1.8)
 
-	// Gemini 3.7 Flash (Google AI pricing: $0.75 input / $3.75 output /
-	// $0.075 cached input per MTok, promotional through 2026-12-31; official
-	// rates double to $1.50/$7.50/$0.15 from 2027-01-01). Antigravity's
+	// Gemini 3.7 Flash (Google AI pricing: $1.50 input / $7.50 output /
+	// $0.15 cached input per MTok; Priority is 1.8x). Antigravity's
 	// -high/-low/-medium/-tiered aliases are matched below so unavailable
 	// remote pricing never records token-bearing requests at $0.
-	s.fallbackPrices["gemini-3.7-flash"] = &ModelPricing{
-		InputPricePerToken:     0.75e-6,
-		OutputPricePerToken:    3.75e-6,
-		CacheReadPricePerToken: 0.075e-6,
+	s.fallbackPrices["gemini-3.7-flash"] = pricingWithPriorityMultiplier(&ModelPricing{
+		InputPricePerToken:     1.5e-6,
+		OutputPricePerToken:    7.5e-6,
+		CacheReadPricePerToken: 0.15e-6,
 		SupportsCacheBreakdown: false,
-	}
+	}, 1.8)
 
-	// Gemini 3.8 Flash (Google AI pricing: $0.75 input / $3.75 output /
-	// $0.075 cached input per MTok, promotional through 2026-12-31; official
-	// rates double to $1.50/$7.50/$0.15 from 2027-01-01). Antigravity's
+	// Gemini 3.8 Flash (Google AI pricing: $1.50 input / $7.50 output /
+	// $0.15 cached input per MTok; Priority is 1.8x). Antigravity's
 	// -high/-low/-medium/-tiered aliases are matched below so unavailable
 	// remote pricing never records token-bearing requests at $0.
-	s.fallbackPrices["gemini-3.8-flash"] = &ModelPricing{
-		InputPricePerToken:     0.75e-6,
-		OutputPricePerToken:    3.75e-6,
-		CacheReadPricePerToken: 0.075e-6,
+	s.fallbackPrices["gemini-3.8-flash"] = pricingWithPriorityMultiplier(&ModelPricing{
+		InputPricePerToken:     1.5e-6,
+		OutputPricePerToken:    7.5e-6,
+		CacheReadPricePerToken: 0.15e-6,
 		SupportsCacheBreakdown: false,
-	}
+	}, 1.8)
 
 	// Gemini 4 Argon (Google AI pricing: $4 input / $20 output / $0.20 cached
 	// input per MTok; Priority is 1.8x). One rate covers every prompt length.
@@ -824,7 +829,7 @@ func (s *BillingService) initFallbackPricing() {
 	// 其余 deepseek-*（含未知型号）统一按 flash 价兜底（见 getFallbackPricing），
 	// 避免计费中断。
 	// 以下均为官方低谷价；高峰价 = 2× 低谷价（高峰时段 01:00–04:00
-	// 与 06:00–10:00 UTC，周末和中国法定节假日除外），见 deepseekPeakMultiplierAt。
+	// 与 06:00–10:00 UTC，仅工作日；北京时间周六/周日全天低谷），见 deepseekPeakMultiplierAt。
 	s.fallbackPrices["deepseek-v4-pro"] = &ModelPricing{
 		InputPricePerToken:     deepseekProOffPeakInputPrice,  // $0.66 per MTok (cache miss, off-peak)
 		OutputPricePerToken:    deepseekProOffPeakOutputPrice, // $1.98 per MTok
@@ -2081,19 +2086,11 @@ func (s *BillingService) CalculateCostUnified(input CostInput) (*CostBreakdown, 
 		if input.LongContextBillingEnabled != nil {
 			applyLongContextBilling = *input.LongContextBillingEnabled
 		}
-		pricingAt := input.PricingAt
-		if pricingAt.IsZero() {
-			pricingAt = timezone.Now()
-		}
-		pricing, err := s.getModelPricingAt(input.Model, pricingAt)
+		pricing, err := s.getModelPricingAt(input.Model, input.PricingAt)
 		if err != nil {
 			return nil, err
 		}
-		policyModel := input.Model
-		if pricing.aliasTarget != "" {
-			policyModel = pricing.aliasTarget
-		}
-		pricing = applyDeepSeekPeakPricing(policyModel, pricing, pricingAt)
+		pricing = applyDeepSeekPeakPricing(input.Model, pricing, input.PricingAt)
 		breakdown := s.computeTokenBreakdown(pricing, input.Tokens, input.RateMultiplier, input.ServiceTier, applyLongContextBilling && !input.DisableModelLongContextPricing)
 		applyCostBreakdownMultiplier(breakdown, reasoningEffortBillingMultiplier(input.ReasoningEffort, pricing.ReasoningEffortMultipliers))
 		return breakdown, nil
@@ -2136,7 +2133,7 @@ func (s *BillingService) CalculateCostUnified(input CostInput) (*CostBreakdown, 
 
 // calculateTokenCost 按 token 区间计费
 func (s *BillingService) calculateTokenCost(resolved *ResolvedPricing, input CostInput) (*CostBreakdown, error) {
-	totalContext := input.Tokens.contextTokens()
+	totalContext := input.Tokens.InputTokens + input.Tokens.CacheCreationTokens + input.Tokens.CacheReadTokens
 
 	// 分组开关是统一入口；账号 API 开关保留为额外开启能力，但 false 不否决分组配置。
 	contextTierPricingEnabled := resolved.longContextPricingEnabled
@@ -2170,11 +2167,23 @@ func (s *BillingService) calculateTokenCost(resolved *ResolvedPricing, input Cos
 	pricing = s.applyModelSpecificPricingPolicyEx(policyModel, pricing, resolved.Source == PricingSourceLiteLLM, pricingAt)
 
 	// DeepSeek 模型默认价卡按官方峰谷口径调整：高峰时段（01:00–04:00 与
-	// 06:00–10:00 UTC，周末和中国法定节假日除外）按 2× 低谷价计费。
+	// 06:00–10:00 UTC，仅工作日；北京时间周末全天低谷）按 2× 低谷价计费。
 	// 仅作用于默认价卡（Source=LiteLLM，无分组/渠道自定义定价）——分组/渠道
 	// 自定义定价及 override_file 显式覆盖的字段不叠加。先克隆再乘，避免污染共享价卡。
-	if resolved.Source == PricingSourceLiteLLM {
-		pricing = applyDeepSeekPeakPricing(policyModel, pricing, pricingAt)
+	if resolved.Source == PricingSourceLiteLLM && isDeepSeekModel(policyModel) {
+		if mult := deepseekPeakMultiplierAt(pricingAt); mult > 1 {
+			cloned := *pricing
+			if !cloned.priceOverrides.input {
+				cloned.InputPricePerToken *= mult
+			}
+			if !cloned.priceOverrides.output {
+				cloned.OutputPricePerToken *= mult
+			}
+			if !cloned.priceOverrides.cacheRead {
+				cloned.CacheReadPricePerToken *= mult
+			}
+			pricing = &cloned
+		}
 	}
 
 	// 官方长上下文阶梯仅在无区间定价时应用（区间定价已包含上下文分层）。
@@ -2380,41 +2389,8 @@ func normalizeCacheCreationBreakdown(tokens UsageTokens) (int, int) {
 	return cacheCreation5mTokens, aggregate - cacheCreation5mTokens
 }
 
-// calculatePerRequestCost 按次/图片计费
-func (s *BillingService) calculatePerRequestCost(resolved *ResolvedPricing, input CostInput) (*CostBreakdown, error) {
-	units := input.UsageUnits
-	if units <= 0 {
-		count := input.RequestCount
-		if count <= 0 {
-			count = 1
-		}
-		units = float64(count)
-	}
-
-	// Only a missing price falls through to the next tier. Zero means free.
-	// Image/video modes are keyed strictly by SizeTier label and must never fall back
-	// to token-context interval matching (which would misprice e.g. 8K at a 1K tier).
-	var matched *float64
-	if input.SizeTier != "" {
-		matched = requestTierPrice(resolved, input.SizeTier)
-	}
-	if matched == nil {
-		matched = requestContextPrice(resolved, input.Tokens.contextTokens())
-	}
-	unitPrice := resolved.DefaultPerRequestPrice
-	if matched != nil {
-		unitPrice = *matched
-	}
-
-	totalCost := unitPrice * units
-	actualCost := totalCost * input.RateMultiplier
-
-	return &CostBreakdown{
-		TotalCost:  totalCost,
-		ActualCost: actualCost,
-	}, nil
-}
-
+// applyDeepSeekPeakPricing applies the official peak multiplier to default
+// DeepSeek input/cache-read rates while preserving explicit operator overrides.
 func applyDeepSeekPeakPricing(policyModel string, pricing *ModelPricing, pricingAt time.Time) *ModelPricing {
 	if pricing == nil || !isDeepSeekModel(policyModel) {
 		return pricing
@@ -2427,20 +2403,14 @@ func applyDeepSeekPeakPricing(policyModel string, pricing *ModelPricing, pricing
 	if !cloned.priceOverrides.input {
 		cloned.InputPricePerToken *= mult
 	}
-	if !cloned.priceOverrides.output {
-		cloned.OutputPricePerToken *= mult
-	}
 	if !cloned.priceOverrides.cacheRead {
 		cloned.CacheReadPricePerToken *= mult
 	}
 	return &cloned
 }
 
-// resolvedHasConfiguredImagePrice reports whether a group/channel per_request or image
-// price card explicitly defines a price for sizeTier (or a matching context tier
-// in per_request mode, or an explicit flat/default per-request price). Existing 1K/2K/4K
-// cards without an 8K tier or default price return false so callers fall back to group or
-// system 8K pricing rather than silently billing $0 or mispricing at 1K.
+// resolvedHasConfiguredImagePrice keeps image-tier precedence explicit. A
+// partial 1K/2K/4K card falls back to the group/system 8K price.
 func resolvedHasConfiguredImagePrice(resolved *ResolvedPricing, sizeTier string, totalContext int) bool {
 	if resolved == nil {
 		return false
@@ -2455,6 +2425,43 @@ func resolvedHasConfiguredImagePrice(resolved *ResolvedPricing, sizeTier string,
 		return resolved.channelPricing.PerRequestPrice != nil
 	}
 	return resolved.DefaultPerRequestPrice > 0
+}
+
+// calculatePerRequestCost 按次/图片计费
+func (s *BillingService) calculatePerRequestCost(resolved *ResolvedPricing, input CostInput) (*CostBreakdown, error) {
+	units := input.UsageUnits
+	if units <= 0 {
+		count := input.RequestCount
+		if count <= 0 {
+			count = 1
+		}
+		units = float64(count)
+	}
+
+	var unitPrice *float64
+
+	if input.SizeTier != "" {
+		unitPrice = requestTierPrice(resolved, input.SizeTier)
+	}
+
+	if unitPrice == nil {
+		unitPrice = requestContextPrice(resolved, input.Tokens.contextTokens())
+	}
+
+	// 回退到默认按次价格。指针判定保留显式 0 价格，避免免费档位被
+	// 误判为未命中后套用默认收费。
+	price := resolved.DefaultPerRequestPrice
+	if unitPrice != nil {
+		price = *unitPrice
+	}
+
+	totalCost := price * units
+	actualCost := totalCost * input.RateMultiplier
+
+	return &CostBreakdown{
+		TotalCost:  totalCost,
+		ActualCost: actualCost,
+	}, nil
 }
 
 // CalculateCost 计算使用费用
@@ -3041,7 +3048,7 @@ func (s *BillingService) getVideoUnitPrice(model string, resolution string, grou
 	return s.getDefaultVideoPrice(model, resolution)
 }
 
-// getDefaultImagePrice 获取 LiteLLM 默认图片价格
+// getDefaultImagePrice 获取 LiteLLM 默认图片价格（同步生图与视频兜底计费路径）。
 func (s *BillingService) getDefaultImagePrice(model string, imageSize string) float64 {
 	if price, ok := getDefaultGrokImagineImagePrice(model, imageSize); ok {
 		return price
@@ -3051,36 +3058,87 @@ func (s *BillingService) getDefaultImagePrice(model string, imageSize string) fl
 	}
 
 	basePrice := 0.0
-
-	// 从 PricingService 获取 output_cost_per_image
-	if s.pricingService != nil {
+	if s != nil && s.pricingService != nil {
 		pricing := s.pricingService.GetModelPricing(model)
-		if pricing != nil && pricing.OutputCostPerImage > 0 {
+		if isCatalogImageGenerationPricing(pricing) {
 			basePrice = pricing.OutputCostPerImage
 		}
 	}
-
-	// 如果没有找到价格，使用硬编码默认值（$0.134，来自 gemini-3-pro-image-preview）
 	if basePrice <= 0 {
 		basePrice = defaultImageGenerationPrice
 	}
+	return scaleImageBasePriceBySize(basePrice, imageSize)
+}
 
-	// 2K 尺寸 1.5 倍，4K 尺寸翻倍，8K 尺寸 4 倍
-	if imageSize == "2K" {
+// knownBatchImageUnitPrice 返回目录或内置生图模型表中显式已知的单张图片价格（按 imageSize 分档）。
+// 入参 bareModel 必须为已剥除资源路径的裸模型 ID；对无已知按张图片价的模型返回 (0, false) 而不回退到通用 $0.134，
+// 供批量生图严格区分"已定价生图模型"与"未知/非生图模型" fail-closed 使用。
+func (s *BillingService) knownBatchImageUnitPrice(bareModel string, imageSize string) (float64, bool) {
+	if strings.TrimSpace(bareModel) == "" || strings.Contains(bareModel, "/") {
+		return 0, false
+	}
+	if price, matched := getDefaultGrokImagineImagePrice(bareModel, imageSize); matched {
+		return price, true
+	}
+	if price, matched := getDefaultGeminiNanoBanana3ImagePrice(bareModel, imageSize); matched {
+		return price, true
+	}
+	if s == nil || s.pricingService == nil {
+		return 0, false
+	}
+	pricing := s.pricingService.GetModelPricing(bareModel)
+	if !isCatalogImageGenerationPricing(pricing) {
+		return 0, false
+	}
+	return scaleImageBasePriceBySize(pricing.OutputCostPerImage, imageSize), true
+}
+
+func isCatalogImageGenerationPricing(pricing *LiteLLMModelPricing) bool {
+	if pricing == nil || pricing.OutputCostPerImage <= 0 {
+		return false
+	}
+	// 上游 LiteLLM 目录曾在纯文本 chat 条目（如 gemini-3.1-pro*）误填了 token 级
+	// output_cost_per_image=0.00012；仅接受生图模式（image_generation）或未填 mode 的覆盖条目。
+	mode := strings.TrimSpace(pricing.Mode)
+	return mode == "" || strings.EqualFold(mode, "image_generation")
+}
+
+func (s *BillingService) isKnownNonImageCatalogModel(bareModel string) bool {
+	if s == nil || strings.TrimSpace(bareModel) == "" {
+		return false
+	}
+	if _, matched := getDefaultGrokImagineImagePrice(bareModel, ImageBillingSize1K); matched {
+		return false
+	}
+	if _, matched := getDefaultGeminiNanoBanana3ImagePrice(bareModel, ImageBillingSize1K); matched {
+		return false
+	}
+	if s.pricingService != nil {
+		if pricing := s.pricingService.GetModelPricing(bareModel); pricing != nil {
+			mode := strings.TrimSpace(pricing.Mode)
+			return mode != "" && !strings.EqualFold(mode, "image_generation")
+		}
+	}
+	return false
+}
+
+func scaleImageBasePriceBySize(basePrice float64, imageSize string) float64 {
+	switch imageSize {
+	case ImageBillingSize2K:
 		return basePrice * 1.5
-	}
-	if imageSize == "4K" {
+	case ImageBillingSize4K:
 		return basePrice * 2
-	}
-	if imageSize == "8K" {
+	case ImageBillingSize8K:
 		return basePrice * 4
+	default:
+		return basePrice
 	}
-
-	return basePrice
 }
 
 func isGeminiNanoBanana3Model(model string) bool {
-	normalized := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(model)), "models/")
+	normalized := strings.ToLower(strings.TrimSpace(model))
+	normalized = strings.TrimPrefix(normalized, "publishers/google/models/")
+	normalized = strings.TrimPrefix(normalized, "models/")
 	return normalized == "gemini-nano-banana-3" || strings.HasPrefix(normalized, "gemini-nano-banana-3-")
 }
 

@@ -1,5 +1,7 @@
 <template>
-  <AppLayout>
+  <!-- This view owns a toolbar header with upload actions, so avoid rendering
+       AppLayout's route-based title a second time above the same content. -->
+  <AppLayout :hide-page-header="true">
     <div class="space-y-6">
       <section
         class="flex flex-col gap-4 border-b border-gray-200 pb-5 dark:border-dark-700 sm:flex-row sm:items-end sm:justify-between"

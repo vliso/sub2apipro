@@ -20,8 +20,8 @@ func RegisterAdminRoutes(
 	settingService *service.SettingService,
 	panelRateLimiter *middleware.PanelRateLimiter,
 ) {
-	// 插件 UI 使用短时能力 URL，仅提供经过安装校验的静态资源。
-	v1.GET("/plugin-ui/:token/*path", h.Admin.Plugin.ServeUIAsset)
+	// 插件 UI 使用短时能力 URL，仅提供经过安装校验的静态资源；加公网 IP 限流防高频读取 DoS。
+	v1.GET("/plugin-ui/:token/*path", panelRateLimiter.PublicIP(), h.Admin.Plugin.ServeUIAsset)
 
 	admin := v1.Group("/admin")
 	admin.Use(gin.HandlerFunc(adminAuth))

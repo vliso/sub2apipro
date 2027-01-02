@@ -16,6 +16,7 @@ import (
 	dbent "github.com/Wei-Shaw/sub2api/ent"
 	"github.com/Wei-Shaw/sub2api/ent/paymentauditlog"
 	"github.com/Wei-Shaw/sub2api/internal/payment"
+	paymentprovider "github.com/Wei-Shaw/sub2api/internal/payment/provider"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/stretchr/testify/require"
 )
@@ -212,6 +213,8 @@ func TestExecuteRefundUsesActualAvailableBalanceDeduction(t *testing.T) {
 }
 
 func TestExecuteEasyPayRefundSuccessCode(t *testing.T) {
+	restorePrivateHosts := paymentprovider.SetEasyPayAllowPrivateHostsForTest(true)
+	t.Cleanup(restorePrivateHosts)
 	for _, tc := range []struct {
 		name, configuredCode, responseCode string
 		amount                             float64

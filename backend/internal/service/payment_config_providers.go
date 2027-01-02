@@ -57,6 +57,32 @@ type ProviderInstanceResponse struct {
 	PaymentMode     string            `json:"payment_mode"`
 }
 
+// ToProviderInstanceResponse converts a raw Ent provider entity into a masked
+// API response DTO so sensitive config fields and raw ciphertext never leave
+// admin write endpoints.
+func (s *PaymentConfigService) ToProviderInstanceResponse(inst *dbent.PaymentProviderInstance) (*ProviderInstanceResponse, error) {
+	if inst == nil {
+		return nil, nil
+	}
+	maskedConfig, err := s.decryptAndMaskConfig(inst.ProviderKey, inst.Config)
+	if err != nil {
+		return nil, fmt.Errorf("decrypt config for instance %d: %w", inst.ID, err)
+	}
+	return &ProviderInstanceResponse{
+		ID:              int64(inst.ID),
+		ProviderKey:     inst.ProviderKey,
+		Name:            inst.Name,
+		Config:          maskedConfig,
+		SupportedTypes:  splitTypes(inst.SupportedTypes),
+		Limits:          inst.Limits,
+		Enabled:         inst.Enabled,
+		RefundEnabled:   inst.RefundEnabled,
+		AllowUserRefund: inst.AllowUserRefund,
+		SortOrder:       inst.SortOrder,
+		PaymentMode:     inst.PaymentMode,
+	}, nil
+}
+
 // ListProviderInstancesWithConfig returns provider instances with decrypted config.
 func (s *PaymentConfigService) ListProviderInstancesWithConfig(ctx context.Context) ([]ProviderInstanceResponse, error) {
 	instances, err := s.ListProviderInstances(ctx)
@@ -65,17 +91,11 @@ func (s *PaymentConfigService) ListProviderInstancesWithConfig(ctx context.Conte
 	}
 	result := make([]ProviderInstanceResponse, 0, len(instances))
 	for _, inst := range instances {
-		resp := ProviderInstanceResponse{
-			ID: int64(inst.ID), ProviderKey: inst.ProviderKey, Name: inst.Name,
-			SupportedTypes: splitTypes(inst.SupportedTypes), Limits: inst.Limits,
-			Enabled: inst.Enabled, RefundEnabled: inst.RefundEnabled, AllowUserRefund: inst.AllowUserRefund,
-			SortOrder: inst.SortOrder, PaymentMode: inst.PaymentMode,
-		}
-		resp.Config, err = s.decryptAndMaskConfig(inst.ProviderKey, inst.Config)
+		resp, err := s.ToProviderInstanceResponse(inst)
 		if err != nil {
-			return nil, fmt.Errorf("decrypt config for instance %d: %w", inst.ID, err)
+			return nil, err
 		}
-		result = append(result, resp)
+		result = append(result, *resp)
 	}
 	return result, nil
 }
@@ -228,12 +248,17 @@ func (s *PaymentConfigService) CreateProviderInstance(ctx context.Context, req C
 	}
 	allowUserRefund := req.AllowUserRefund && req.RefundEnabled
 
-	return s.entClient.PaymentProviderInstance.Create().
+	created, err := s.entClient.PaymentProviderInstance.Create().
 		SetProviderKey(req.ProviderKey).SetName(req.Name).SetConfig(enc).
 		SetSupportedTypes(typesStr).SetEnabled(req.Enabled).SetPaymentMode(req.PaymentMode).
 		SetSortOrder(req.SortOrder).SetLimits(req.Limits).SetRefundEnabled(req.RefundEnabled).
 		SetAllowUserRefund(allowUserRefund).
 		Save(ctx)
+	if err != nil {
+		return nil, err
+	}
+	s.notifyProvidersUpdated()
+	return created, nil
 }
 
 func validateProviderRequest(providerKey, name, supportedTypes string) error {
@@ -466,7 +491,53 @@ func (s *PaymentConfigService) UpdateProviderInstance(ctx context.Context, id in
 	if req.PaymentMode != nil {
 		u.SetPaymentMode(*req.PaymentMode)
 	}
-	return u.Save(ctx)
+	updated, err := u.Save(ctx)
+	if err != nil {
+		return nil, err
+	}
+	s.notifyProvidersUpdated()
+	return updated, nil
+}
+
+// ListEnabledProviderFrameOrigins returns normalized scheme://host[:port] origins
+// for enabled hosted-cashier providers (EasyPay / EasyPay V2) so CSP frame-src
+// can allow in-page checkout dialogs strictly for admin-configured gateways.
+func (s *PaymentConfigService) ListEnabledProviderFrameOrigins(ctx context.Context) ([]string, error) {
+	if s == nil || s.entClient == nil {
+		return nil, nil
+	}
+	instances, err := s.entClient.PaymentProviderInstance.Query().
+		Where(
+			paymentproviderinstance.EnabledEQ(true),
+			paymentproviderinstance.RetiredAtIsNil(),
+			paymentproviderinstance.ProviderKeyIn(payment.TypeEasyPay, payment.TypeEasyPayV2),
+		).
+		All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	seen := make(map[string]struct{}, len(instances))
+	origins := make([]string, 0, len(instances))
+	for _, inst := range instances {
+		// 纯二维码模式不需要内嵌收银台 iframe，避免扩大全站 CSP frame-src 放行面。
+		if strings.EqualFold(strings.TrimSpace(inst.PaymentMode), "qrcode") {
+			continue
+		}
+		cfg, decErr := s.decryptConfig(inst.Config)
+		if decErr != nil {
+			continue
+		}
+		origin := extractOriginFromURL(cfg["apiBase"])
+		if origin == "" {
+			continue
+		}
+		if _, ok := seen[origin]; ok {
+			continue
+		}
+		seen[origin] = struct{}{}
+		origins = append(origins, origin)
+	}
+	return origins, nil
 }
 
 // GetUserRefundEligibleInstanceIDs returns provider instance IDs that allow user refund.
@@ -556,7 +627,11 @@ func (s *PaymentConfigService) DeleteProviderInstance(ctx context.Context, id in
 	if err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.notifyProvidersUpdated()
+	return nil
 }
 
 // encryptConfig requires the persistent key supplied by payment.ProvideEncryptionKey.

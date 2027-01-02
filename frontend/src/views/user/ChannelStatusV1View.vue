@@ -61,6 +61,7 @@ const showDetail = ref(false)
 const detailTarget = ref<UserMonitorView | null>(null)
 
 let abortController: AbortController | null = null
+let disposed = false
 const detailRequests = new Map<number, Promise<void>>()
 const DETAIL_CONCURRENCY = 4
 
@@ -70,7 +71,7 @@ const autoRefresh = useAutoRefresh({
   defaultInterval: DEFAULT_INTERVAL_SECONDS,
   defaultEnabled: true,
   onRefresh: () => refresh(true),
-  shouldPause: () => document.hidden || loading.value,
+  shouldPause: () => disposed || document.hidden || loading.value || appStore.cachedPublicSettings?.channel_monitor_enabled === false,
 })
 const countdown = autoRefresh.countdown
 
@@ -121,6 +122,7 @@ async function refresh(silent = false) {
 }
 
 async function loadDetail(id: number, force = false) {
+  if (disposed) return
   if (!force && detailCache[id]) return
   const pending = detailRequests.get(id)
   if (pending) {
@@ -130,9 +132,14 @@ async function loadDetail(id: number, force = false) {
 
   const request = (async () => {
     try {
-      detailCache[id] = await fetchChannelMonitorDetail(id)
+      const detail = await fetchChannelMonitorDetail(id)
+      if (!disposed) {
+        detailCache[id] = detail
+      }
     } catch (err: unknown) {
-      appStore.showError(extractApiErrorMessage(err, t('channelStatus.detailLoadError')))
+      if (!disposed) {
+        appStore.showError(extractApiErrorMessage(err, t('channelStatus.detailLoadError')))
+      }
     }
   })()
   detailRequests.set(id, request)
@@ -144,15 +151,15 @@ async function loadDetail(id: number, force = false) {
 }
 
 async function ensureDetailsForWindow() {
-  if (currentWindow.value === '7d') return
+  if (disposed || currentWindow.value === '7d') return
   await loadDetails(items.value.map(it => it.id))
 }
 
 async function loadDetails(ids: number[], force = false) {
   // Keep detail refreshes bounded so a large account list cannot create an
-  // unbounded burst of requests. In-flight requests are deduplicated in
-  // loadDetail, which also covers the items watcher and manual refresh race.
+  // unbounded burst of requests. Stop immediately if the view unmounts mid-batch.
   for (let offset = 0; offset < ids.length; offset += DETAIL_CONCURRENCY) {
+    if (disposed) return
     const batch = ids.slice(offset, offset + DETAIL_CONCURRENCY)
     await Promise.all(batch.map(id => loadDetail(id, force)))
   }
@@ -184,6 +191,7 @@ watch(
     if (enabled === false) autoRefresh.stop()
     else if (autoRefresh.enabled.value) autoRefresh.start()
   },
+  { immediate: true },
 )
 
 onMounted(() => {
@@ -194,6 +202,8 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  disposed = true
+  autoRefresh.stop()
   if (abortController) abortController.abort()
 })
 </script>

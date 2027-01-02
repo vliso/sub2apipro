@@ -307,3 +307,18 @@ func TestPaymentOrderReadErrors(t *testing.T) {
 	_, err = s.AdminCancelOrder(context.Background(), o.ID+1)
 	require.Equal(t, 404, infraerrors.Code(err))
 }
+
+func TestCancelOrderSucceedsWhenUpstreamOrderNotFound(t *testing.T) {
+	ctx := context.Background()
+	s, p, orders := newPaymentSweep(t, 1, time.Now().Add(time.Hour))
+	p.queryErr = fmt.Errorf("upstream: %w", payment.ErrOrderNotFound)
+
+	result, err := s.CancelOrder(ctx, orders[0].ID, orders[0].UserID)
+	require.NoError(t, err)
+	require.Equal(t, checkPaidResultCancelled, result)
+	require.Zero(t, p.cancelCalls)
+
+	latest, err := s.entClient.PaymentOrder.Get(ctx, orders[0].ID)
+	require.NoError(t, err)
+	require.Equal(t, OrderStatusCancelled, latest.Status)
+}

@@ -6,6 +6,8 @@ import type {
   WechatJSAPIPayload,
   WechatOAuthInfo,
 } from '@/types/payment'
+import { sanitizeUrl } from '@/utils/url'
+import { getPaymentPopupFeatures } from './providerConfig'
 
 export const PAYMENT_RECOVERY_STORAGE_KEY = 'payment.recovery.current'
 
@@ -247,7 +249,113 @@ export function decidePaymentLaunch(
     return { kind: 'redirect_waiting', paymentState: baseState, recovery: baseState }
   }
 
+  if (baseState.qrCode) {
+    return { kind: 'qr_waiting', paymentState: baseState, recovery: baseState }
+  }
+
   return { kind: 'unhandled', paymentState: baseState, recovery: baseState }
+}
+
+const NON_EMBEDDABLE_PAYMENT_HOST_SUFFIXES = [
+  'alipay.com',
+  'alipaydev.com',
+  'stripe.com',
+  'tenpay.com',
+  'weixin.qq.com',
+  'airwallex.com',
+  'paypal.com',
+] as const
+
+/**
+ * 判断外部支付收银台链接是否适合嵌入页内弹窗 iframe。
+ * - 拒绝与当前站点同源的 URL（避免 sandbox="allow-scripts allow-same-origin" 逃逸）；
+ * - 在 HTTPS 页面下拒绝 http:// 混合内容链接（会被浏览器静默拦截为空白框）；
+ * - 支付宝官方/微信官方/Stripe/Airwallex/PayPal 等明确禁止内嵌的域名返回 false；
+ * - 易支付等自托管收银台返回 true（由后端动态注入对应 apiBase 到 CSP frame-src）。
+ */
+export function canEmbedPaymentUrlInModal(rawUrl: string): boolean {
+  const safe = sanitizeUrl(rawUrl, { allowRelative: false })
+  if (!safe) return false
+  try {
+    const parsed = new URL(safe)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false
+    if (typeof window !== 'undefined' && window.location) {
+      if (parsed.origin === window.location.origin) return false
+      if (window.location.protocol === 'https:' && parsed.protocol === 'http:') return false
+    }
+    const host = parsed.hostname.toLowerCase()
+    return !NON_EMBEDDABLE_PAYMENT_HOST_SUFFIXES.some(
+      (suffix) => host === suffix || host.endsWith(`.${suffix}`),
+    )
+  } catch {
+    return false
+  }
+}
+
+export type DesktopInPageModalMode = 'none' | 'qr' | 'iframe'
+
+/**
+ * 统一桌面端页内支付弹窗的展示模式判定，供 PaymentView 与 PaymentStatusPanel 共享，
+ * 避免同时存在 payUrl 与 qrCode 时父子组件判定不一致。
+ */
+export function resolveDesktopInPageModalMode(input: {
+  isMobile: boolean
+  paymentMode?: string
+  payUrl?: string
+  qrCode?: string
+}): DesktopInPageModalMode {
+  if (input.isMobile) return 'none'
+  const isPopupMode = (input.paymentMode || '').trim().toLowerCase() === 'popup'
+  const hasQr = Boolean((input.qrCode || '').trim())
+  const canEmbedIframe = canEmbedPaymentUrlInModal(input.payUrl || '')
+  if (isPopupMode && hasQr) return 'qr'
+  if (!hasQr && canEmbedIframe) return 'iframe'
+  return 'none'
+}
+
+export interface OpenExternalPaymentWindowOptions {
+  allowRelative?: boolean
+  allowOpener?: boolean
+  windowName?: string
+}
+
+export interface OpenExternalPaymentWindowResult {
+  valid: boolean
+  opened: boolean
+  popupWindow: Window | null
+}
+
+/**
+ * 安全打开外部支付窗口。
+ * 不向 window.open features 传入 noopener（按 HTML 规范传 noopener 即使成功也会恒返 null，
+ * 导致调用方误判弹窗被拦截并把当前钱包页劫持跳转），而是同步拿到句柄后立刻断开 opener。
+ * 当弹窗真正被浏览器拦截时绝不强行劫持当前页，留由支付状态页按钮供用户同步点击打开。
+ */
+export function openExternalPaymentWindow(
+  rawUrl: string,
+  options: OpenExternalPaymentWindowOptions = {},
+): OpenExternalPaymentWindowResult {
+  const safe = sanitizeUrl(rawUrl, { allowRelative: options.allowRelative })
+  if (!safe) {
+    return { valid: false, opened: false, popupWindow: null }
+  }
+  const win = window.open(safe, options.windowName || 'paymentPopup', getPaymentPopupFeatures())
+  if (!win || win.closed) {
+    return { valid: true, opened: false, popupWindow: null }
+  }
+  if (!options.allowOpener) {
+    try {
+      win.opener = null
+    } catch {
+      // Ignore read-only opener in restricted environments.
+    }
+  }
+  try {
+    win.focus()
+  } catch {
+    // Ignore focus restrictions.
+  }
+  return { valid: true, opened: true, popupWindow: win }
 }
 
 export function createPaymentRecoverySnapshot(

@@ -858,3 +858,60 @@ func TestPaymentConfigEncryptedWritesAndLegacyReads(t *testing.T) {
 	_, err = svc.decryptConfig("unreadable")
 	require.Error(t, err)
 }
+
+func TestListEnabledProviderFrameOriginsAndUpdateCallback(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	client := newPaymentConfigServiceTestClient(t)
+	svc := &PaymentConfigService{
+		entClient:     client,
+		encryptionKey: []byte("0123456789abcdef0123456789abcdef"),
+	}
+	callbackCount := 0
+	svc.SetOnProvidersUpdateCallback(func() { callbackCount++ })
+
+	created, err := svc.CreateProviderInstance(ctx, CreateProviderInstanceRequest{
+		ProviderKey: "easypay",
+		Name:        "EasyPay V1",
+		Config: map[string]string{
+			"pid":       "1001",
+			"pkey":      "pkey-1001",
+			"apiBase":   "https://pay.papamii.cn/api/pay/submit",
+			"notifyUrl": "https://merchant.example.com/notify",
+			"returnUrl": "https://merchant.example.com/return",
+		},
+		SupportedTypes: []string{"alipay"},
+		Enabled:        true,
+	})
+	require.NoError(t, err)
+	require.Equal(t, 1, callbackCount)
+
+	// Disabled instance must not be added to CSP frame-src origins.
+	_, err = svc.CreateProviderInstance(ctx, CreateProviderInstanceRequest{
+		ProviderKey: "easypay",
+		Name:        "Disabled EasyPay",
+		Config: map[string]string{
+			"pid":       "1002",
+			"pkey":      "pkey-1002",
+			"apiBase":   "https://disabled.example.com",
+			"notifyUrl": "https://merchant.example.com/notify",
+			"returnUrl": "https://merchant.example.com/return",
+		},
+		SupportedTypes: []string{"alipay"},
+		Enabled:        false,
+	})
+	require.NoError(t, err)
+	require.Equal(t, 2, callbackCount)
+
+	origins, err := svc.ListEnabledProviderFrameOrigins(ctx)
+	require.NoError(t, err)
+	require.Equal(t, []string{"https://pay.papamii.cn"}, origins)
+
+	require.NoError(t, svc.DeleteProviderInstance(ctx, created.ID))
+	require.Equal(t, 3, callbackCount)
+
+	origins, err = svc.ListEnabledProviderFrameOrigins(ctx)
+	require.NoError(t, err)
+	require.Empty(t, origins)
+}

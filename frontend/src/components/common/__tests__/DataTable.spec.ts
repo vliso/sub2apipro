@@ -83,6 +83,32 @@ describe('DataTable', () => {
     expect(nameHeader.findAll('svg')[1].classes()).toContain('text-primary-600')
   })
 
+  it('fits dense tables to the available width and keeps the actions column usable', async () => {
+    const wrapper = mount(DataTable, {
+      props: {
+        fitColumns: true,
+        compact: true,
+        stickyActionsColumn: true,
+        columns: [
+          { key: 'name', label: 'Name' },
+          { key: 'actions', label: 'Actions' }
+        ],
+        data: [{ id: 1, name: 'Long name' }]
+      },
+      slots: {
+        'cell-actions': '<button data-test="row-action">Edit</button>'
+      }
+    })
+
+    await wrapper.vm.$nextTick()
+
+    const table = wrapper.find('table')
+    const wrapperElement = wrapper.find('.table-wrapper')
+    expect(wrapperElement.classes()).toContain('dt-fit-columns')
+    expect(table.attributes('class')).toContain('min-w-max')
+    expect(wrapper.find('[data-test="row-action"]').exists()).toBe(true)
+  })
+
   it('renders every row with no virtual padding spacer for small datasets (virtualization off)', async () => {
     const data = Array.from({ length: 8 }, (_, i) => ({ id: i + 1, name: `Row ${i + 1}` }))
     const wrapper = mount(DataTable, {

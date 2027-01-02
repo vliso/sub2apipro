@@ -393,3 +393,45 @@ func TestDashboardService_AggDisabled_UsesUsageLogsFallback(t *testing.T) {
 	require.False(t, repo.rangeEnd.IsZero())
 	require.Equal(t, truncateToDayUTC(repo.rangeEnd.AddDate(0, 0, -7)), repo.rangeStart)
 }
+
+func TestDashboardService_GetDashboardStatsForRange_OverlaysSelectedWindow(t *testing.T) {
+	global := &usagestats.DashboardStats{
+		TotalRequests: 100,
+		TotalTokens:   1000,
+	}
+	ranged := &usagestats.DashboardStats{
+		TodayNewUsers:     4,
+		ActiveUsers:       3,
+		TotalRequests:     12,
+		TotalInputTokens:  10,
+		TotalOutputTokens: 20,
+		TotalTokens:       30,
+		TotalCost:         1.25,
+		TotalActualCost:   1.10,
+		TotalAccountCost:  0.80,
+		AverageDurationMs: 245.5,
+	}
+	repo := &usageRepoStub{stats: global, rangeStats: ranged}
+	aggRepo := &dashboardAggregationRepoStub{watermark: time.Unix(0, 0).UTC()}
+	cfg := &config.Config{
+		Dashboard: config.DashboardCacheConfig{Enabled: false},
+		DashboardAgg: config.DashboardAggregationConfig{
+			Enabled: true,
+		},
+	}
+	svc := NewDashboardService(repo, aggRepo, nil, cfg)
+
+	start := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	end := start.AddDate(0, 0, 7)
+	got, err := svc.GetDashboardStatsForRange(context.Background(), start, end)
+	require.NoError(t, err)
+	require.Equal(t, int64(100), got.TotalRequests)
+	require.Equal(t, int64(1000), got.TotalTokens)
+	require.Equal(t, int64(12), got.RangeRequests)
+	require.Equal(t, int64(30), got.RangeTokens)
+	require.Equal(t, int64(4), got.RangeNewUsers)
+	require.Equal(t, int64(3), got.RangeActiveUsers)
+	require.Equal(t, 245.5, got.RangeAverageDurationMs)
+	require.Equal(t, start, repo.rangeStart)
+	require.Equal(t, end, repo.rangeEnd)
+}

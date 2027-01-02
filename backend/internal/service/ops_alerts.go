@@ -153,14 +153,6 @@ func (s *OpsService) CreateAlertSilence(ctx context.Context, input *OpsAlertSile
 	// The evaluator looks a silence up by the scope of its rule.
 	silence := *input
 	silence.Platform, silence.GroupID, silence.Region = parseOpsAlertRuleScope(rules[index].Filters)
-	// Historical events may omit dimensions. Reject stale values they do carry
-	// so an edit to the rule cannot silently redirect the requested silence.
-	platform, region := strings.TrimSpace(input.Platform), optionalStringValue(input.Region)
-	if (platform != "" && platform != silence.Platform) ||
-		(input.GroupID != nil && (silence.GroupID == nil || *input.GroupID != *silence.GroupID)) ||
-		(region != "" && region != optionalStringValue(silence.Region)) {
-		return nil, infraerrors.Conflict("OPS_ALERT_RULE_SCOPE_CHANGED", "alert rule scope has changed, refresh the rule and check its current scope")
-	}
 	if utf8.RuneCountInString(silence.Platform) > 64 || silence.Region != nil && utf8.RuneCountInString(*silence.Region) > 64 {
 		return nil, infraerrors.BadRequest("OPS_ALERT_RULE_SCOPE_TOO_LONG", "the platform and region of the alert rule can have at most 64 characters")
 	}

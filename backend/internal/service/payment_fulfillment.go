@@ -195,12 +195,15 @@ func (s *PaymentService) toPaid(ctx context.Context, o *dbent.PaymentOrder, trad
 	previousStatus := o.Status
 	now := time.Now()
 	// A verified success notification means the money has already moved, so
-	// an expired order is recovered no matter how long ago it expired, the
-	// same as a cancelled one. Gateways such as EasyPay keep the hosted
-	// cashier open after our local expiry, so late payments are normal.
+	// an expired, cancelled, or unpaid FAILED order (e.g. create-order DB update
+	// failed after upstream created the trade) is recovered and records full
+	// paid_at/payment_trade_no/pay_amount for stats and future refunds.
 	c, err := s.entClient.PaymentOrder.Update().Where(
 		paymentorder.IDEQ(o.ID),
-		paymentorder.StatusIn(OrderStatusPending, OrderStatusCancelled, OrderStatusExpired),
+		paymentorder.Or(
+			paymentorder.StatusIn(OrderStatusPending, OrderStatusCancelled, OrderStatusExpired),
+			paymentorder.And(paymentorder.StatusEQ(OrderStatusFailed), paymentorder.PaidAtIsNil()),
+		),
 	).SetStatus(OrderStatusPaid).SetPayAmount(paid).SetPaymentTradeNo(tradeNo).SetPaidAt(now).ClearFailedAt().ClearFailedReason().Save(ctx)
 	if err != nil {
 		return fmt.Errorf("update to PAID: %w", err)
@@ -237,7 +240,13 @@ func (s *PaymentService) alreadyProcessed(ctx context.Context, o *dbent.PaymentO
 	switch cur.Status {
 	case OrderStatusCompleted, OrderStatusRefunded:
 		return nil
-	case OrderStatusFailed, OrderStatusPaid, OrderStatusRecharging:
+	case OrderStatusFailed:
+		// 仅对已记录 paid_at 的履约失败订单直接重试履约；未支付的 FAILED 订单应走 toPaid 补全支付字段。
+		if cur.PaidAt == nil {
+			return nil
+		}
+		return s.executeFulfillment(ctx, o.ID)
+	case OrderStatusPaid, OrderStatusRecharging:
 		return s.executeFulfillment(ctx, o.ID)
 	default:
 		return nil

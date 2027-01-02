@@ -220,6 +220,10 @@ func (s *PaymentService) checkPaidWithOptions(ctx context.Context, o *dbent.Paym
 	resp, err := prov.QueryOrder(ctx, queryRef)
 	finishProviderCall()
 	if err != nil {
+		if errors.Is(err, payment.ErrOrderNotFound) {
+			// 上游明确确认从未创建该订单（常见于弹窗模式未打开收银台），可直接放行取消/过期。
+			return ""
+		}
 		slog.Warn("query upstream failed", "orderID", o.ID, "error", err)
 		return checkPaidResultQueryFailed
 	}
@@ -241,29 +245,7 @@ func (s *PaymentService) checkPaidWithOptions(ctx context.Context, o *dbent.Paym
 			}
 			resp = retriedResp
 		}
-		notificationTradeNo := o.PaymentTradeNo
-		if upstreamTradeNo := strings.TrimSpace(resp.TradeNo); paymentOrderShouldPersistUpstreamTradeNo(queryRef, upstreamTradeNo, notificationTradeNo) {
-			if _, updateErr := s.entClient.PaymentOrder.Update().
-				Where(paymentorder.IDEQ(o.ID)).
-				SetPaymentTradeNo(upstreamTradeNo).
-				Save(ctx); updateErr != nil {
-				slog.Error("persist upstream trade no during checkPaid failed", "orderID", o.ID, "tradeNo", upstreamTradeNo, "error", updateErr)
-			} else {
-				o.PaymentTradeNo = upstreamTradeNo
-			}
-			notificationTradeNo = upstreamTradeNo
-		}
-		if err := s.HandlePaymentNotification(ctx, &payment.PaymentNotification{TradeNo: notificationTradeNo, OrderID: o.OutTradeNo, Amount: resp.Amount, Status: payment.ProviderStatusSuccess, Metadata: resp.Metadata}, prov.ProviderKey()); err != nil {
-			slog.Error("fulfillment failed during checkPaid", "orderID", o.ID, "error", err)
-			// Upstream confirmed payment so callers must not cancel or expire the order,
-			// while reconciliation must not count an unfulfilled order as recovered.
-			return checkPaidResultPaidUnfulfilled
-		}
-		// Unsupported legacy types acknowledge the provider but are marked FAILED.
-		if !isSupportedPaymentOrderType(o.OrderType) {
-			return checkPaidResultPaidUnfulfilled
-		}
-		return checkPaidResultAlreadyPaid
+		return s.handlePaidQueryOrderResponse(ctx, o, prov, queryRef, resp)
 	}
 	switch resp.Status {
 	case payment.ProviderStatusFailed, payment.ProviderStatusRefunded:
@@ -281,11 +263,50 @@ func (s *PaymentService) checkPaidWithOptions(ctx context.Context, o *dbent.Paym
 		closeErr := cp.CancelPayment(ctx, queryRef)
 		finishProviderCall()
 		if closeErr != nil {
-			slog.WarnContext(ctx, "payment close unconfirmed", "event", "payment_close_unconfirmed", "orderID", o.ID, "provider", prov.ProviderKey())
+			slog.WarnContext(ctx, "payment close unconfirmed", "event", "payment_close_unconfirmed", "orderID", o.ID, "provider", prov.ProviderKey(), "error", closeErr)
+			// 关单失败时二次核对上游状态：若用户恰在关单瞬间完成支付，立即走履约返回 already_paid；
+			// 若上游确认订单不存在或已关闭，允许本地继续完成取消。
+			recheck, qErr := prov.QueryOrder(ctx, queryRef)
+			if errors.Is(qErr, payment.ErrOrderNotFound) {
+				return ""
+			}
+			if qErr == nil && recheck != nil {
+				switch recheck.Status {
+				case payment.ProviderStatusPaid:
+					if isValidProviderAmount(recheck.Amount) {
+						return s.handlePaidQueryOrderResponse(ctx, o, prov, queryRef, recheck)
+					}
+				case payment.ProviderStatusFailed, payment.ProviderStatusRefunded:
+					return ""
+				}
+			}
 			return checkPaidResultQueryFailed
 		}
 	}
 	return ""
+}
+
+func (s *PaymentService) handlePaidQueryOrderResponse(ctx context.Context, o *dbent.PaymentOrder, prov payment.Provider, queryRef string, resp *payment.QueryOrderResponse) string {
+	notificationTradeNo := o.PaymentTradeNo
+	if upstreamTradeNo := strings.TrimSpace(resp.TradeNo); paymentOrderShouldPersistUpstreamTradeNo(queryRef, upstreamTradeNo, notificationTradeNo) {
+		if _, updateErr := s.entClient.PaymentOrder.Update().
+			Where(paymentorder.IDEQ(o.ID)).
+			SetPaymentTradeNo(upstreamTradeNo).
+			Save(ctx); updateErr != nil {
+			slog.Error("persist upstream trade no during checkPaid failed", "orderID", o.ID, "tradeNo", upstreamTradeNo, "error", updateErr)
+		} else {
+			o.PaymentTradeNo = upstreamTradeNo
+		}
+		notificationTradeNo = upstreamTradeNo
+	}
+	if err := s.HandlePaymentNotification(ctx, &payment.PaymentNotification{TradeNo: notificationTradeNo, OrderID: o.OutTradeNo, Amount: resp.Amount, Status: payment.ProviderStatusSuccess, Metadata: resp.Metadata}, prov.ProviderKey()); err != nil {
+		slog.Error("fulfillment failed during checkPaid", "orderID", o.ID, "error", err)
+		return checkPaidResultPaidUnfulfilled
+	}
+	if !isSupportedPaymentOrderType(o.OrderType) {
+		return checkPaidResultPaidUnfulfilled
+	}
+	return checkPaidResultAlreadyPaid
 }
 
 func requeryPaidOrderOnce(ctx context.Context, prov payment.Provider, queryRef string) (*payment.QueryOrderResponse, bool) {

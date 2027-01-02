@@ -2,10 +2,11 @@
 // web-ready transparent square logos and a multi-resolution favicon.ico.
 //
 // Configurable flags:
-//   -light-src: source PNG for light theme (default: ../vsvelogo/浅色（正常使用的logo）.png)
-//   -dark-src:  source PNG for dark theme  (default: ../vsvelogo/深色模式使用的logo.png)
-//   -out-dir:   frontend public directory  (default: frontend/public)
-//   -threshold: white background flood-fill threshold 0-255 (default: 250)
+//
+//	-light-src: source PNG for light theme (default: ../vsvelogo/浅色（正常使用的logo）.png)
+//	-dark-src:  source PNG for dark theme  (default: ../vsvelogo/深色模式使用的logo.png)
+//	-out-dir:   frontend public directory  (default: frontend/public)
+//	-threshold: white background flood-fill threshold 0-255 (default: 250)
 package main
 
 import (

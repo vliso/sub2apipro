@@ -381,7 +381,11 @@ func install(c *gin.Context) {
 	// Schedule service restart in background after sending response
 	// This ensures the client receives the success response before the service restarts
 	go func() {
-		time.Sleep(500 * time.Millisecond)
+		if sysutil.HasSupervisorReload() {
+			time.Sleep(100 * time.Millisecond)
+		} else {
+			time.Sleep(500 * time.Millisecond)
+		}
 		sysutil.RestartServiceAsync()
 	}()
 

@@ -52,7 +52,7 @@ type PluginManager struct {
 	// 通过 SetAccountDirectory 在启动装配阶段注入，为 nil 时插件拿不到该能力。
 	accountDirectory PluginAccountDirectory
 
-	operationMu        sync.Mutex
+	operationMu        sync.RWMutex
 	mu                 sync.Mutex
 	runtimes           map[int64]*pluginRuntime
 	localInstallations map[int64]*PluginInstallation
@@ -619,8 +619,11 @@ func (m *PluginManager) Enable(ctx context.Context, id int64, acceptUntested boo
 		return nil, errors.Join(err, stateErr)
 	}
 	m.mu.Lock()
-	m.publishRuntimeLocked(installation, runtime)
+	oldRuntime := m.publishRuntimeLocked(installation, runtime)
 	m.mu.Unlock()
+	if oldRuntime != nil {
+		oldRuntime.kill()
+	}
 	result, err := m.repo.GetByID(ctx, id)
 	if err != nil {
 		return nil, err
@@ -634,19 +637,18 @@ func (m *PluginManager) Enable(ctx context.Context, id int64, acceptUntested boo
 func (m *PluginManager) Disable(ctx context.Context, id int64) (*PluginInstallation, error) {
 	m.operationMu.Lock()
 	defer m.operationMu.Unlock()
-	m.mu.Lock()
+	// 写操作已由 operationMu 串行化，数据库 I/O 不持有 m.mu，避免阻塞读路径与心跳状态。
 	installation, err := m.repo.GetByID(ctx, id)
 	if err != nil {
-		m.mu.Unlock()
 		return nil, err
 	}
 	for index := range installation.Bindings {
 		installation.Bindings[index].Enabled = false
 	}
 	if err := m.repo.UpdateBindingsAndState(ctx, id, installation.Bindings, PluginStateDisabled, "", nil, "", installation.BinarySHA256); err != nil {
-		m.mu.Unlock()
 		return nil, err
 	}
+	m.mu.Lock()
 	runtime := m.removeRuntimeLocked(id)
 	m.mu.Unlock()
 	if runtime != nil {
@@ -658,20 +660,17 @@ func (m *PluginManager) Disable(ctx context.Context, id int64) (*PluginInstallat
 func (m *PluginManager) Delete(ctx context.Context, id int64) error {
 	m.operationMu.Lock()
 	defer m.operationMu.Unlock()
-	m.mu.Lock()
 	installation, err := m.repo.GetByID(ctx, id)
 	if err != nil {
-		m.mu.Unlock()
 		return err
 	}
 	if installation.State == PluginStateEnabled || hasEnabledOpenAIBinding(installation.Bindings) {
-		m.mu.Unlock()
 		return errors.New("请先停用插件，再执行卸载")
 	}
 	if err := m.repo.Delete(ctx, id, installation.BinarySHA256); err != nil {
-		m.mu.Unlock()
 		return err
 	}
+	m.mu.Lock()
 	runtime := m.removeRuntimeLocked(id)
 	local := m.localInstallations[id]
 	delete(m.localInstallations, id)
@@ -902,15 +901,28 @@ func (m *PluginManager) ResolveUIAssetToken(token string) (int64, error) {
 }
 
 func (m *PluginManager) ReadUIAsset(ctx context.Context, id int64, relative string) ([]byte, string, error) {
-	m.operationMu.Lock()
-	defer m.operationMu.Unlock()
-	installation, err := m.repo.GetByID(ctx, id)
-	if err != nil {
-		return nil, "", err
-	}
-	installation, err = m.ensureLocalInstallation(ctx, installation)
-	if err != nil {
-		return nil, "", err
+	// 仅在首次按需解压本地包时升级写锁，常规静态资源读取使用读锁避免并发刷 UI 阻塞插件管理写操作。
+	m.operationMu.RLock()
+	m.mu.Lock()
+	cached := m.localInstallations[id]
+	m.mu.Unlock()
+	var installation *PluginInstallation
+	var err error
+	if cached != nil && cached.InstallPath != "" {
+		installation = cached
+		defer m.operationMu.RUnlock()
+	} else {
+		m.operationMu.RUnlock()
+		m.operationMu.Lock()
+		defer m.operationMu.Unlock()
+		installation, err = m.repo.GetByID(ctx, id)
+		if err != nil {
+			return nil, "", err
+		}
+		installation, err = m.ensureLocalInstallation(ctx, installation)
+		if err != nil {
+			return nil, "", err
+		}
 	}
 	path := strings.TrimPrefix(strings.ReplaceAll(relative, "\\", "/"), "/")
 	if path == "" || path == "index.html" {
@@ -945,11 +957,12 @@ func (m *PluginManager) ReadUIAsset(ctx context.Context, id int64, relative stri
 }
 
 func (m *PluginManager) RoundTripOpenAIOAuth(ctx context.Context, request *http.Request, proxyURL string, account *Account) (*http.Response, bool, error) {
-	if !m.ShouldRouteOpenAIOAuth(account) {
+	if m == nil || account == nil || account.Platform != PlatformOpenAI || account.Type != AccountTypeOAuth {
 		return nil, false, nil
 	}
+	// 单次加载 route 快照，消除先查 ShouldRouteOpenAIOAuth 再二次 Load 的 TOCTOU。
 	route := m.route.Load()
-	if route == nil {
+	if !shouldRouteOpenAIOAuthWithRoute(route, account) {
 		return nil, false, nil
 	}
 	if route.runtime == nil {
@@ -984,7 +997,10 @@ func (m *PluginManager) ShouldRouteOpenAIOAuth(account *Account) bool {
 	if m == nil || account == nil || account.Platform != PlatformOpenAI || account.Type != AccountTypeOAuth {
 		return false
 	}
-	route := m.route.Load()
+	return shouldRouteOpenAIOAuthWithRoute(m.route.Load(), account)
+}
+
+func shouldRouteOpenAIOAuthWithRoute(route *pluginRoute, account *Account) bool {
 	return route != nil && route.rolloutPercent > 0 && int(stablePluginBucket(account.ID)) < route.rolloutPercent
 }
 
@@ -995,8 +1011,9 @@ func (m *PluginManager) markRuntimeUnavailable(failedRoute *pluginRoute, message
 		m.mu.Unlock()
 		return nil
 	}
+	var toKill *pluginRuntime
 	if failedRoute.runtime != nil {
-		failedRoute.runtime.kill()
+		toKill = failedRoute.runtime
 	}
 	delete(m.runtimes, failedRoute.pluginID)
 	m.route.Store(&pluginRoute{
@@ -1005,6 +1022,10 @@ func (m *PluginManager) markRuntimeUnavailable(failedRoute *pluginRoute, message
 		unavailable:    message,
 	})
 	m.mu.Unlock()
+	// 在释放 m.mu 后销毁进程，避免子进程退出阻塞锁。
+	if toKill != nil {
+		toKill.kill()
+	}
 	return nil
 }
 
@@ -1026,16 +1047,15 @@ func (m *PluginManager) prepareRuntime(ctx context.Context, installation *Plugin
 	return runtime, nil
 }
 
-func (m *PluginManager) publishRuntimeLocked(installation *PluginInstallation, runtime *pluginRuntime) {
-	if old := m.runtimes[installation.ID]; old != nil {
-		old.kill()
-	}
+func (m *PluginManager) publishRuntimeLocked(installation *PluginInstallation, runtime *pluginRuntime) *pluginRuntime {
+	old := m.runtimes[installation.ID]
 	m.runtimes[installation.ID] = runtime
 	m.route.Store(&pluginRoute{
 		pluginID:       installation.ID,
 		runtime:        runtime,
 		rolloutPercent: bindingRollout(installation.Bindings),
 	})
+	return old
 }
 
 func (m *PluginManager) newRuntime(ctx context.Context, installation *PluginInstallation) (*pluginRuntime, error) {

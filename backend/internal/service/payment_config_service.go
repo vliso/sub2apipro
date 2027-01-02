@@ -7,6 +7,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 
 	dbent "github.com/Wei-Shaw/sub2api/ent"
 	"github.com/Wei-Shaw/sub2api/ent/paymentproviderinstance"
@@ -222,9 +223,34 @@ type UpdatePlanRequest struct {
 // PaymentConfigService manages payment configuration and CRUD for
 // provider instances, channels, and subscription plans.
 type PaymentConfigService struct {
-	entClient     *dbent.Client
-	settingRepo   SettingRepository
-	encryptionKey []byte
+	entClient         *dbent.Client
+	settingRepo       SettingRepository
+	encryptionKey     []byte
+	callbackMu        sync.RWMutex
+	onProvidersUpdate func()
+}
+
+// SetOnProvidersUpdateCallback registers a callback invoked after provider
+// instances are created, updated, or deleted (used to refresh dynamic CSP frame-src origins).
+func (s *PaymentConfigService) SetOnProvidersUpdateCallback(cb func()) {
+	if s == nil {
+		return
+	}
+	s.callbackMu.Lock()
+	s.onProvidersUpdate = cb
+	s.callbackMu.Unlock()
+}
+
+func (s *PaymentConfigService) notifyProvidersUpdated() {
+	if s == nil {
+		return
+	}
+	s.callbackMu.RLock()
+	cb := s.onProvidersUpdate
+	s.callbackMu.RUnlock()
+	if cb != nil {
+		cb()
+	}
 }
 
 // NewPaymentConfigService creates a new PaymentConfigService.

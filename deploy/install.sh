@@ -626,32 +626,52 @@ download_and_extract() {
     TEMP_DIR=$(mktemp -d)
     trap "rm -rf $TEMP_DIR" EXIT
 
-    # Download archive
-    if ! curl -sL "$download_url" -o "$TEMP_DIR/$archive_name"; then
+    # Download archive (fail on HTTP 4xx/5xx instead of saving error pages)
+    if ! curl -fsSL "$download_url" -o "$TEMP_DIR/$archive_name"; then
         print_error "$(msg 'download_failed')"
         exit 1
     fi
 
-    # Download and verify checksum
+    # Download and strictly verify SHA-256 checksum (fail-closed, cross-platform Linux/macOS)
     print_info "$(msg 'verifying_checksum')"
-    if curl -sL "$checksum_url" -o "$TEMP_DIR/checksums.txt" 2>/dev/null; then
-        local expected_checksum=$(grep "$archive_name" "$TEMP_DIR/checksums.txt" | awk '{print $1}')
-        local actual_checksum=$(sha256sum "$TEMP_DIR/$archive_name" | awk '{print $1}')
-
-        if [ "$expected_checksum" != "$actual_checksum" ]; then
-            print_error "$(msg 'checksum_failed')"
-            print_error "Expected: $expected_checksum"
-            print_error "Actual: $actual_checksum"
-            exit 1
-        fi
-        print_success "$(msg 'checksum_verified')"
-    else
-        print_warning "$(msg 'checksum_not_found')"
+    if ! curl -fsSL "$checksum_url" -o "$TEMP_DIR/checksums.txt"; then
+        print_error "$(msg 'checksum_not_found')"
+        print_error "Refusing to install unverified binary."
+        exit 1
     fi
 
-    # Extract
+    local expected_checksum actual_checksum
+    expected_checksum=$(awk -v f="$archive_name" '$2 == f || $2 == ("*" f) { print $1; exit }' "$TEMP_DIR/checksums.txt")
+    if command -v sha256sum >/dev/null 2>&1; then
+        actual_checksum=$(sha256sum "$TEMP_DIR/$archive_name" | awk '{print $1}')
+    elif command -v shasum >/dev/null 2>&1; then
+        actual_checksum=$(shasum -a 256 "$TEMP_DIR/$archive_name" | awk '{print $1}')
+    else
+        print_error "No SHA-256 checksum utility found (sha256sum or shasum required)"
+        exit 1
+    fi
+
+    if [[ ! "$expected_checksum" =~ ^[a-fA-F0-9]{64}$ ]] || [[ "${expected_checksum,,}" != "${actual_checksum,,}" ]]; then
+        print_error "$(msg 'checksum_failed')"
+        print_error "Expected: ${expected_checksum:-<missing>}"
+        print_error "Actual: ${actual_checksum:-<empty>}"
+        exit 1
+    fi
+    print_success "$(msg 'checksum_verified')"
+
+    # Extract and verify binary exists before stopping any running service
     print_info "$(msg 'extracting')"
     tar -xzf "$TEMP_DIR/$archive_name" -C "$TEMP_DIR"
+    if [ ! -f "$TEMP_DIR/sub2apipro" ]; then
+        print_error "Extracted archive is missing sub2apipro binary"
+        exit 1
+    fi
+
+    # Stop running service only after download, SHA-256 verification, and extraction succeed
+    if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet sub2api 2>/dev/null; then
+        print_info "$(msg 'stopping_service')"
+        systemctl stop sub2api
+    fi
 
     # Create install directory
     mkdir -p "$INSTALL_DIR"
@@ -876,17 +896,11 @@ upgrade() {
     CURRENT_VERSION=$("$INSTALL_DIR/sub2api" --version 2>/dev/null | grep -oE 'v?[0-9]+\.[0-9]+\.[0-9]+' || echo "unknown")
     print_info "$(msg 'current_version'): $CURRENT_VERSION"
 
-    # Stop service
-    if systemctl is-active --quiet sub2api; then
-        print_info "$(msg 'stopping_service')"
-        systemctl stop sub2api
-    fi
-
-    # Backup current binary
+    # Backup current binary before download; service stays up until download & SHA-256 verify pass
     cp "$INSTALL_DIR/sub2api" "$INSTALL_DIR/sub2api.backup"
     print_info "$(msg 'backup_created'): $INSTALL_DIR/sub2api.backup"
 
-    # Download and install new version
+    # Download, verify checksum, stop service, and install new version
     get_latest_version
     download_and_extract
 
@@ -928,13 +942,7 @@ install_version() {
         exit 0
     fi
 
-    # Stop service if running
-    if systemctl is-active --quiet sub2api; then
-        print_info "$(msg 'stopping_service')"
-        systemctl stop sub2api
-    fi
-
-    # Backup current binary (for potential recovery)
+    # Backup current binary; service stays running until download & SHA-256 verification succeed
     if [ -f "$INSTALL_DIR/sub2api" ]; then
         local backup_name
         if [ "$current_version" != "unknown" ] && [ "$current_version" != "not_installed" ]; then
@@ -949,7 +957,7 @@ install_version() {
     # Set LATEST_VERSION to the target version for download_and_extract
     LATEST_VERSION="$target_version"
 
-    # Download and install
+    # Download, verify checksum, stop service, and install
     download_and_extract
 
     # Set permissions

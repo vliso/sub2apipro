@@ -627,11 +627,9 @@ func (s *APIKeyService) Create(ctx context.Context, userID int64, req CreateAPIK
 	}
 
 	atomicCreator, hasAtomicCreator := s.apiKeyRepo.(apiKeyAtomicCreator)
-	// The active-key count must be checked in the same transaction as Create
-	// when the production repository supports the atomic path. The hourly
-	// creation counter remains a separate cache operation by design.
-	enforceActivePreflight := !hasAtomicCreator || s.cfg == nil || s.cfg.APIKeyCreate.MaxActivePerUser <= 0
-	if err := s.checkAPIKeyCreateLimitsInternal(ctx, userID, enforceActivePreflight); err != nil {
+	// 先执行活跃数量快速前置检查，避免用户已达 MaxActivePerUser 时误消耗小时级创建配额；
+	// 真正的并发安全仍由下方 CreateWithActiveLimit 在事务内原子保证。
+	if err := s.checkAPIKeyCreateLimitsInternal(ctx, userID, true); err != nil {
 		return nil, err
 	}
 

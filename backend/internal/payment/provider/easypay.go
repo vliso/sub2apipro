@@ -66,10 +66,13 @@ func NewEasyPay(instanceID string, config map[string]string) (*EasyPay, error) {
 		return nil, fmt.Errorf("easypay refundSuccessCode must be 0 or 1")
 	}
 	cfg["apiBase"] = normalizeEasyPayAPIBase(cfg["apiBase"])
+	if err := validateEasyPayAPIBase(cfg["apiBase"]); err != nil {
+		return nil, err
+	}
 	return &EasyPay{
 		instanceID: instanceID,
 		config:     cfg,
-		httpClient: &http.Client{Timeout: easypayHTTPTimeout},
+		httpClient: newSafeEasyPayHTTPClient(),
 	}, nil
 }
 
@@ -380,6 +383,9 @@ func (e *EasyPay) queryOrder(ctx context.Context, outTradeNo string) (*easyPayQu
 		if msg == "" {
 			msg = summarizeEasyPayResponse(body)
 		}
+		if isEasyPayOrderNotFoundMessage(msg) {
+			return nil, fmt.Errorf("easypay query: %w (%s)", payment.ErrOrderNotFound, msg)
+		}
 		return nil, fmt.Errorf("easypay query failed: %s", msg)
 	}
 	// When the upstream echoes the order identity it must be this order; some
@@ -674,7 +680,7 @@ func (e *EasyPay) postRaw(ctx context.Context, endpoint string, params map[strin
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	client := e.httpClient
 	if client == nil {
-		client = &http.Client{Timeout: easypayHTTPTimeout}
+		client = newSafeEasyPayHTTPClient()
 	}
 	resp, err := client.Do(req)
 	if err != nil {

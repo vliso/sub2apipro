@@ -8,7 +8,8 @@
 
 ARG NODE_IMAGE=node:24-alpine
 ARG GOLANG_IMAGE=golang:1.27.5-alpine
-ARG ALPINE_IMAGE=alpine:3.20
+# Alpine 3.21 ships postgresql17 packages required by the All-in-One runtime stage.
+ARG ALPINE_IMAGE=alpine:3.21
 ARG GOPROXY=https://goproxy.cn,direct
 ARG GOSUMDB=sum.golang.google.cn
 

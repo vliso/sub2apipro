@@ -117,7 +117,10 @@ function mountView() {
   return mount(PluginsView, {
     global: {
       stubs: {
-        AppLayout: { template: '<div><slot /></div>' },
+        AppLayout: {
+          props: { hidePageHeader: Boolean },
+          template: '<div :data-hide-page-header="String(hidePageHeader)"><slot /></div>',
+        },
         BaseDialog: { template: '<div><slot /></div>' },
         Icon: true,
         TotpStepUpDialog: true,
@@ -153,6 +156,11 @@ describe('管理员插件页二次验证', () => {
 
     expect(stepUpRun).toHaveBeenCalledTimes(1)
     expect(enablePlugin).toHaveBeenCalledWith(7, 100, false)
+  })
+
+  it('只保留插件页自带的标题栏，避免路由标题重复渲染', () => {
+    const wrapper = mountView()
+    expect(wrapper.get('[data-hide-page-header]').attributes('data-hide-page-header')).toBe('true')
   })
 
   it.each([7, 8])('keeps the latest session when reopening configuration for plugin %s', async (id) => {

@@ -36,7 +36,6 @@ type Application struct {
 	Server        *http.Server
 	PromptAudit   *securityaudit.PromptService
 	PluginManager *service.PluginManager
-	SiteChanges   *service.SiteChangeService
 	Lifecycle     *AppLifecycle
 	Cleanup       func()
 }
@@ -69,7 +68,7 @@ func initializeApplication(buildInfo handler.BuildInfo) (*Application, error) {
 		provideCleanupFromLifecycle,
 
 		// Application struct
-		wire.Struct(new(Application), "Server", "PromptAudit", "PluginManager", "SiteChanges", "Lifecycle", "Cleanup"),
+		wire.Struct(new(Application), "Server", "PromptAudit", "PluginManager", "Lifecycle", "Cleanup"),
 	)
 	return nil, nil
 }
@@ -152,7 +151,6 @@ func provideCleanup(
 	openAIAutoReset *service.OpenAIQuotaAutoResetService,
 	promptAudit *securityaudit.PromptService,
 	pluginManager *service.PluginManager,
-	siteChanges *service.SiteChangeService,
 ) func() {
 	return provideAppLifecycle(
 		entClient,
@@ -207,7 +205,6 @@ func provideCleanup(
 		openAIAutoReset,
 		promptAudit,
 		pluginManager,
-		siteChanges,
 	).Cleanup
 }
 
@@ -264,7 +261,6 @@ func provideAppLifecycle(
 	openAIAutoReset *service.OpenAIQuotaAutoResetService,
 	promptAudit *securityaudit.PromptService,
 	pluginManager *service.PluginManager,
-	siteChanges *service.SiteChangeService,
 ) *AppLifecycle {
 	type cleanupStep struct {
 		name string
@@ -291,12 +287,6 @@ func provideAppLifecycle(
 	// Background schedulers & queue consumers that should stop as soon as a
 	// retiring worker begins draining (guarded by bgStopOnce so they never run twice).
 	backgroundSteps := []cleanupStep{
-		{"SiteChangeService", func() error {
-			if siteChanges != nil {
-				siteChanges.Stop()
-			}
-			return nil
-		}},
 		{"OpenAIQuotaAutoResetService", func() error {
 			if openAIAutoReset != nil {
 				openAIAutoReset.Stop()

@@ -249,12 +249,14 @@ func (a *Alipay) QueryOrder(ctx context.Context, tradeNo string) (*payment.Query
 	}
 
 	result, err := client.TradeQuery(ctx, alipay.TradeQuery{OutTradeNo: tradeNo})
+	// smartwalle/alipay/v3 对带签名的业务失败响应（如 ACQ.TRADE_NOT_EXIST）返回 err == nil，
+	// 必须同步检查 result.IsFailure() 避免误落入金额解析失败。
+	if err == nil && result != nil && result.IsFailure() {
+		err = result.Error
+	}
 	if err != nil {
 		if isTradeNotExist(err) {
-			return &payment.QueryOrderResponse{
-				TradeNo: tradeNo,
-				Status:  payment.ProviderStatusPending,
-			}, nil
+			return nil, fmt.Errorf("alipay TradeQuery: %w (%v)", payment.ErrOrderNotFound, err)
 		}
 		return nil, fmt.Errorf("alipay TradeQuery: %w", err)
 	}
@@ -361,6 +363,11 @@ func (a *Alipay) Refund(ctx context.Context, req payment.RefundRequest) (*paymen
 	if result == nil {
 		return nil, fmt.Errorf("alipay TradeRefund: empty response")
 	}
+	// 带签名的业务拒绝（如余额不足、参数无效）在 SDK 中返回 err == nil，需通过 IsFailure() 显式报错，
+	// 否则会误判为 ProviderStatusPending 并锁死退款单与用户余额。
+	if result.IsFailure() {
+		return nil, fmt.Errorf("alipay TradeRefund: %w", result.Error)
+	}
 
 	refundStatus := payment.ProviderStatusPending
 	if result.FundChange == alipayFundChangeYes {
@@ -437,10 +444,21 @@ func (a *Alipay) CancelPayment(ctx context.Context, tradeNo string) error {
 		return err
 	}
 
-	_, err = client.TradeClose(ctx, alipay.TradeClose{OutTradeNo: tradeNo})
+	rsp, err := client.TradeClose(ctx, alipay.TradeClose{OutTradeNo: tradeNo})
+	// SDK 对带签名的业务失败（含买家已付款时的 ACQ.TRADE_STATUS_ERROR）返回 err == nil，
+	// 必须显式检查 rsp.IsFailure() 防止把已付款订单误标为已关闭。
+	if err == nil && rsp != nil && rsp.IsFailure() {
+		err = rsp.Error
+	}
 	if err != nil {
 		if isTradeNotExist(err) {
 			return nil
+		}
+		// 若支付宝返回交易状态异常（常见于已关单），复查一次；仅当确认已关闭时视作关单成功。
+		if strings.Contains(err.Error(), "ACQ.TRADE_STATUS_ERROR") {
+			if qResp, qErr := a.QueryOrder(ctx, tradeNo); qErr == nil && qResp != nil && qResp.Status == payment.ProviderStatusFailed {
+				return nil
+			}
 		}
 		return fmt.Errorf("alipay TradeClose: %w", err)
 	}

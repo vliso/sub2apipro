@@ -289,31 +289,46 @@ func (h *AccountHandler) importData(ctx context.Context, req DataImportRequest) 
 			proxyKeyToID[key] = existingID
 			result.ProxyReused++
 			if normalizedStatus != "" {
-				if proxy, getErr := h.adminService.GetProxy(ctx, existingID); getErr == nil && proxy != nil && proxy.Status != normalizedStatus {
-					// 同步 status 时传入完整字段，避免零值覆盖已存在代理的有效期/fallback 配置。
-					var existingExpiresAt *time.Time
+				proxy, getErr := h.adminService.GetProxy(ctx, existingID)
+				if getErr != nil {
+					result.Errors = append(result.Errors, DataImportError{
+						Kind:     "proxy",
+						Name:     item.Name,
+						ProxyKey: key,
+						Message:  fmt.Sprintf("get existing proxy: %v", getErr),
+					})
+				} else if proxy != nil && proxy.Status != normalizedStatus {
+					// 同步 status 时保留既有代理的有效期、fallback 与告警天数，仅当导入数据显式提供时覆盖。
+					existingExpiresAt := proxy.ExpiresAt
 					if item.ExpiresAt != nil {
 						t := time.Unix(*item.ExpiresAt, 0).UTC()
 						existingExpiresAt = &t
 					}
-					existingFallbackMode := item.FallbackMode
+					existingFallbackMode := proxy.FallbackMode
+					if item.FallbackMode != "" {
+						existingFallbackMode = item.FallbackMode
+					}
 					if existingFallbackMode == "" {
 						existingFallbackMode = service.FallbackModeNone
 					}
-					var existingBackupProxyID *int64
+					existingBackupProxyID := proxy.BackupProxyID
 					if item.BackupProxyName != "" {
 						if bid, ok := proxyNameToID[item.BackupProxyName]; ok {
 							existingBackupProxyID = &bid
 						}
 					}
+					expiryWarnDays := proxy.ExpiryWarnDays
+					if item.ExpiryWarnDays > 0 {
+						expiryWarnDays = item.ExpiryWarnDays
+					}
 					if _, updateErr := h.adminService.UpdateProxy(ctx, existingID, &service.UpdateProxyInput{
 						Status:         normalizedStatus,
 						ExpiresAt:      existingExpiresAt,
-						ClearExpiresAt: existingExpiresAt == nil,
+						ClearExpiresAt: false,
 						FallbackMode:   existingFallbackMode,
 						BackupProxyID:  existingBackupProxyID,
-						ClearBackupID:  existingBackupProxyID == nil,
-						ExpiryWarnDays: &item.ExpiryWarnDays,
+						ClearBackupID:  false,
+						ExpiryWarnDays: &expiryWarnDays,
 						Name:           proxy.Name,
 						Protocol:       proxy.Protocol,
 						Host:           proxy.Host,

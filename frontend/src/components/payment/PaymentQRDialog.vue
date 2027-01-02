@@ -80,10 +80,10 @@ import { useAppStore } from '@/stores'
 import { paymentAPI } from '@/api/payment'
 import { isPaymentConfirmed } from './orderStatus'
 import { extractI18nErrorMessage } from '@/utils/apiError'
-import { getPaymentPopupFeatures, isBuiltInAlipayMethod, isBuiltInWxpayMethod } from '@/components/payment/providerConfig'
+import { isBuiltInAlipayMethod, isBuiltInWxpayMethod } from '@/components/payment/providerConfig'
+import { openExternalPaymentWindow } from './paymentFlow'
 import type { PaymentOrder } from '@/types/payment'
 import { currencySymbol } from '@/components/payment/currency'
-import { sanitizeUrl } from '@/utils/url'
 import QRCode from 'qrcode'
 import alipayIcon from '@/assets/icons/alipay.svg'
 import wxpayIcon from '@/assets/icons/wxpay.svg'
@@ -162,16 +162,16 @@ function getLogoForType(): string | null {
 
 function reopenPopup() {
   if (!props.payUrl) return
-  const safe = sanitizeUrl(props.payUrl, { allowRelative: true })
-  if (!safe) {
+  const sameOriginStripe = props.payUrl.trim().startsWith('/payment/stripe')
+  const result = openExternalPaymentWindow(props.payUrl, {
+    allowRelative: true,
+    allowOpener: sameOriginStripe,
+  })
+  if (!result.valid) {
     appStore.showError(t('payment.qr.invalidLink'))
-    return
+  } else if (!result.opened) {
+    appStore.showInfo?.(t('payment.qr.popupBlockedHint'))
   }
-  const sameOriginStripe = safe.startsWith('/payment/stripe')
-  const features = sameOriginStripe
-    ? getPaymentPopupFeatures()
-    : `${getPaymentPopupFeatures()},noopener,noreferrer`
-  window.open(safe, 'paymentPopup', features)
 }
 
 async function renderQR() {

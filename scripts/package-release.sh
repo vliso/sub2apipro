@@ -140,13 +140,23 @@ cp "${ROOT_DIR}/deploy/docker-compose.yml" \
    "${ROOT_DIR}/deploy/MANUAL_DEPLOY.md" \
    "${ROOT_DIR}/LICENSE" \
    "${docker_stage}/"
-# Pin new standard Compose installs to the packaged version. Existing .env files stay untouched.
+# Pin new standard Compose installs and compose default image tags to the packaged version.
+# Existing .env files stay untouched.
 awk -v version="${VERSION}" '
   /^IMAGE_TAG=/ { $0 = "IMAGE_TAG=" version }
   /^APPLE_CONTAINER_SUB2API_IMAGE=ghcr.io\/vliso\/sub2apipro:/ { sub(/:[^:]*$/, ":" version) }
   { print }
 ' \
   "${ROOT_DIR}/deploy/.env.example" > "${docker_stage}/.env.example"
+for compose_file in docker-compose.yml docker-compose.bt.yml docker-compose.local.yml docker-compose.standalone.yml; do
+  awk -v version="${VERSION}" '
+    /ghcr\.io\/vliso\/sub2apipro:/ {
+      gsub(/\$\{IMAGE_TAG:-[^}]+\}/, "${IMAGE_TAG:-" version "}")
+      gsub(/ghcr\.io\/vliso\/sub2apipro:[0-9]+\.[0-9]+\.[0-9]+([-.A-Za-z0-9]+)?/, "ghcr.io/vliso/sub2apipro:" version)
+    }
+    { print }
+  ' "${docker_stage}/${compose_file}" > "${docker_stage}/${compose_file}.tmp" && mv "${docker_stage}/${compose_file}.tmp" "${docker_stage}/${compose_file}"
+done
 cp -R "${ROOT_DIR}/deploy/baota/." "${docker_stage}/baota/"
 mkdir -p "${docker_stage}/docs/screenshots"
 cp -R "${ROOT_DIR}/docs/screenshots/baota" "${docker_stage}/docs/screenshots/"

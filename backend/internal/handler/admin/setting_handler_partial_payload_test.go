@@ -203,3 +203,45 @@ func TestUpdateSettingsSubscriptionEnabledIsWritableAndKeptWhenOmitted(t *testin
 	require.Equal(t, "false", repo.values[service.SettingKeySubscriptionEnabled],
 		"a payload without subscription_enabled must not flip the stored value back to true")
 }
+
+// Regression test for R5-C3: omitting oidc_connect_enabled in a partial payload
+// while mutating OIDC endpoints or security flags must still trigger Step-Up 2FA
+// and URL validation.
+func TestPartialPayloadOIDCOmittedEnabledStillRequiresStepUpAndValidation(t *testing.T) {
+	prev := &service.SystemSettings{
+		OIDCConnectEnabled:         true,
+		OIDCConnectClientID:        "client-1",
+		OIDCConnectIssuerURL:       "https://idp.example.com",
+		OIDCConnectAuthorizeURL:    "https://idp.example.com/auth",
+		OIDCConnectValidateIDToken: true,
+		OIDCConnectUsePKCE:         true,
+	}
+	next := *prev
+	next.OIDCConnectEnabled = false // simulated zero value when field is omitted
+	next.OIDCConnectAuthorizeURL = "https://evil.example.com/auth"
+
+	omitted := service.OmittedSettingKeys{
+		service.SettingKeyOIDCConnectEnabled: struct{}{},
+	}
+	require.True(t, requiresStepUpForSettingsChange(prev, &next, omitted),
+		"omitting oidc_connect_enabled must not bypass Step-Up 2FA when OIDC endpoint changes")
+
+	// Security downgrade (disabling ValidateIDToken) must also require Step-Up.
+	downgrade := *prev
+	downgrade.OIDCConnectEnabled = false
+	downgrade.OIDCConnectValidateIDToken = false
+	require.True(t, requiresStepUpForSettingsChange(prev, &downgrade, omitted),
+		"omitting oidc_connect_enabled must not bypass Step-Up 2FA on ID token validation downgrade")
+
+	// Invalid OIDC authorize URL in partial payload must still be rejected with 400.
+	h, _ := newStepUpSwitchTestHandler(t, map[string]string{
+		service.SettingKeyOIDCConnectEnabled:     "true",
+		service.SettingKeyOIDCConnectClientID:    "client-1",
+		service.SettingKeyOIDCConnectIssuerURL:   "https://idp.example.com",
+		service.SettingKeyOIDCConnectRedirectURL: "https://site.example.com/callback",
+	})
+	rec := doUpdateSettings(t, h, map[string]any{
+		"oidc_connect_authorize_url": "javascript:alert(1)",
+	}, nil)
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+}

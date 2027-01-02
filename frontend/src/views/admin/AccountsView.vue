@@ -220,6 +220,7 @@
           sticky-through="name"
           sticky-actions-column
           compact
+          fit-columns
           @reorder="handleAccountReorder"
           :server-side-sort="true"
           @sort="handleSort"
@@ -2080,10 +2081,10 @@ const allColumns = computed(() => {
     // 启用独立 ID 列时，与选择框和名称一起固定，横向查看用量也能对应日志。
     // ID 只保留必要的呼吸空间，避免独立 ID 列在紧凑表格中拉开名称与操作区。
     { key: 'id', label: t('admin.accounts.columns.id'), sortable: true, class: 'account-id-column' },
-    { key: 'name', label: t('admin.accounts.columns.name'), sortable: true },
-    { key: 'platform_type', label: t('admin.accounts.columns.platformType'), sortable: false },
-    { key: 'capacity', label: t('admin.accounts.columns.capacity'), sortable: false },
-    { key: 'status', label: t('admin.accounts.columns.status'), sortable: true },
+    { key: 'name', label: t('admin.accounts.columns.name'), sortable: true, class: 'account-name-column' },
+    { key: 'platform_type', label: t('admin.accounts.columns.platformType'), sortable: false, class: 'account-platform-column' },
+    { key: 'capacity', label: t('admin.accounts.columns.capacity'), sortable: false, class: 'account-capacity-column' },
+    { key: 'status', label: t('admin.accounts.columns.status'), sortable: true, class: 'account-status-column' },
     { key: 'schedulable', label: t('admin.accounts.columns.schedulable'), sortable: true },
     { key: 'today_stats', label: t('admin.accounts.columns.todayStats'), sortable: false }
   ]
@@ -2945,6 +2946,28 @@ onUnmounted(() => {
 /* ID 是日志定位辅助列，收紧两侧留白后仍保留多位数字与排序图标的可读空间。 */
 :deep(.table-wrapper.dt-compact :is(th, td)[data-column].account-id-column) {
   /* DataTable 的紧凑表格规则带有 data-column 属性，这里保持局部覆盖。 */
-  padding-inline: 0.5rem !important;
+  width: 4.5rem;
+  min-width: 4.5rem;
+  max-width: 4.5rem;
+  padding-inline: 0.35rem !important;
+}
+
+:deep(.table-wrapper.dt-fit-columns :is(th, td)[data-column].account-name-column) {
+  width: 16%;
+}
+
+:deep(.table-wrapper.dt-fit-columns :is(th, td)[data-column].account-platform-column) {
+  width: 12%;
+}
+
+:deep(.table-wrapper.dt-fit-columns :is(th, td)[data-column].account-capacity-column),
+:deep(.table-wrapper.dt-fit-columns :is(th, td)[data-column].account-status-column) {
+  width: 9%;
+}
+
+:deep(.table-wrapper.dt-fit-columns :is(th, td)[data-column].account-id-column) {
+  width: 4.5rem;
+  min-width: 4.5rem;
+  max-width: 4.5rem;
 }
 </style>

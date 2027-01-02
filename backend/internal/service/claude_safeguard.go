@@ -188,7 +188,7 @@ func DetectClaudeSafeguardError(statusCode int, payload []byte) (hit bool, categ
 		lowerCode == "safeguards" ||
 		lowerCode == "refusal" ||
 		lowerCode == "moderation_blocked" ||
-		lowerCode == "invalid_prompt" ||
+		(lowerCode == "invalid_prompt" && isClaudeInvalidPromptSafetyMessage(lowerMsg)) ||
 		strings.Contains(lowerCode, "safeguard") ||
 		strings.Contains(lowerCode, "content_policy") ||
 		strings.Contains(lowerCode, "policy_violation") ||
@@ -205,6 +205,32 @@ func DetectClaudeSafeguardError(statusCode int, payload []byte) (hit bool, categ
 		}
 	}
 	return false, "", ""
+}
+
+func isClaudeInvalidPromptSafetyMessage(lowerMsg string) bool {
+	if lowerMsg == "" {
+		return false
+	}
+	for _, marker := range []string{
+		"usage policy",
+		"acceptable use policy",
+		"content policy",
+		"safety policy",
+		"safety system",
+		"safeguard",
+		"flagged as potentially violating",
+		"violates our",
+		"violate our",
+		"prohibited content",
+		"harmful content",
+		"content filter",
+		"guardrail",
+	} {
+		if strings.Contains(lowerMsg, marker) {
+			return true
+		}
+	}
+	return false
 }
 
 func classifyClaudeSafeguardCodeOrCategory(token string) string {

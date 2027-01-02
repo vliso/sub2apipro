@@ -333,10 +333,26 @@ func (s *PaymentService) ExecuteRefund(ctx context.Context, p *RefundPlan) (*Ref
 		// Skip balance deduction on retry if previous attempt already deducted
 		// but failed to roll back (REFUND_ROLLBACK_FAILED in audit log).
 		if !s.hasAuditLog(ctx, p.OrderID, "REFUND_ROLLBACK_FAILED") {
-			deducted, err := s.deductAvailableBalance(ctx, p.Order.UserID, p.BalanceToDeduct)
+			expectedDeduct := p.BalanceToDeduct
+			deducted, err := s.deductAvailableBalance(ctx, p.Order.UserID, expectedDeduct)
 			if err != nil {
 				s.restoreStatus(ctx, p)
 				return nil, fmt.Errorf("deduction: %w", err)
+			}
+			// 非强制退款防 TOCTOU 双花：PrepareRefund 与 ExecuteRefund 之间若用户已消费余额，
+			// 实际扣减不足预期时必须立刻回滚已扣金额并中止网关退款，要求管理员改走 force 模式。
+			if !p.Force && deducted+1e-6 < expectedDeduct {
+				if deducted > 0 {
+					if rbErr := s.userRepo.UpdateBalance(ctx, p.Order.UserID, deducted); rbErr != nil {
+						slog.Error("[CRITICAL] refund insufficient balance rollback failed", "orderID", p.OrderID, "deducted", deducted, "error", rbErr)
+						s.writeAuditLog(ctx, p.OrderID, "REFUND_ROLLBACK_FAILED", "admin", map[string]any{"balanceDeducted": deducted, "rollbackError": rbErr.Error()})
+						_, _ = s.entClient.PaymentOrder.UpdateOneID(p.OrderID).SetStatus(OrderStatusRefundFailed).Save(ctx)
+						return nil, infraerrors.InternalServer("REFUND_FAILED", "insufficient balance and rollback failed")
+					}
+					s.invalidateRefundBalanceCache(ctx, p.Order.UserID)
+				}
+				s.restoreStatus(ctx, p)
+				return &RefundResult{Success: false, Warning: "user balance changed and is insufficient for deduction, use force", RequireForce: true}, nil
 			}
 			p.BalanceToDeduct = deducted
 			s.invalidateRefundBalanceCache(ctx, p.Order.UserID)
@@ -919,8 +935,10 @@ func (s *PaymentService) RollbackRefund(ctx context.Context, p *RefundPlan, gErr
 
 func (s *PaymentService) restoreStatus(ctx context.Context, p *RefundPlan) {
 	rs := OrderStatusCompleted
-	if p.Order.Status == OrderStatusRefundRequested {
-		rs = OrderStatusRefundRequested
+	switch p.Order.Status {
+	case OrderStatusRefundRequested, OrderStatusRefundFailed:
+		// 保留 REFUND_FAILED，避免上一次扣款回滚失败后的重试再次失败时把异常单误恢复为 COMPLETED。
+		rs = p.Order.Status
 	}
 	_, _ = s.entClient.PaymentOrder.UpdateOneID(p.OrderID).SetStatus(rs).Save(ctx)
 }

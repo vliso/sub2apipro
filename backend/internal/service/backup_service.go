@@ -991,11 +991,26 @@ func (s *BackupService) executeBackup(record *BackupRecord, objectStore BackupOb
 	record.Status = "completed"
 	record.Progress = ""
 	record.FinishedAt = time.Now().Format(time.RFC3339)
-	if err := s.saveRecordWithArchive(context.Background(), record, nil); err != nil {
-		logger.LegacyPrintf("service.backup", "[Backup] 保存备份记录失败: %v", err)
-		if record.Storage == "local" {
-			_ = s.deleteBackupObjects(context.Background(), record)
+	// 终态落库同样使用有界超时与重试，避免瞬时 DB 抖动把已完成备份永久留在 running 状态。
+	var saveErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		saveCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		saveErr = s.saveRecordWithArchive(saveCtx, record, nil)
+		cancel()
+		if saveErr == nil {
+			break
 		}
+		time.Sleep(time.Duration(attempt+1) * 200 * time.Millisecond)
+	}
+	if saveErr != nil {
+		logger.LegacyPrintf("service.backup", "[Backup] 保存备份终态记录失败: %v", saveErr)
+		// 清理已持久化的本地或对象存储归档，并将记录收敛为 failed 防止孤儿与永久 running。
+		cleanCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		_ = s.deleteBackupObjects(cleanCtx, record)
+		cancel()
+		record.Status = "failed"
+		record.ErrorMsg = "persist completed record failed: " + saveErr.Error()
+		_ = s.persistBackupState(record)
 	}
 }
 

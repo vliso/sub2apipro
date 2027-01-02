@@ -4,8 +4,15 @@ package payment
 
 import (
 	"context"
+	"errors"
 	"time"
 )
+
+// ErrOrderNotFound indicates the upstream gateway explicitly confirmed the
+// order does not exist on its side (e.g., popup/redirect checkout before the
+// buyer ever opened the cashier). Callers cancelling/expiring an order can
+// safely treat it as unpaid, while webhook confirmation still rejects it.
+var ErrOrderNotFound = errors.New("payment order not found at upstream")
 
 // PaymentType represents a supported payment method.
 type PaymentType = string

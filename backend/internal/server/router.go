@@ -8,6 +8,8 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/handler"
+
+	"github.com/Wei-Shaw/sub2api/internal/server/drain"
 	middleware2 "github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/server/routes"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -51,11 +53,33 @@ func SetupRouter(
 			// 获取失败时保留已有缓存，避免 frame-src 被意外清空
 			return
 		}
+		// 合并已启用易支付网关的 apiBase origin，使页内支付弹窗 iframe 受限于管理员配置来源而非放开 *。
+		if handlers != nil && handlers.Payment != nil && handlers.Payment.ConfigService() != nil {
+			payOrigins, payErr := handlers.Payment.ConfigService().ListEnabledProviderFrameOrigins(ctx)
+			if payErr != nil {
+				// 支付通道查询瞬时失败时保留已有缓存，避免误清空已放行的支付 iframe CSP 源。
+				log.Printf("Warning: Failed to refresh payment frame-src origins, keeping cached CSP origins: %v", payErr)
+				return
+			}
+			if len(payOrigins) > 0 {
+				seen := make(map[string]struct{}, len(origins)+len(payOrigins))
+				for _, o := range origins {
+					seen[o] = struct{}{}
+				}
+				for _, o := range payOrigins {
+					if _, exists := seen[o]; !exists {
+						seen[o] = struct{}{}
+						origins = append(origins, o)
+					}
+				}
+			}
+		}
 		cachedFrameOrigins.Store(&origins)
 	}
 	refreshFrameOrigins() // 启动时初始化
 
 	// 应用中间件
+	r.Use(drain.TrackWebSocketSessions())
 	r.Use(middleware2.RequestLogger())
 	// 将客户端 IP + UA 注入 request context，供 token 签发/会话绑定/审计日志统一读取。
 	// 解析模式按请求快照：兼容开关开启时信任原始转发头，关闭时使用 server.trusted_proxies。
@@ -90,6 +114,9 @@ func SetupRouter(
 		}
 		refreshFrameOrigins()
 	})
+	if handlers != nil && handlers.Payment != nil && handlers.Payment.ConfigService() != nil {
+		handlers.Payment.ConfigService().SetOnProvidersUpdateCallback(refreshFrameOrigins)
+	}
 
 	// 注册路由
 	registerRoutes(r, handlers, jwtAuth, optionalJWTAuth, adminAuth, apiKeyAuth, auditLog, stepUpAuth, apiKeyService, subscriptionService, opsService, settingService, compositeResolver, cfg, redisClient)

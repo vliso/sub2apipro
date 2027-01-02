@@ -605,7 +605,7 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 		usageLog.LongContextBillingApplied = cost.LongContextBillingApplied
 	}
 	// 与 calculateOpenAIRecordUsageCost 的优先级一致，按次搜索和音频均取基础倍率。
-	if result.WebSearchCalls > 0 {
+	if result.WebSearchCalls > 0 || result.SearchCount > 0 || result.AudioUsage != nil {
 		usageLog.RateMultiplier = baseMultiplier
 	} else if isVideoUsage && (cost == nil || cost.BillingMode != string(BillingModeToken)) {
 		usageLog.RateMultiplier = videoMultiplier

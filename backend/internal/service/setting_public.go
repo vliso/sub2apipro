@@ -1065,21 +1065,52 @@ func (s *SettingService) GetFrameSrcOrigins(ctx context.Context) ([]string, erro
 	return origins, nil
 }
 
-// extractOriginFromURL returns the scheme+host origin from rawURL.
-// Only http and https schemes are accepted.
+// extractOriginFromURL returns a strict CSP-safe scheme://host[:port] origin
+// from rawURL. Rejects embedded credentials, wildcards, whitespace, CSP
+// separators (;, ,), and invalid hostnames/ports so admin-configured URLs can
+// never inject or weaken Content-Security-Policy directives.
 func extractOriginFromURL(rawURL string) string {
 	rawURL = strings.TrimSpace(rawURL)
 	if rawURL == "" {
 		return ""
 	}
 	u, err := url.Parse(rawURL)
-	if err != nil || u.Host == "" {
+	if err != nil || u.Host == "" || u.User != nil {
 		return ""
 	}
-	if u.Scheme != "http" && u.Scheme != "https" {
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
 		return ""
 	}
-	return u.Scheme + "://" + u.Host
+	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
+	if host == "" || strings.ContainsAny(host, "*;, \t\r\n'\"<>\\") {
+		return ""
+	}
+	if net.ParseIP(host) == nil {
+		// 仅放行标准 DNS 主机名标签，禁止通配符或伪造 CSP 指令片段。
+		for _, label := range strings.Split(host, ".") {
+			if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+				return ""
+			}
+			for i := 0; i < len(label); i++ {
+				ch := label[i]
+				if !((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '-') {
+					return ""
+				}
+			}
+		}
+	}
+	if port := u.Port(); port != "" {
+		p, pErr := strconv.Atoi(port)
+		if pErr != nil || p < 1 || p > 65535 {
+			return ""
+		}
+		return scheme + "://" + net.JoinHostPort(host, port)
+	}
+	if net.ParseIP(host) != nil && strings.Contains(host, ":") {
+		return scheme + "://[" + host + "]"
+	}
+	return scheme + "://" + host
 }
 
 // parseCustomMenuItemURLs extracts URLs from a raw JSON array of custom menu items.

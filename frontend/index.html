@@ -3,7 +3,8 @@
   <head>
     <meta charset="UTF-8" />
     <title>VSVE</title>
-    <meta name="referrer" content="always" />
+    <!-- Restrict referrer header so full paths and query tokens (e.g. payment resume_token) never leak to third-party origins -->
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
     <link rel="icon" type="image/x-icon" href="/favicon.ico" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <script nonce="__CSP_NONCE_VALUE__">

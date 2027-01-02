@@ -1369,15 +1369,13 @@ func (s *RateLimitService) handle429(ctx context.Context, account *Account, head
 		return
 	}
 
-	// 解析Unix时间戳
-	ts, err := strconv.ParseInt(resetTimestamp, 10, 64)
-	if err != nil {
-		slog.Warn("rate_limit_reset_parse_failed", "reset_timestamp", resetTimestamp, "error", err)
+	// 解析并校验 Unix 时间戳（兼容 13 位毫秒级时间戳，拒绝过去或超长异常时间戳以防永久锁号）
+	resetAt, ok := parseAnthropicUnixResetTime(resetTimestamp, time.Now())
+	if !ok {
+		slog.Warn("rate_limit_reset_parse_failed", "reset_timestamp", resetTimestamp)
 		s.apply429FallbackRateLimit(ctx, account, "reset_parse_failed")
 		return
 	}
-
-	resetAt := time.Unix(ts, 0)
 
 	// 标记限流状态
 	s.notifyAccountSchedulingBlocked(account, resetAt, "429")
@@ -1775,6 +1773,32 @@ func (s *RateLimitService) persistAnthropicFableWindowLimit(ctx context.Context,
 //
 // Returns nil when the per-window headers are absent (caller should fall back to
 // the aggregated anthropic-ratelimit-unified-reset header).
+const maxAnthropicResetHorizon = 30 * 24 * time.Hour
+
+// parseAnthropicUnixResetTime parses an Anthropic rate-limit reset Unix timestamp
+// (accepting both 10-digit seconds and 13-digit milliseconds) and rejects past
+// or absurdly far-future values (> 30 days) so malformed upstream headers never
+// skip cooldown or lock an account for centuries.
+func parseAnthropicUnixResetTime(raw string, now time.Time) (time.Time, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return time.Time{}, false
+	}
+	ts, err := strconv.ParseInt(trimmed, 10, 64)
+	if err != nil || ts <= 0 {
+		return time.Time{}, false
+	}
+	// 13-digit Unix millisecond timestamps (e.g. 1767340800000) -> seconds.
+	if ts >= 1_000_000_000_000 {
+		ts /= 1000
+	}
+	t := time.Unix(ts, 0)
+	if !t.After(now) || t.Sub(now) > maxAnthropicResetHorizon {
+		return time.Time{}, false
+	}
+	return t, true
+}
+
 func calculateAnthropic429ResetTime(headers http.Header) *anthropic429Result {
 	reset5hStr := headers.Get("anthropic-ratelimit-unified-5h-reset")
 	reset7dStr := headers.Get("anthropic-ratelimit-unified-7d-reset")
@@ -1784,12 +1808,10 @@ func calculateAnthropic429ResetTime(headers http.Header) *anthropic429Result {
 	}
 
 	var reset5h, reset7d *time.Time
-	if ts, err := strconv.ParseInt(reset5hStr, 10, 64); err == nil {
-		t := time.Unix(ts, 0)
+	if t, ok := parseAnthropicWindowResetTime(reset5hStr); ok {
 		reset5h = &t
 	}
-	if ts, err := strconv.ParseInt(reset7dStr, 10, 64); err == nil {
-		t := time.Unix(ts, 0)
+	if t, ok := parseAnthropicWindowResetTime(reset7dStr); ok {
 		reset7d = &t
 	}
 
@@ -1825,6 +1847,26 @@ func calculateAnthropic429ResetTime(headers http.Header) *anthropic429Result {
 		return nil
 	}
 	return &anthropic429Result{resetAt: *chosen, fiveHourReset: reset5h}
+}
+
+// parseAnthropicWindowResetTime parses the per-window reset header used for
+// selecting the 5h/7d limit. Selection must retain a valid upstream timestamp
+// even when a fixture or delayed response is older than the current wall clock.
+// The actual account cooldown path still uses parseAnthropicUnixResetTime with
+// its future-horizon validation before persisting a rate-limit state.
+func parseAnthropicWindowResetTime(raw string) (time.Time, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return time.Time{}, false
+	}
+	ts, err := strconv.ParseInt(trimmed, 10, 64)
+	if err != nil || ts <= 0 {
+		return time.Time{}, false
+	}
+	if ts >= 1_000_000_000_000 {
+		ts /= 1000
+	}
+	return time.Unix(ts, 0), true
 }
 
 // isAnthropicWindowExceeded checks whether a given Anthropic rate-limit window

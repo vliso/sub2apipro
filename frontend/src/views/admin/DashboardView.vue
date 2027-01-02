@@ -108,7 +108,7 @@
                   {{ t('nav.users') }}
                 </div>
                 <div class="mt-0.5 truncate font-mono text-xs text-gray-500 dark:text-dark-400">
-                  {{ formatNumber(stats.total_users) }} · +{{ stats.today_new_users }}
+                  {{ formatNumber(stats.total_users) }} · +{{ stats.range_new_users ?? stats.today_new_users }}
                 </div>
               </div>
               <Icon
@@ -301,6 +301,13 @@ const granularityOptions = computed(() => [
   { value: 'hour', label: t('admin.dashboard.hour') }
 ])
 
+const selectedRangeLabel = computed(() => {
+  if (quickRange.value === '24h') return '24H'
+  if (quickRange.value === '7d') return t('admin.dashboard.last7Days')
+  if (quickRange.value === '30d') return t('admin.dashboard.last30Days')
+  return `${startDate.value} – ${endDate.value}`
+})
+
 const userTrendMetricOptions = computed(() => [
   { value: 'tokens', label: t('admin.dashboard.tokens') },
   { value: 'actual_cost', label: t('admin.dashboard.actualSpending') }
@@ -327,17 +334,17 @@ const coreMetricItems = computed<VsveMetricItem[]>(() => {
       tone: s.error_accounts > 0 ? 'danger' : 'default'
     },
     {
-      label: t('admin.dashboard.todayRequests'),
-      value: formatNumber(s.today_requests),
-      subtext: `${t('common.total')} ${formatNumber(s.total_requests)}`,
+      label: t('admin.dashboard.rangeRequests', { range: selectedRangeLabel.value }),
+      value: formatNumber(s.range_requests ?? s.today_requests),
+      subtext: `${t('admin.dashboard.totalRequests')}: ${formatNumber(s.total_requests)}`,
       tone: 'default'
     },
     {
       label: t('admin.dashboard.users'),
-      value: `+${formatNumber(s.today_new_users)}`,
+      value: `+${formatNumber(s.range_new_users ?? s.today_new_users)}`,
       subtext: `${t('common.total')} ${formatNumber(s.total_users)}`,
-      dot: s.today_new_users > 0 ? 'success' : 'neutral',
-      tone: s.today_new_users > 0 ? 'success' : 'default'
+      dot: (s.range_new_users ?? s.today_new_users) > 0 ? 'success' : 'neutral',
+      tone: (s.range_new_users ?? s.today_new_users) > 0 ? 'success' : 'default'
     }
   ]
 })
@@ -348,9 +355,9 @@ const tokenPerfMetricItems = computed<VsveMetricItem[]>(() => {
   const s = stats.value
   return [
     {
-      label: t('admin.dashboard.todayTokens'),
-      value: formatTokens(s.today_tokens),
-      subtext: `${formatSiteCost(s.today_actual_cost, 4)} / ${formatSiteCost(s.today_account_cost, 4)} / ${formatSiteCost(s.today_cost, 4)}`,
+      label: t('admin.dashboard.rangeTokens', { range: selectedRangeLabel.value }),
+      value: formatTokens(s.range_tokens ?? s.today_tokens),
+      subtext: `${formatSiteCost(s.range_actual_cost ?? s.today_actual_cost, 4)} / ${formatSiteCost(s.range_account_cost ?? s.today_account_cost, 4)} / ${formatSiteCost(s.range_cost ?? s.today_cost, 4)}`,
       tone: 'default'
     },
     {
@@ -367,8 +374,8 @@ const tokenPerfMetricItems = computed<VsveMetricItem[]>(() => {
     },
     {
       label: t('admin.dashboard.avgResponse'),
-      value: formatDuration(s.average_duration_ms),
-      subtext: `${s.active_users} ${t('admin.dashboard.activeUsers')}`,
+      value: formatDuration(s.range_average_duration_ms ?? s.average_duration_ms),
+      subtext: `${s.range_active_users ?? s.active_users} ${t('admin.dashboard.activeUsers')}`,
       tone: 'default'
     }
   ]
@@ -648,7 +655,9 @@ const loadDashboardStats = async () => {
 
 const loadChartData = async () => {
   await Promise.all([
-    loadDashboardSnapshot(false),
+    // The KPI strip is range-aware, so a range/granularity change must refresh
+    // the snapshot stats together with the trend and model data.
+    loadDashboardSnapshot(true),
     loadUsersTrend(),
     loadUserSpendingRanking()
   ])
