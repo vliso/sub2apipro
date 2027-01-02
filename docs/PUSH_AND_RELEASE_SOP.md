@@ -40,8 +40,8 @@
     ↓
 [Stage 5] 执行提交与推送
           ├── 模式 A：仅推送代码 (main)                ──▶ 触发 CI + Security Scan（不改版/不发镜像）
-          ├── 模式 B：同版本热更新 (main + 重打当前 Tag) ──▶ 触发 Release 覆盖刷新同版本镜像与 Release
-          └── 模式 C：正式发版 (升版本 + main + 新 Tag)  ──▶ 触发 Release 发布新版本多架构镜像 + 压缩包
+          ├── 模式 B：同版本热更新 (main + 手动重发当前 Tag) ──▶ 按需触发 Release 覆盖刷新同版本镜像与 Release
+          └── 模式 C：正式发版 (升版本 + main + 新 Tag)  ──▶ 触发 Release 发布新版本多架构镜像 + 二进制包 + ZIP 部署包
     ↓
 [Stage 6] 远端流水线盯盘与验收闭环
           └── 跟踪全部 Actions 绿灯 + 回报镜像摘要/Release 状态 + 宝塔升级与备份提醒
@@ -55,8 +55,8 @@
 | --- | --- | --- | --- |
 | **适用场景** | 跨设备同步代码、阶段性修复、文档更新、暂不发镜像 | 刚发版后的小修补，要求**不改版本号**但需让宝塔拉取最新镜像 | 正常迭代发布、包含新功能 / 新迁移 / 重要安全修复 |
 | **版本号文件** | 保持不变 | 保持不变（`VERSION` 与 `package.json` 一致） | 同步升级 `backend/cmd/server/VERSION` 与 `frontend/package.json` |
-| **Git 推送动作** | `git push origin main` | 先 `git push origin main`，再经明确授权重打附注标签 `git tag -fa vX.Y.Z -m "..."` 并 `git push origin vX.Y.Z --force` | 先 `git push origin main`，再打全新附注标签 `git tag -a vX.Y.Z -m "..."` 并 `git push origin vX.Y.Z` |
-| **触发的 Actions** | `CI` + `Security Scan` | `CI` + `Security Scan` + `Release`（自动启用 `REPLACE_TAG_RELEASE=true` 覆盖同 Tag Release 与 `latest` 镜像） | `CI` + `Security Scan` + `Release`（新建 Release、生成多架构 `vX.Y.Z` + `latest` 镜像及全套部署/源码压缩包） |
+| **Git 推送动作** | `git push origin main` | 先 `git push origin main`，确实需要重发时在 Actions 手动运行 `Release` 并填写现有 Tag | 先 `git push origin main`，再打全新附注标签 `git tag -a vX.Y.Z -m "..."` 并 `git push origin vX.Y.Z` |
+| **触发的 Actions** | `CI` + `Security Scan` | `main` 推送触发 `CI` + `Security Scan`，手动运行才触发 `Release` | `main` 推送触发 `CI` + `Security Scan`，新 Tag 触发 `Release`（多架构 `vX.Y.Z` + `latest` 镜像、二进制包和 ZIP 部署包；GitHub 自动附加源码快照） |
 | **文档要求** | 校准受影响的架构/模块说明，确保无过期误导 | 补齐反馈记录并清理旧说明，附注标签写明热更新内容 | 补齐 `docs/` 变更与验收记录并在 `docs/README.md` 建索引，附注标签写清结构化发版说明 |
 
 ---
@@ -218,16 +218,15 @@ python3 -m unittest discover -s .github/release-tools -p 'test_release_matrix.py
    - **模式 B（同版本热更新，需明确授权）**：
      ```bash
      git push origin main
-     git tag -fa vX.Y.Z -m "vX.Y.Z 热更新说明..."
-     git push origin vX.Y.Z --force
      ```
+      然后在 GitHub Actions 的 `Release` 工作流中手动运行，填写现有 `vX.Y.Z`，按需选择 `simple_release` 或 `dry_run`。日常修复不移动已有 Tag。
    - **模式 C（正式新版本发布）**：
      ```bash
      git push origin main
      git tag -a vX.Y.Z -m "vX.Y.Z 发版说明..."
      git push origin vX.Y.Z
      ```
-   - **强制要求**：模式 B / C 必须使用 `-a` **附注标签** 填写完整更新说明（`release.yml` 会直接提取附注正文生成 Release Notes），且**必须先推 `main` 再推 Tag**。
+   - **强制要求**：模式 C 必须使用 `-a` **附注标签** 填写完整更新说明（`release.yml` 会直接提取附注正文生成 Release Notes），且**必须先推 `main` 再推 Tag**。模式 B 使用手动工作流重发，不移动已有 Tag。
 
 ---
 

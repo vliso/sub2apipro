@@ -4,8 +4,9 @@ set -euo pipefail
 # =============================================================================
 # VSVE (sub2apipro) Release Packaging Script
 # =============================================================================
-# Builds and packages all deployment archives + clean source archives + SHA-256
-# checksums for local release or GitHub Actions publication.
+# Builds and packages deployment archives plus SHA-256 checksums for local
+# release or GitHub Actions publication. GitHub supplies source snapshots for
+# tagged releases, so this script does not create a second source archive.
 #
 # Usage:
 #   bash scripts/package-release.sh [--version VERSION] [--output DIR] [--only-bundles] [--skip-frontend]
@@ -121,7 +122,7 @@ if [[ "${ONLY_BUNDLES}" != true ]]; then
 fi
 
 # -----------------------------------------------------------------------------
-# 2. Package Docker & Baota Panel Deployment Bundle (.tar.gz & .zip)
+# 2. Package Docker & Baota Panel Deployment Bundle (ZIP only)
 # -----------------------------------------------------------------------------
 echo "==> Packaging Docker & Baota deployment bundle..."
 docker_stage="${STAGE_ROOT}/${PROJECT}_${VERSION}_docker_deploy"
@@ -152,65 +153,13 @@ cp -R "${ROOT_DIR}/docs/screenshots/baota" "${docker_stage}/docs/screenshots/"
 sed 's|[.][.]/docs/screenshots/|docs/screenshots/|g' "${ROOT_DIR}/deploy/MANUAL_DEPLOY.md" > "${docker_stage}/MANUAL_DEPLOY.md"
 chmod +x "${docker_stage}/docker-entrypoint.sh"
 
-COPYFILE_DISABLE=1 tar -czf "${OUTPUT_DIR}/${PROJECT}_${VERSION}_docker_deploy.tar.gz" -C "${STAGE_ROOT}" "${PROJECT}_${VERSION}_docker_deploy"
 (cd "${STAGE_ROOT}" && zip -qr "${OUTPUT_DIR}/${PROJECT}_${VERSION}_docker_deploy.zip" "${PROJECT}_${VERSION}_docker_deploy")
-echo "    -> ${PROJECT}_${VERSION}_docker_deploy.tar.gz / .zip"
+echo "    -> ${PROJECT}_${VERSION}_docker_deploy.zip"
 
 # -----------------------------------------------------------------------------
-# 3. Package Clean Source Code Archive (.tar.gz & .zip)
+# 3. Source archives are intentionally omitted. GitHub provides source snapshots
+#    for every tag, so publishing a second copy only duplicates release assets.
 # -----------------------------------------------------------------------------
-echo "==> Packaging clean source code archive..."
-src_dir_name="${PROJECT}-${VERSION}-src"
-src_stage="${STAGE_ROOT}/${src_dir_name}"
-mkdir -p "${src_stage}"
-
-rsync -a \
-  --exclude='/.git' \
-  --exclude='/output/' \
-  --exclude='/plugins/' \
-  --exclude='/issues/' \
-  --exclude='/.codegraph/' \
-  --exclude='/code-reviews/' \
-  --exclude='/*.zip' \
-  --exclude='/*.tgz' \
-  --exclude='/*.tar.gz' \
-  --exclude='__pycache__/' \
-  --exclude='.DS_Store' \
-  --exclude='node_modules/' \
-  --exclude='frontend/node_modules/' \
-  --exclude='frontend/dist/' \
-  --exclude='frontend/coverage/' \
-  --exclude='.vite/' \
-  --exclude='.gocache/' \
-  --exclude='backend/.gocache/' \
-  --exclude='backend/bin/' \
-  --exclude='backend/server' \
-  --exclude='backend/sub2api' \
-  --exclude='backend/sub2apipro' \
-  --exclude='backend/data/' \
-  --exclude='backend/config.yaml' \
-  --exclude='backend/.installed' \
-  --exclude='deploy/config.yaml' \
-  --exclude='backend/internal/web/dist/' \
-  --exclude='release/' \
-  --exclude='dist/' \
-  --exclude='release-input/' \
-  --exclude='.release-context/' \
-  --exclude='*.log' \
-  --exclude='.env' \
-  --exclude='.env.local' \
-  --exclude='.env.*.local' \
-  --exclude='deploy/.env' \
-  "${ROOT_DIR}/" "${src_stage}/"
-
-# Ensure backend/internal/web/dist/.keep exists so go:embed all:dist matches even before frontend build
-mkdir -p "${src_stage}/backend/internal/web/dist"
-touch "${src_stage}/backend/internal/web/dist/.keep"
-
-COPYFILE_DISABLE=1 tar -czf "${OUTPUT_DIR}/${PROJECT}_${VERSION}_source.tar.gz" -C "${STAGE_ROOT}" "${src_dir_name}"
-(cd "${STAGE_ROOT}" && zip -qr "${OUTPUT_DIR}/${PROJECT}_${VERSION}_source.zip" "${src_dir_name}")
-echo "    -> ${PROJECT}_${VERSION}_source.tar.gz / .zip"
-
 # -----------------------------------------------------------------------------
 # 4. Generate SHA-256 checksums.txt (when running standalone full packaging)
 # -----------------------------------------------------------------------------

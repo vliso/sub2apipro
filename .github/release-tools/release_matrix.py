@@ -115,7 +115,15 @@ def generate_config(args):
         if os.environ.get('GITHUB_EVENT_NAME') == 'push' and re.fullmatch(
                 r'\d+\.\d+\.\d+', os.environ.get('RELEASE_VERSION', '')):
             data['release']['make_latest'] = True
-        extra = [{'glob': 'release-input/sub2apipro_*.tar.gz'}, {'glob': 'release-input/sub2apipro_*.zip'}]
+        # Publish binary archives plus the single supported Docker deployment ZIP.
+        # GitHub already attaches source snapshots for the tag, so source archives
+        # and the redundant Docker tarball stay out of the release asset set.
+        extra = [
+            {'glob': 'release-input/sub2apipro_*_linux_*.tar.gz'},
+            {'glob': 'release-input/sub2apipro_*_darwin_*.tar.gz'},
+            {'glob': 'release-input/sub2apipro_*_windows_*.zip'},
+            {'glob': 'release-input/sub2apipro_*_docker_deploy.zip'},
+        ]
         if args.simple:
             data['checksum'] = {'disable': True}
         else:

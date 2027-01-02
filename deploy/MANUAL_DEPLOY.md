@@ -182,8 +182,8 @@ proxy_read_timeout 600s;
 ## 2. 方式二：标准多容器 Docker Compose 命令行部署
 
 ```bash
-# 1. 解压部署包
-tar -xzf sub2apipro_${VERSION}_docker_deploy.tar.gz
+# 1. 解压 ZIP 部署包
+unzip sub2apipro_${VERSION}_docker_deploy.zip
 cd sub2apipro_${VERSION}_docker_deploy
 cp .env.example .env && chmod 600 .env
 nano .env   # 核对 IMAGE_REPO 和 IMAGE_TAG，配置密码、JWT_SECRET 和 TOTP_ENCRYPTION_KEY
@@ -234,12 +234,12 @@ sudo systemctl enable --now sub2apipro
 
 ---
 
-## 4. 方式四：从源码手动编译与构建私有镜像
+## 4. 方式四：从仓库源码手动编译与构建私有镜像
 
 环境要求：**Go 1.27+**、**Node.js 20+**、**pnpm 9+**。
 
 ```bash
-tar -xzf sub2apipro_${VERSION}_source.tar.gz
+git clone --branch v${VERSION} --depth 1 https://github.com/vliso/sub2apipro.git sub2apipro-${VERSION}-src
 cd sub2apipro-${VERSION}-src
 
 VERSION=$(cat backend/cmd/server/VERSION)

@@ -87,6 +87,12 @@ class ReleaseMatrixTest(unittest.TestCase):
                     self.assertTrue(data['release']['skip_upload'])
                 else:
                     self.assertEqual(data['checksum']['extra_files'], data['release']['extra_files'])
+                    self.assertEqual(data['release']['extra_files'], [
+                        {'glob': 'release-input/sub2apipro_*_linux_*.tar.gz'},
+                        {'glob': 'release-input/sub2apipro_*_darwin_*.tar.gz'},
+                        {'glob': 'release-input/sub2apipro_*_windows_*.zip'},
+                        {'glob': 'release-input/sub2apipro_*_docker_deploy.zip'},
+                    ])
 
     def test_only_stable_tag_push_forces_latest_after_renumbering(self):
         for event, version, expected in [('push', '0.2.34', True), ('push', '0.2.34-rc.1', None),

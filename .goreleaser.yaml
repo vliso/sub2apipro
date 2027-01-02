@@ -194,8 +194,8 @@ release:
 
     ## 发布包说明
     - `sub2apipro_{{ .Version }}_<os>_<arch>.tar.gz / .zip`: 预编译单文件二进制部署包
-    - `sub2apipro_{{ .Version }}_docker_deploy.tar.gz / .zip`: Docker Compose 与宝塔面板编排部署包
-    - `sub2apipro_{{ .Version }}_source.tar.gz / .zip`: 纯净源代码压缩包
+    - `sub2apipro_{{ .Version }}_docker_deploy.zip`: Docker Compose 与宝塔面板编排部署包
+    - `Source code (zip/tar.gz)`: GitHub 按 Tag 自动生成的源码快照
     - `checksums.txt`: SHA-256 校验文件
 
     ## 文档
