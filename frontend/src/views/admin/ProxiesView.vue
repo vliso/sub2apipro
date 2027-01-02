@@ -90,6 +90,9 @@
       <template #table>
         <div ref="proxyTableRef" class="flex min-h-0 flex-1 flex-col overflow-hidden">
         <DataTable
+          sticky-through="name"
+          sticky-actions-column
+          compact
           :columns="[orderColumn, ...columns]"
           :row-draggable="canDrag"
           @reorder="reorder"
@@ -129,7 +132,7 @@
           </template>
 
           <template #cell-name="{ value }">
-            <span class="font-medium text-gray-900 dark:text-white">{{ value }}</span>
+            <span class="block whitespace-normal font-medium text-gray-900 [overflow-wrap:anywhere] md:max-w-40 dark:text-white">{{ value }}</span>
           </template>
 
           <template #cell-protocol="{ value }">
@@ -288,7 +291,7 @@
           </template>
 
           <template #cell-actions="{ row }">
-            <div class="flex items-center gap-1">
+            <div class="flex flex-wrap items-center gap-1 md:max-w-64 xl:max-w-none">
               <button
                 @click="handleTestConnection(row)"
                 :disabled="testingProxyIds.has(row.id)"

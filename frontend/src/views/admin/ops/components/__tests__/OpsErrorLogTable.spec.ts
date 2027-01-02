@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import OpsErrorLogTable from '../OpsErrorLogTable.vue'
+import DataTable from '@/components/common/DataTable.vue'
 import zhLocale from '@/i18n/locales/zh'
 import enLocale from '@/i18n/locales/en'
 import type { OpsErrorLog } from '@/api/admin/ops'
@@ -76,6 +77,17 @@ describe('OpsErrorLogTable user/api-key/account columns', () => {
 })
 
 describe('OpsErrorLogTable column order', () => {
+  it('pins just the leading identifier in both views and opens the selected error once', async () => {
+    const wrapper = mountTable({ id: 42, user_id: 2, user_email: 'alice@test.com' })
+    const table = wrapper.getComponent(DataTable)
+    expect(table.props()).toMatchObject({ stickyThrough: 'user', stickyActionsColumn: true, compact: true })
+    await wrapper.setProps({ summaryFirst: true })
+    expect(table.props('stickyThrough')).toBe('created_at')
+    await wrapper.get('button[title="admin.ops.errorLog.details"]').trigger('click')
+    expect(wrapper.emitted('openErrorDetail')).toEqual([[42]])
+    wrapper.unmount()
+  })
+
   it('puts time and response content first for ops without changing time sorting', async () => {
     const wrapper = mountTable({})
     await wrapper.setProps({ summaryFirst: true })

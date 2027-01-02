@@ -10,9 +10,9 @@
       </div>
 
       <!-- Plans Table -->
-      <DataTable :columns="planColumns" :data="plans" :loading="plansLoading">
+      <DataTable sticky-through="id" sticky-actions-column compact :columns="planColumns" :data="plans" :loading="plansLoading">
         <template #cell-name="{ value, row }">
-          <span class="text-sm font-medium" :class="getPlanNameClass(row.group_id)">{{ value }}</span>
+          <span class="block whitespace-normal text-sm font-medium [overflow-wrap:anywhere] md:max-w-48" :class="getPlanNameClass(row.group_id)">{{ value }}</span>
         </template>
         <template #cell-group_id="{ value }">
           <span v-if="isGroupMissing(value)" class="text-sm">
@@ -53,7 +53,7 @@
           </button>
         </template>
         <template #cell-actions="{ row }">
-          <div class="flex items-center gap-2">
+          <div class="flex flex-wrap items-center gap-1">
             <button @click="openPlanEdit(row)" class="flex flex-col items-center gap-0.5 rounded-lg p-1.5 text-gray-500 transition-colors hover:bg-blue-50 hover:text-blue-600 dark:hover:bg-blue-900/20 dark:hover:text-blue-400">
               <Icon name="edit" size="sm" />
               <span class="text-xs">{{ t('common.edit') }}</span>

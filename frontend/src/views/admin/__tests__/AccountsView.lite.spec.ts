@@ -197,6 +197,24 @@ describe('admin AccountsView lite account list', () => {
     vi.restoreAllMocks()
   })
 
+  it('shows the log ID, shadow account email and all actions alongside a long name', async () => {
+    const name = 'account-'.repeat(24)
+    const row = { ...listRow, id: 19, name, parent_email: 'parent@example.org', parent_chatgpt_account_id: 'p-12' }
+    listAccounts.mockResolvedValueOnce({ items: [row], total: 1, page: 1, page_size: 20, pages: 1 })
+    const wrapper = mountView()
+    await flushPromises()
+
+    const account = wrapper.get('[data-account-name]')
+    expect(account.text()).toContain(name)
+    expect(account.text()).toContain('#19')
+    expect(account.get('[title="parent@example.org · p-12"]').text()).toBe('parent@example.org')
+    expect(account.findAll('button').map(button => button.text())).toEqual(
+      expect.arrayContaining(['common.edit', 'common.delete', 'common.more'])
+    )
+    expect(getById).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
   it.each([
     {},
     { rate_limit_reset_at: '2099-01-01T00:00:00Z' },

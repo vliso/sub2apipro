@@ -23,9 +23,11 @@
               <div class="relative" ref="autoRefreshDropdownRef">
                 <button
                   ref="autoRefreshTriggerRef"
+                  type="button"
                   @click="toggleAutoRefreshDropdown"
                   class="btn btn-secondary px-2 md:px-3"
                   :title="t('admin.accounts.autoRefresh')"
+                  :aria-label="t('admin.accounts.autoRefresh')"
                   :aria-expanded="showAutoRefreshDropdown"
                 >
                   <Icon name="refresh" size="sm" :class="[autoRefreshEnabled ? 'animate-spin' : '']" />
@@ -74,14 +76,16 @@
               <div class="relative" ref="accountToolsDropdownRef">
                 <button
                   ref="accountToolsTriggerRef"
+                  type="button"
                   @click="toggleAccountToolsDropdown"
                   class="btn btn-secondary px-2 md:px-3"
                   :title="t('admin.accounts.moreActions')"
+                  :aria-label="t('admin.accounts.moreActions')"
                   :aria-expanded="showAccountToolsDropdown"
                 >
-                  <Icon name="more" size="sm" class="md:mr-1.5" />
+                  <Icon name="more" size="sm" />
                   <span class="hidden md:inline">{{ t('admin.accounts.moreActions') }}</span>
-                  <Icon name="chevronDown" size="xs" class="ml-1 hidden md:inline" />
+                  <Icon name="chevronDown" size="xs" class="hidden md:inline" />
                 </button>
                 <Teleport to="body">
                   <div
@@ -213,8 +217,9 @@
           :loading="loading && accounts.length === 0"
           row-key="id"
           :row-draggable="canDragSort"
-          :sticky-first-column="true"
-          :sticky-actions-column="true"
+          sticky-through="name"
+          sticky-actions-column
+          compact
           @reorder="handleAccountReorder"
           :server-side-sort="true"
           @sort="handleSort"
@@ -229,20 +234,27 @@
             <input
               type="checkbox"
               class="h-4 w-4 cursor-pointer rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+              :aria-label="t('admin.accounts.bulkActions.selectCurrentPage')"
               :checked="allVisibleSelected"
               @click.stop
               @change="toggleSelectAllVisible($event)"
             />
           </template>
           <template #cell-select="{ row }">
-            <input type="checkbox" :checked="isSelected(row.id)" @change="toggleSel(row.id)" class="rounded border-gray-300 text-primary-600 focus:ring-primary-500" />
+            <input
+              type="checkbox"
+              class="h-4 w-4 cursor-pointer rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+              :aria-label="`${row.name} #${row.id}`"
+              :checked="isSelected(row.id)"
+              @change="toggleSel(row.id)"
+            />
           </template>
           <template #cell-id="{ value }">
-            <span class="font-mono text-xs text-gray-500 dark:text-gray-400">#{{ value }}</span>
+            <span class="select-text font-mono text-xs tabular-nums text-gray-500 dark:text-gray-400">#{{ value }}</span>
           </template>
           <template #cell-name="{ row, value }">
-            <div class="flex flex-col">
-              <div class="flex items-center gap-1">
+            <div class="flex min-w-0 flex-col gap-0.5 whitespace-normal [overflow-wrap:anywhere] md:max-w-[clamp(9rem,16vw,13rem)]">
+              <div class="flex min-w-0 items-center gap-1">
                 <!-- 拖拽手柄随账号名称固定，横向滚动时仍能确认当前账号。 -->
                 <span
                   :class="[
@@ -269,20 +281,20 @@
                   v-if="accountHomepageUrl(row)"
                   :content="accountHomepageUrl(row)"
                   width-class="w-max max-w-sm break-all"
-                  class="-ml-1"
+                  class="-ml-1 min-w-0"
                 >
                   <template #trigger>
                     <a
                       :href="accountHomepageUrl(row)"
                       target="_blank"
                       rel="noopener noreferrer"
-                      class="border-b border-dotted border-gray-300 font-medium text-gray-900 dark:border-dark-600 dark:text-white"
+                      class="min-w-0 border-b border-dotted border-gray-300 font-medium text-gray-900 dark:border-dark-600 dark:text-white"
                     >
                       {{ value }}
                     </a>
                   </template>
                 </HelpTooltip>
-                <span v-else class="font-medium text-gray-900 dark:text-white">{{ value }}</span>
+                <span v-else class="min-w-0 font-medium text-gray-900 dark:text-white">{{ value }}</span>
                 <button
                   v-if="row.type === 'apikey' || (row.platform === 'antigravity' && row.type === 'upstream')"
                   type="button"
@@ -295,13 +307,22 @@
                   <Icon name="refresh" size="xs" :class="{ 'animate-spin': syncingUpstreamGroup.has(row.id) }" />
                 </button>
               </div>
-              <span
-                v-if="accountDisplayEmail(row)"
-                class="text-xs text-gray-500 dark:text-gray-400 truncate max-w-[200px]"
-                :title="accountDisplayEmail(row) + (row.parent_chatgpt_account_id ? ' · ' + row.parent_chatgpt_account_id : '')"
+              <!-- 日志使用真实账号 ID。未单独显示 ID 列时放在名称下，避免重复占列。 -->
+              <div
+                v-if="!isColumnVisible('id') || accountDisplayEmail(row)"
+                class="flex min-w-0 items-baseline gap-1.5 text-xs text-gray-500 dark:text-gray-400"
               >
-                {{ accountDisplayEmail(row) }}
-              </span>
+                <span
+                  v-if="!isColumnVisible('id')"
+                  class="shrink-0 select-text font-mono tabular-nums"
+                  :title="t('admin.accounts.columns.id')"
+                >#{{ row.id }}</span>
+                <span
+                  v-if="accountDisplayEmail(row)"
+                  class="min-w-0 max-w-[200px] truncate"
+                  :title="accountDisplayEmail(row) + (row.parent_chatgpt_account_id ? ' · ' + row.parent_chatgpt_account_id : '')"
+                >{{ accountDisplayEmail(row) }}</span>
+              </div>
             </div>
           </template>
           <template #cell-notes="{ value }">
@@ -2056,8 +2077,9 @@ function getAntigravityTierClass(row: any): string {
 const allColumns = computed(() => {
   const c = [
     { key: 'select', label: '', sortable: false },
-    { key: 'name', label: t('admin.accounts.columns.name'), sortable: true, class: 'min-w-[220px]' },
+    // 启用独立 ID 列时，与选择框和名称一起固定，横向查看用量也能对应日志。
     { key: 'id', label: t('admin.accounts.columns.id'), sortable: true },
+    { key: 'name', label: t('admin.accounts.columns.name'), sortable: true },
     { key: 'platform_type', label: t('admin.accounts.columns.platformType'), sortable: false },
     { key: 'capacity', label: t('admin.accounts.columns.capacity'), sortable: false },
     { key: 'status', label: t('admin.accounts.columns.status'), sortable: true },
@@ -2078,7 +2100,7 @@ const allColumns = computed(() => {
     { key: 'created_at', label: t('admin.accounts.columns.createdAt'), sortable: true },
     { key: 'expires_at', label: t('admin.accounts.columns.expiresAt'), sortable: true },
     { key: 'notes', label: t('admin.accounts.columns.notes'), sortable: false },
-    { key: 'actions', label: t('admin.accounts.columns.actions'), sortable: false, class: 'min-w-[180px]' }
+    { key: 'actions', label: t('admin.accounts.columns.actions'), sortable: false }
   )
   return c
 })

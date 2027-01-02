@@ -40,6 +40,9 @@
 
       <template #table>
         <DataTable
+          sticky-through="title"
+          sticky-actions-column
+          compact
           :columns="columns"
           :data="announcements"
           :loading="loading"
@@ -49,11 +52,11 @@
           @sort="handleSort"
         >
           <template #cell-title="{ value, row }">
-            <div class="min-w-0">
+            <div class="min-w-0 md:max-w-60">
               <div class="flex items-center gap-2">
-                <span class="truncate font-medium text-gray-900 dark:text-white">{{ value }}</span>
+                <span class="truncate font-medium text-gray-900 dark:text-white" :title="value">{{ value }}</span>
               </div>
-              <div class="mt-1 flex items-center gap-2 text-xs text-gray-500 dark:text-dark-400">
+              <div class="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-gray-500 dark:text-dark-400">
                 <span>#{{ row.id }}</span>
                 <span class="text-gray-300 dark:text-dark-700">·</span>
                 <span>{{ formatDateTime(row.created_at) }}</span>
@@ -113,7 +116,7 @@
           </template>
 
           <template #cell-actions="{ row }">
-            <div class="flex items-center space-x-1">
+            <div class="flex flex-wrap items-center gap-1">
               <button
                 @click="openPreview(row)"
                 class="flex flex-col items-center gap-0.5 rounded-lg p-1.5 text-gray-500 transition-colors hover:bg-blue-50 hover:text-blue-600 dark:hover:bg-blue-900/20 dark:hover:text-blue-400"

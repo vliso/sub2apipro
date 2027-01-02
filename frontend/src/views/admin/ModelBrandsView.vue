@@ -33,6 +33,7 @@
           :message="t(loadFailed ? 'admin.modelBrands.loadError' : 'admin.modelBrands.modelError')"
           :retrying="busy" @retry="refresh" />
         <DataTable v-else-if="active === 'list'" key="brands" row-key="id"
+          sticky-through="name" sticky-actions-column compact
           :columns="columns" :data="filtered" :loading="loading">
           <template #cell-name="{ row }">
             <div class="flex min-w-0 items-center gap-2.5">
@@ -68,9 +69,11 @@
           </template>
           <template #empty>{{ t('admin.modelBrands.none') }}</template>
         </DataTable>
-        <DataTable v-else key="models" row-key="id" :columns="modelColumns" :data="unknown" :loading="busy">
+        <DataTable v-else key="models" row-key="id"
+          sticky-through="id" sticky-actions-column compact
+          :columns="modelColumns" :data="unknown" :loading="busy">
           <template #cell-id="{ value }">
-            <span class="block max-w-xl whitespace-normal font-mono [overflow-wrap:anywhere]">{{ value }}</span>
+            <span class="block whitespace-normal font-mono [overflow-wrap:anywhere] md:max-w-xs xl:max-w-xl">{{ value }}</span>
           </template>
           <template #cell-actions="{ row }">
             <div class="flex flex-wrap gap-2">

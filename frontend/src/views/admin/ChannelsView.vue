@@ -53,6 +53,9 @@
 
       <template #table>
         <DataTable
+          sticky-through="name"
+          sticky-actions-column
+          compact
           :columns="[orderColumn, ...columns]"
           :row-draggable="canDrag"
           @reorder="reorder"
@@ -72,7 +75,7 @@
             >⠿</span>
           </template>
           <template #cell-name="{ value }">
-            <span class="font-medium text-gray-900 dark:text-white">{{ value }}</span>
+            <span class="block whitespace-normal font-medium text-gray-900 [overflow-wrap:anywhere] md:max-w-48 dark:text-white">{{ value }}</span>
           </template>
 
           <template #cell-description="{ value }">
@@ -111,7 +114,7 @@
           </template>
 
           <template #cell-actions="{ row }">
-            <div class="flex items-center gap-1">
+            <div class="flex flex-wrap items-center gap-1">
               <button
                 @click="openEditDialog(row)"
                 class="flex flex-col items-center gap-0.5 rounded-lg p-1.5 text-gray-500 transition-colors hover:bg-gray-100 hover:text-primary-600 dark:hover:bg-dark-700 dark:hover:text-primary-400"

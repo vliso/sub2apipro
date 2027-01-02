@@ -40,6 +40,9 @@
 
       <template #table>
         <DataTable
+          sticky-through="code"
+          sticky-actions-column
+          compact
           :columns="columns"
           :data="codes"
           :loading="loading"
@@ -49,12 +52,12 @@
           @sort="handleSort"
         >
           <template #cell-code="{ value }">
-            <div class="flex items-center space-x-2">
-              <code class="font-mono text-sm text-gray-900 dark:text-gray-100">{{ value }}</code>
+            <div class="flex items-center gap-2">
+              <code class="min-w-0 whitespace-normal font-mono text-sm text-gray-900 [overflow-wrap:anywhere] md:max-w-52 dark:text-gray-100">{{ value }}</code>
               <button
                 @click="copyToClipboard(value)"
                 :class="[
-                  'flex items-center transition-colors',
+                  'flex shrink-0 items-center justify-center transition-colors [@media(pointer:coarse)]:size-11',
                   copiedCode === value
                     ? 'text-green-500'
                     : 'text-gray-400 hover:text-gray-600 dark:hover:text-gray-300'
@@ -110,7 +113,7 @@
           </template>
 
           <template #cell-actions="{ row }">
-            <div class="flex items-center space-x-1">
+            <div class="flex flex-wrap items-center gap-1">
               <button
                 @click="copyRegisterLink(row)"
                 class="flex flex-col items-center gap-0.5 rounded-lg p-1.5 text-gray-500 transition-colors hover:bg-green-50 hover:text-green-600 dark:hover:bg-green-900/20 dark:hover:text-green-400"

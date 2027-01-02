@@ -45,15 +45,24 @@ vi.mock('vue-i18n', async () => {
 })
 
 const DataTableStub = {
-  props: ['columns', 'data', 'rowDraggable'],
+  props: {
+    columns: Array,
+    data: Array,
+    rowDraggable: Boolean,
+    stickyThrough: String,
+    stickyActionsColumn: Boolean,
+    compact: Boolean
+  },
   emits: ['sort', 'reorder'],
   template: `
-    <div data-test="data-table" :data-draggable="String(Boolean(rowDraggable))">
+    <div data-test="data-table" :data-draggable="String(rowDraggable)"
+         :data-sticky-through="stickyThrough" :data-sticky-actions="String(stickyActionsColumn)"
+         :data-compact="String(compact)">
       <div class="columns">
         <span v-for="column in columns" :key="column.key" :data-column="column.key" />
       </div>
       <div v-for="(row, index) in data" :key="row.id" :data-row-id="row.id">
-        <!-- 序号列已移除，拖拽手柄随名称列渲染。 -->
+        <slot v-if="columns.some(col => col.key === 'id')" name="cell-id" :row="row" :value="row.id" />
         <slot name="cell-name" :row="row" :value="row.name" :index="index" />
         <span data-test="row-name">{{ row.name }}</span>
       </div>
@@ -125,7 +134,7 @@ describe('admin AccountsView drag-and-drop sort_order', () => {
     })
   })
 
-  it('hides raw DB id and visible sequence column while retaining manual sort requests', async () => {
+  it('keeps the real account ID with the pinned name by default without adding a sequence column', async () => {
     const wrapper = mountView()
     await flushPromises()
 
@@ -137,8 +146,31 @@ describe('admin AccountsView drag-and-drop sort_order', () => {
     )
     expect(wrapper.find('[data-column="id"]').exists()).toBe(false)
     expect(wrapper.find('[data-column="sort_order"]').exists()).toBe(false)
-    expect(wrapper.get('[data-test="data-table"]').attributes('data-draggable')).toBe('true')
+    expect(wrapper.get('[data-test="data-table"]').attributes()).toMatchObject({
+      'data-draggable': 'true',
+      'data-sticky-through': 'name',
+      'data-sticky-actions': 'true',
+      'data-compact': 'true'
+    })
+    for (const { id } of sampleAccounts) {
+      expect(wrapper.get(`[data-row-id="${id}"]`).text().match(/#\d+/g)).toEqual([`#${id}`])
+    }
     expect(wrapper.findAll('[data-test="account-drag-handle"]')).toHaveLength(3)
+    wrapper.unmount()
+  })
+
+  it('keeps a previously enabled ID column pinned before the name without duplicate IDs', async () => {
+    localStorage.setItem('account-hidden-columns', JSON.stringify(['scheduler_score']))
+    localStorage.setItem('account-hidden-columns-version', 'account-id-and-scheduler-score-hidden-v2')
+    const wrapper = mountView()
+    await flushPromises()
+
+    const columns = wrapper.findAll('[data-column]').map(el => el.attributes('data-column'))
+    expect(columns.slice(0, 3)).toEqual(['select', 'id', 'name'])
+    for (const { id } of sampleAccounts) {
+      expect(wrapper.get(`[data-row-id="${id}"]`).text().match(/#\d+/g)).toEqual([`#${id}`])
+    }
+    wrapper.unmount()
   })
 
   it('optimistically reorders rows and persists sequential sort_order values', async () => {
@@ -155,6 +187,7 @@ describe('admin AccountsView drag-and-drop sort_order', () => {
     ])
     const names = wrapper.findAll('[data-test="row-name"]').map(el => el.text().trim())
     expect(names).toEqual(['openai-main', 'deepseek', 'claude-pro'])
+    expect(wrapper.findAll('[data-row-id]').map(row => row.text().match(/#\d+/)?.[0])).toEqual(['#9', '#2', '#5'])
     expect(showSuccess).toHaveBeenCalledWith('admin.accounts.dragSort.updated')
   })
 

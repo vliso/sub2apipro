@@ -1,6 +1,7 @@
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
 import { beforeEach, afterEach, it, expect, vi } from 'vitest'
 import { createI18n } from 'vue-i18n'
+import DataTable from '@/components/common/DataTable.vue'
 import ModelBrandsView from '../ModelBrandsView.vue'
 import { builtinBrands, type ModelBrand } from '@/utils/modelBrand'
 import { loadModelBrands, saveModelBrands, listChannelModelIds } from '@/api/admin/modelBrands'
@@ -47,6 +48,19 @@ async function submit() {
   await wrapper.get('form').trigger('submit')
   await flushPromises()
 }
+
+it('keeps the matching identifier and actions pinned when switching between brand and model lists', async () => {
+  await open()
+  const expectPinned = (key: string) => {
+    const table = wrapper.getComponent(DataTable)
+    expect(table.props()).toMatchObject({ stickyThrough: key, stickyActionsColumn: true, compact: true })
+    expect(table.props('columns')[0]?.key).toBe(key)
+  }
+  expectPinned('name')
+  await click('未识别模型')
+  expectPinned('id')
+  expect(wrapper.get('tbody tr').text()).toContain('example-99')
+})
 
 it('loads unknown IDs on demand and assigns an exact alias without mutating the builtin', async () => {
   await open()

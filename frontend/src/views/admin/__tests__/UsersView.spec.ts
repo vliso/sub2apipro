@@ -89,7 +89,7 @@ const DataTableStub = {
   props: ['columns', 'data', 'selectedKeys'],
   emits: ['sort', 'update:selectedKeys'],
   template: `
-    <div>
+    <div data-test="user-table">
       <div data-test="columns">{{ columns.map(col => col.key).join(',') }}</div>
       <div data-test="row-order">{{ data.map(row => row.email).join(',') }}</div>
       <div data-test="row-state">{{ data.map(row => [row.id, row.status, row.current_concurrency].join(':')).join(',') }}</div>
@@ -107,6 +107,7 @@ const DataTableStub = {
         <slot :name="'header-' + col.key" :column="col" />
       </template>
       <div v-for="row in data" :key="row.id">
+        <slot name="cell-email" :value="row.email" :row="row" />
         <slot name="cell-last_used_at" :value="row.last_used_at" :row="row" />
         <div :data-test="'actions-' + row.id"><slot name="cell-actions" :row="row" /></div>
       </div>
@@ -130,7 +131,8 @@ const BulkEditUserModalStub = {
   `
 }
 
-const mountBulkDeleteView = () => mount(UsersView, {
+const mountBulkDeleteView = (attachTo?: HTMLElement) => mount(UsersView, {
+  attachTo,
   global: {
     stubs: {
       AppLayout: { template: '<div><slot /></div>' },
@@ -207,6 +209,69 @@ describe('admin UsersView', () => {
 
   afterEach(() => {
     vi.useRealTimers()
+  })
+
+  it('keeps the complete user email and actions pinned beside selection and sorting', async () => {
+    const email = `${'long-user'.repeat(7)}@example.com`
+    listUsers.mockResolvedValueOnce({ items: [createAdminUser({ email })], total: 1, page: 1, page_size: 20, pages: 1 })
+    const wrapper = mountBulkDeleteView()
+    await flushPromises()
+    const table = wrapper.get('[data-test="user-table"]')
+    expect(table.attributes()).toMatchObject({
+      'sticky-through': 'email', 'sticky-actions-column': '', compact: '', selectable: ''
+    })
+    expect(table.get('[data-test="columns"]').text().split(',').slice(0, 2)).toEqual(['sort_order', 'email'])
+    expect(table.get(`[title="${email}"]`).text()).toBe(email)
+    expect(table.get('[data-test="actions-42"]').findAll('button')).toHaveLength(3)
+    wrapper.unmount()
+  })
+
+  it('keeps a short-viewport menu scrollable and returns keyboard focus on Escape', async () => {
+    vi.stubGlobal('innerHeight', 320)
+    vi.stubGlobal('innerWidth', 390)
+    const wrapper = mountBulkDeleteView(document.body)
+    try {
+      await flushPromises()
+      const trigger = wrapper.get<HTMLButtonElement>('.action-menu-trigger')
+      vi.spyOn(trigger.element, 'getBoundingClientRect').mockReturnValue(new DOMRect(320, 262, 44, 44))
+      await trigger.trigger('click')
+      await flushPromises()
+      const menu = wrapper.get<HTMLElement>('.action-menu-content')
+      expect(menu.element.style.bottom).not.toBe('')
+      expect(parseFloat(menu.element.style.maxHeight)).toBeLessThan(262)
+      expect(menu.findAll('button')).toHaveLength(7)
+      expect(document.activeElement).toBe(menu.get('button').element)
+      await menu.trigger('scroll')
+      expect(trigger.attributes('aria-expanded')).toBe('true')
+      await menu.get('button').trigger('keydown', { key: 'Escape' })
+      expect(wrapper.find('.action-menu-content').exists()).toBe(false)
+      expect(document.activeElement).toBe(trigger.element)
+      await trigger.trigger('click')
+      window.dispatchEvent(new Event('resize'))
+      await flushPromises()
+      expect(wrapper.find('.action-menu-content').exists()).toBe(false)
+    } finally {
+      wrapper.unmount()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it.each(['filterSettings', 'columnSettings'])('closes %s on Escape without changing the selection', async (setting) => {
+    const wrapper = mountBulkDeleteView(document.body)
+    try {
+      await flushPromises()
+      await wrapper.get('[data-test="select-42"]').trigger('click')
+      const trigger = wrapper.get(`[aria-label="admin.users.${setting}"]`)
+      await trigger.trigger('click')
+      expect(trigger.attributes('aria-expanded')).toBe('true')
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+      await flushPromises()
+      expect(trigger.attributes('aria-expanded')).toBe('false')
+      expect(document.activeElement).toBe(trigger.element)
+      expect(wrapper.get('[data-test="selected-keys"]').text()).toBe('42')
+    } finally {
+      wrapper.unmount()
+    }
   })
 
   it('cancels bulk deletion without deleting or clearing selected users', async () => {

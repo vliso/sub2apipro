@@ -57,6 +57,9 @@
 
       <template #table>
         <DataTable
+          sticky-through="code"
+          sticky-actions-column
+          compact
           :columns="columns"
           :data="codes"
           :loading="loading"
@@ -88,12 +91,12 @@
           </template>
 
           <template #cell-code="{ value }">
-            <div class="flex items-center space-x-2">
-              <code class="font-mono text-sm text-gray-900 dark:text-gray-100">{{ value }}</code>
+            <div class="flex items-center gap-2">
+              <code class="min-w-0 whitespace-normal font-mono text-sm text-gray-900 [overflow-wrap:anywhere] md:max-w-52 dark:text-gray-100">{{ value }}</code>
               <button
                 @click="copyToClipboard(value)"
                 :class="[
-                  'flex items-center transition-colors',
+                  'flex shrink-0 items-center justify-center transition-colors [@media(pointer:coarse)]:size-11',
                   copiedCode === value
                     ? 'text-green-500'
                     : 'text-gray-400 hover:text-gray-600 dark:hover:text-gray-300'
@@ -182,7 +185,7 @@
           </template>
 
           <template #cell-actions="{ row }">
-            <div class="flex items-center space-x-2">
+            <div class="flex flex-wrap items-center gap-1">
               <button
                 v-if="row.status === 'unused'"
                 @click="handleDelete(row)"

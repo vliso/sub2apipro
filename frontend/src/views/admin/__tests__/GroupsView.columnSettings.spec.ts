@@ -158,9 +158,13 @@ const DataTableStub = {
   props: ['columns', 'data'],
   emits: ['sort'],
   template: `
-    <div>
+    <div data-test="group-table">
       <div data-test="columns">{{ columns.map((col) => col.key).join(',') }}</div>
       <div data-test="rows">{{ data.map((row) => row.name).join(',') }}</div>
+      <template v-if="data.length">
+        <slot name="cell-name" :value="data[0].name" :row="data[0]" />
+        <div data-test="actions"><slot name="cell-actions" :row="data[0]" /></div>
+      </template>
       <div v-if="data.length" data-test="usage-cell">
         <slot name="cell-usage" :row="data[0]" />
       </div>
@@ -285,6 +289,25 @@ describe('admin GroupsView column settings', () => {
 
   afterEach(() => {
     localStorage.clear()
+  })
+
+  it('keeps the complete group name and all composite actions beside the reorder column', async () => {
+    const name = '测试分组-' + 'LongProviderName'.repeat(8)
+    listGroups.mockResolvedValueOnce({
+      items: [createGroup({ name, platform: 'composite' })], total: 1, page: 1, page_size: 20, pages: 1,
+    })
+    const wrapper = await mountView()
+    const table = wrapper.get('[data-test="group-table"]')
+    expect(table.attributes()).toMatchObject({
+      'sticky-through': 'name', 'sticky-actions-column': '', compact: '',
+    })
+    expect(columnKeys(wrapper).slice(0, 2)).toEqual(['sort_order', 'name'])
+    expect(table.get(`[title="${name}"]`).text()).toBe(name)
+    expect(table.get('[data-test="actions"]').findAll('button').map(item => item.get('span.text-xs').text())).toEqual([
+      'common.edit', 'admin.groups.duplicate', 'admin.groups.compositeRoutes.action',
+      'admin.groups.rateMultipliers', 'admin.groups.rpmOverrides', 'common.delete',
+    ])
+    wrapper.unmount()
   })
 
   it('hides the id column by default while keeping other group columns visible', async () => {

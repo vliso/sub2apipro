@@ -3,11 +3,11 @@
     <TablePageLayout>
       <!-- Single Row: Search, Filters, and Actions -->
       <template #filters>
-        <div class="flex flex-wrap items-center gap-3">
-          <!-- Left: Search + Active Filters -->
-          <div class="flex min-w-0 basis-full flex-wrap items-center gap-3 md:basis-auto md:flex-1">
+        <div class="flex min-w-0 flex-wrap items-center gap-2">
+          <!-- 让动态筛选项按实际可用空间换行，窄屏搜索独占一行。 -->
+          <div class="grid w-full grid-cols-2 gap-2 sm:contents">
             <!-- Search Box -->
-            <div class="relative w-full md:w-64">
+            <div class="relative col-span-2 sm:w-52">
               <Icon
                 name="search"
                 size="md"
@@ -17,13 +17,14 @@
                 v-model="searchQuery"
                 type="text"
                 :placeholder="t('admin.users.searchUsers')"
+                :aria-label="t('admin.users.searchUsers')"
                 class="input pl-10"
                 @input="handleSearch"
               />
             </div>
 
             <!-- Role Filter (visible when enabled) -->
-            <div v-if="visibleFilters.has('role')" class="w-full sm:w-32">
+            <div v-if="visibleFilters.has('role')" class="min-w-0 sm:w-32">
               <Select
                 v-model="filters.role"
                 :options="[
@@ -36,7 +37,7 @@
             </div>
 
             <!-- Status Filter (visible when enabled) -->
-            <div v-if="visibleFilters.has('status')" class="w-full sm:w-32">
+            <div v-if="visibleFilters.has('status')" class="min-w-0 sm:w-32">
               <Select
                 v-model="filters.status"
                 :options="[
@@ -49,7 +50,7 @@
             </div>
 
             <!-- Group Filter (visible when enabled) -->
-            <div v-if="visibleFilters.has('group')" class="w-full sm:w-44">
+            <div v-if="visibleFilters.has('group')" class="min-w-0 sm:w-44">
               <Select
                 v-model="filters.group"
                 :options="groupFilterOptions"
@@ -62,7 +63,7 @@
             </div>
 
             <!-- API Key Group Filter (visible when enabled) -->
-            <div v-if="visibleFilters.has('apiKeyGroup')" class="w-full sm:w-44">
+            <div v-if="visibleFilters.has('apiKeyGroup')" class="min-w-0 sm:w-44">
               <Select
                 v-model="filters.apiKeyGroup"
                 :options="apiKeyGroupFilterOptions"
@@ -76,7 +77,7 @@
             <template v-for="(value, attrId) in activeAttributeFilters" :key="attrId">
               <div
                 v-if="visibleFilters.has(`attr_${attrId}`)"
-                class="relative w-full sm:w-36"
+                class="relative min-w-0 sm:w-36"
               >
                 <!-- Text/Email/URL/Textarea/Date type: styled input -->
                 <input
@@ -124,15 +125,16 @@
           </div>
 
           <!-- Right: Actions and Settings -->
-          <div class="flex w-full flex-wrap items-center justify-start gap-2 md:w-auto md:justify-end">
+          <div class="flex w-full flex-wrap items-center gap-2 sm:contents">
             <!-- Mobile: Secondary buttons (icon only) -->
-            <div class="flex items-center gap-2 md:contents">
+            <div class="flex max-w-full flex-wrap items-center gap-2 sm:contents">
               <!-- Refresh Button -->
               <button
                 @click="loadUsers"
                 :disabled="loading"
                 class="btn btn-secondary px-2 md:px-3"
                 :title="t('common.refresh')"
+                :aria-label="t('common.refresh')"
               >
                 <Icon name="refresh" size="md" :class="loading ? 'animate-spin' : ''" />
               </button>
@@ -146,7 +148,7 @@
                 data-test="enable-user-order"
                 @click="enableManualOrder"
               >
-                <Icon name="arrowsUpDown" size="sm" class="md:mr-1.5" />
+                <Icon name="arrowsUpDown" size="sm" />
                 <span class="hidden md:inline">{{ t('common.enableOrder') }}</span>
               </button>
               <!-- Filter Settings Dropdown -->
@@ -155,20 +157,24 @@
                   @click="showFilterDropdown = !showFilterDropdown"
                   class="btn btn-secondary px-2 md:px-3"
                   :title="t('admin.users.filterSettings')"
+                  :aria-label="t('admin.users.filterSettings')"
+                  :aria-expanded="showFilterDropdown"
                 >
-                  <Icon name="filter" size="sm" class="md:mr-1.5" />
+                  <Icon name="filter" size="sm" />
                   <span class="hidden md:inline">{{ t('admin.users.filterSettings') }}</span>
                 </button>
                 <!-- Dropdown menu -->
                 <div
                   v-if="showFilterDropdown"
-                  class="absolute left-0 top-full z-50 mt-1 max-h-80 w-48 overflow-y-auto rounded-lg border border-gray-200 bg-white py-1 shadow-lg dark:border-dark-600 dark:bg-dark-800 lg:left-auto lg:right-0"
+                  ref="filterPanelRef"
+                  class="absolute z-50 w-48 overflow-y-auto overscroll-contain rounded-lg border border-gray-200 bg-white py-1 shadow-lg [overflow-wrap:anywhere] dark:border-dark-600 dark:bg-dark-800"
                 >
                   <!-- Built-in filters -->
                   <button
                     v-for="filter in builtInFilters"
                     :key="filter.key"
                     @click="toggleBuiltInFilter(filter.key)"
+                    :aria-pressed="visibleFilters.has(filter.key)"
                     class="flex w-full items-center justify-between px-4 py-2 text-left text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-dark-700"
                   >
                     <span>{{ filter.name }}</span>
@@ -190,6 +196,7 @@
                     v-for="attr in filterableAttributes"
                     :key="attr.id"
                     @click="toggleAttributeFilter(attr)"
+                    :aria-pressed="visibleFilters.has(`attr_${attr.id}`)"
                     class="flex w-full items-center justify-between px-4 py-2 text-left text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-dark-700"
                   >
                     <span>{{ attr.name }}</span>
@@ -209,8 +216,10 @@
                   @click="showColumnDropdown = !showColumnDropdown"
                   class="btn btn-secondary px-2 md:px-3"
                   :title="t('admin.users.columnSettings')"
+                  :aria-label="t('admin.users.columnSettings')"
+                  :aria-expanded="showColumnDropdown"
                 >
-                  <svg class="h-4 w-4 md:mr-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5">
+                  <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M9 4.5v15m6-15v15m-10.875 0h15.75c.621 0 1.125-.504 1.125-1.125V5.625c0-.621-.504-1.125-1.125-1.125H4.125C3.504 4.5 3 5.004 3 5.625v12.75c0 .621.504 1.125 1.125 1.125z" />
                   </svg>
                   <span class="hidden md:inline">{{ t('admin.users.columnSettings') }}</span>
@@ -218,12 +227,14 @@
                 <!-- Dropdown menu -->
                 <div
                   v-if="showColumnDropdown"
-                  class="absolute left-0 top-full z-50 mt-1 max-h-80 w-48 overflow-y-auto rounded-lg border border-gray-200 bg-white py-1 shadow-lg dark:border-dark-600 dark:bg-dark-800 lg:left-auto lg:right-0"
+                  ref="columnPanelRef"
+                  class="absolute z-50 w-48 overflow-y-auto overscroll-contain rounded-lg border border-gray-200 bg-white py-1 shadow-lg [overflow-wrap:anywhere] dark:border-dark-600 dark:bg-dark-800"
                 >
                   <button
                     v-for="col in toggleableColumns"
                     :key="col.key"
                     :disabled="isForcedVisibleColumn(col.key)"
+                    :aria-pressed="isColumnVisible(col.key)"
                     @click="toggleColumn(col.key)"
                     :class="[
                       'flex w-full items-center justify-between px-4 py-2 text-left text-sm',
@@ -249,36 +260,37 @@
                 @click="showAttributesModal = true"
                 class="btn btn-secondary px-2 md:px-3"
                 :title="t('admin.users.attributes.configButton')"
+                :aria-label="t('admin.users.attributes.configButton')"
               >
-                <Icon name="cog" size="sm" class="md:mr-1.5" />
+                <Icon name="cog" size="sm" />
                 <span class="hidden md:inline">{{ t('admin.users.attributes.configButton') }}</span>
               </button>
             </div>
 
             <button
               v-if="selectedCount > 0"
-              class="btn btn-secondary flex-1 md:flex-initial"
+              class="btn btn-secondary flex-1 sm:flex-initial"
               data-test="bulk-edit-limits"
               @click="showBulkEditModal = true"
             >
-              <Icon name="users" size="md" class="mr-2" />
+              <Icon name="users" size="md" class="shrink-0" />
               {{ t('admin.users.bulkLimits.action', { count: selectedCount }) }}
             </button>
 
             <button
               v-if="selectedCount > 0"
-              class="btn btn-danger flex-1 md:flex-initial"
+              class="btn btn-danger flex-1 sm:flex-initial"
               data-test="bulk-delete-users"
               :disabled="bulkDeleting"
               @click="bulkDeleteIds = [...selectedIds]"
             >
-              <Icon name="trash" size="md" class="mr-2" />
+              <Icon name="trash" size="md" class="shrink-0" />
               {{ t('admin.users.bulkDelete.action', { count: selectedCount }) }}
             </button>
 
             <!-- Create User Button (full width on mobile, auto width on desktop) -->
-            <button @click="showCreateModal = true" class="btn btn-primary flex-1 whitespace-nowrap md:flex-initial">
-              <Icon name="plus" size="md" class="mr-2 shrink-0" />
+            <button @click="showCreateModal = true" class="btn btn-primary flex-1 whitespace-nowrap sm:flex-initial">
+              <Icon name="plus" size="md" class="shrink-0" />
               {{ t('admin.users.createUser') }}
             </button>
           </div>
@@ -289,6 +301,9 @@
       <template #table>
         <DataTable
           ref="userTable"
+          sticky-through="email"
+          sticky-actions-column
+          compact
           :columns="[orderColumn, ...columns]"
           :row-draggable="canDrag"
           @reorder="reorder"
@@ -314,7 +329,7 @@
             >⠿</span>
           </template>
           <template #cell-email="{ value }">
-            <div class="flex items-center gap-2">
+            <div class="flex min-w-0 items-center gap-1.5 md:max-w-[13rem]">
               <div
                 class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary-100 dark:bg-primary-900/30"
               >
@@ -322,12 +337,12 @@
                   {{ value.charAt(0).toUpperCase() }}
                 </span>
               </div>
-              <span class="min-w-0 [overflow-wrap:anywhere] font-medium text-gray-900 dark:text-white">{{ value }}</span>
+              <span :title="value" class="min-w-0 whitespace-normal font-medium text-gray-900 [overflow-wrap:anywhere] dark:text-white">{{ value }}</span>
             </div>
           </template>
 
           <template #cell-username="{ value }">
-            <span class="text-sm text-gray-700 dark:text-gray-300">{{ value || '-' }}</span>
+            <span :title="value" class="block max-w-[12rem] whitespace-normal text-sm text-gray-700 [overflow-wrap:anywhere] dark:text-gray-300">{{ value || '-' }}</span>
           </template>
 
           <template #cell-notes="{ value }">
@@ -634,7 +649,7 @@
           </template>
 
           <template #cell-actions="{ row }">
-            <div class="flex items-center gap-1">
+            <div class="flex flex-wrap items-center gap-0.5">
               <!-- Edit Button -->
               <button
                 @click="handleEdit(row)"
@@ -663,6 +678,8 @@
               <!-- More Actions Menu Trigger -->
               <button
                 @click="openActionMenu(row, $event)"
+                @keydown.esc="closeActionMenu"
+                :aria-expanded="activeMenuId === row.id"
                 class="action-menu-trigger flex flex-col items-center gap-0.5 rounded-lg p-1.5 text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-900 dark:hover:bg-dark-700 dark:hover:text-white"
                 :class="{ 'bg-gray-100 text-gray-900 dark:bg-dark-700 dark:text-white': activeMenuId === row.id }"
               >
@@ -700,8 +717,16 @@
     <Teleport to="body">
       <div
         v-if="activeMenuId !== null && menuPosition"
-        class="action-menu-content fixed z-[9999] w-48 overflow-hidden rounded-xl bg-white shadow-lg ring-1 ring-black/5 dark:bg-dark-800 dark:ring-white/10"
-        :style="{ top: menuPosition.top + 'px', left: menuPosition.left + 'px' }"
+        ref="actionPanelRef"
+        class="action-menu-content fixed z-[9999] overflow-y-auto overscroll-contain rounded-xl bg-white shadow-lg ring-1 ring-black/5 dark:bg-dark-800 dark:ring-white/10"
+        :style="{
+          top: menuPosition.top == null ? undefined : menuPosition.top + 'px',
+          bottom: menuPosition.bottom == null ? undefined : menuPosition.bottom + 'px',
+          left: menuPosition.left + 'px',
+          width: menuPosition.width + 'px',
+          maxHeight: menuPosition.maxHeight + 'px'
+        }"
+        @keydown.esc.stop.prevent="dismissActionMenu"
       >
         <div class="py-1">
           <template v-for="user in users" :key="user.id">
@@ -816,7 +841,9 @@
 
 <script setup lang="ts">
 import { useDisplayOrder } from '@/composables/useDisplayOrder'
-import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
+import { useAnchoredPanel } from '@/composables/useAnchoredPanel'
+import { getFloatingPanelPosition, type FloatingPanelPosition } from '@/utils/floatingPanel'
+import { ref, reactive, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
@@ -1159,6 +1186,8 @@ const visibleFilters = reactive<Set<string>>(new Set())
 // Dropdown states
 const showFilterDropdown = ref(false)
 const showColumnDropdown = ref(false)
+const filterPanelRef = useAnchoredPanel(showFilterDropdown)
+const columnPanelRef = useAnchoredPanel(showColumnDropdown)
 
 // Dropdown refs for click outside detection
 const filterDropdownRef = ref<HTMLElement | null>(null)
@@ -1440,7 +1469,9 @@ const refreshCurrentPageSecondaryData = () => {
 
 // Action Menu State
 const activeMenuId = ref<number | null>(null)
-const menuPosition = ref<{ top: number; left: number } | null>(null)
+const menuPosition = ref<FloatingPanelPosition | null>(null)
+const actionPanelRef = ref<HTMLElement | null>(null)
+let actionTrigger: HTMLElement | null = null
 
 const openActionMenu = (user: AdminUser, e: MouseEvent) => {
   if (activeMenuId.value === user.id) {
@@ -1452,52 +1483,30 @@ const openActionMenu = (user: AdminUser, e: MouseEvent) => {
       return
     }
 
-    const rect = target.getBoundingClientRect()
-    const menuWidth = 200
-    const menuHeight = 240
-    const padding = 8
-    const viewportWidth = window.innerWidth
-    const viewportHeight = window.innerHeight
-
-    let left, top
-
-    if (viewportWidth < 768) {
-      // 居中显示,水平位置
-      left = Math.max(padding, Math.min(
-        rect.left + rect.width / 2 - menuWidth / 2,
-        viewportWidth - menuWidth - padding
-      ))
-
-      // 优先显示在按钮下方
-      top = rect.bottom + 4
-
-      // 如果下方空间不够,显示在上方
-      if (top + menuHeight > viewportHeight - padding) {
-        top = rect.top - menuHeight - 4
-        // 如果上方也不够,就贴在视口顶部
-        if (top < padding) {
-          top = padding
-        }
-      }
-    } else {
-      left = Math.max(padding, Math.min(
-        e.clientX - menuWidth,
-        viewportWidth - menuWidth - padding
-      ))
-      top = e.clientY
-      if (top + menuHeight > viewportHeight - padding) {
-        top = viewportHeight - menuHeight - padding
-      }
-    }
-
-    menuPosition.value = { top, left }
+    // 鼠标、键盘和触摸都以按钮为锚点，横屏空间不足时允许滚动完整菜单。
+    actionTrigger = target
+    menuPosition.value = getFloatingPanelPosition(target.getBoundingClientRect(), window.innerWidth, window.innerHeight, {
+      maxWidth: 224,
+      viewportPadding: 8,
+      gap: 4,
+      mobileBreakpoint: 0,
+      minComfortableHeight: 336,
+      maxHeightRatio: 0.95
+    })
     activeMenuId.value = user.id
+    void nextTick(() => actionPanelRef.value?.querySelector('button')?.focus({ preventScroll: true }))
   }
 }
 
 const closeActionMenu = () => {
   activeMenuId.value = null
   menuPosition.value = null
+  actionTrigger = null
+}
+
+const dismissActionMenu = () => {
+  actionTrigger?.focus({ preventScroll: true })
+  closeActionMenu()
 }
 
 // Close menu when clicking outside
@@ -1874,8 +1883,9 @@ const handleWithdrawFromHistory = () => {
   }
 }
 
-// 滚动时关闭菜单
-const handleScroll = () => {
+// 只在菜单外滚动时关闭，保留短视口内访问末项的能力。
+const handleScroll = (event: Event) => {
+  if (activeMenuId.value === null || (event.target instanceof Node && actionPanelRef.value?.contains(event.target))) return
   closeActionMenu()
 }
 
@@ -1892,11 +1902,13 @@ onMounted(async () => {
   }
   document.addEventListener('click', handleClickOutside)
   window.addEventListener('scroll', handleScroll, true)
+  window.addEventListener('resize', closeActionMenu)
 })
 
 onUnmounted(() => {
   document.removeEventListener('click', handleClickOutside)
   window.removeEventListener('scroll', handleScroll, true)
+  window.removeEventListener('resize', closeActionMenu)
   clearTimeout(searchTimeout)
   abortController?.abort()
 })

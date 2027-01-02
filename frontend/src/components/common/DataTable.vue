@@ -1,5 +1,10 @@
 <template>
-  <div v-if="!isDesktopViewport" class="space-y-3">
+  <div
+    v-if="useCards"
+    ref="cardWrapperRef"
+    class="space-y-3"
+    :class="{ 'dt-compact': compact, 'dt-card-scroll': isDesktopViewport }"
+  >
     <template v-if="loading">
       <div v-for="i in 5" :key="i" class="rounded-lg border border-gray-200 bg-white p-4 dark:border-dark-700 dark:bg-dark-900">
         <div class="space-y-3">
@@ -82,7 +87,7 @@
               </slot>
             </div>
           </div>
-          <div v-if="hasActionsColumn" class="border-t border-gray-200 pt-3 dark:border-dark-700">
+          <div v-if="hasActionsColumn" class="dt-actions border-t border-gray-200 pt-3 dark:border-dark-700">
             <slot name="cell-actions" :row="row" :value="row['actions']" :expanded="actionsExpanded"></slot>
           </div>
         </div>
@@ -95,6 +100,7 @@
     ref="tableWrapperRef"
     class="table-wrapper"
     :class="{
+      'dt-compact': compact,
       'actions-expanded': actionsExpanded,
       'is-scrollable': isScrollable
     }"
@@ -106,6 +112,7 @@
             v-if="selectable"
             scope="col"
             class="sticky-header-cell w-11 min-w-11 px-3 py-3 text-center"
+            :class="selectionClasses"
           >
             <input
               type="checkbox"
@@ -121,12 +128,14 @@
             v-for="(column, index) in columns"
             :key="column.key"
             scope="col"
+            :data-column="column.key"
+            :style="columnLayout[index].style"
             :aria-sort="column.sortable ? getColumnAriaSort(column.key) : undefined"
             :class="[
               'sticky-header-cell py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500 dark:text-dark-400',
               getAdaptivePaddingClass(),
               { 'cursor-pointer hover:bg-gray-100 dark:hover:bg-dark-700': column.sortable },
-              getStickyColumnClass(column, index),
+              columnLayout[index].classes,
               column.class
             ]"
             @click="column.sortable && handleSort(column.key)"
@@ -169,10 +178,14 @@
       <tbody class="table-body divide-y divide-[var(--vsve-kumo-hairline)] bg-[var(--vsve-kumo-base)]">
         <!-- Loading skeleton -->
         <tr v-if="loading" v-for="i in 5" :key="i">
-          <td v-if="selectable" class="w-11 min-w-11 px-3 py-4">
+          <td v-if="selectable" class="w-11 min-w-11 px-3 py-4" :class="selectionClasses">
             <div class="mx-auto h-4 w-4 animate-pulse rounded bg-gray-200 dark:bg-dark-700"></div>
           </td>
-          <td v-for="column in columns" :key="column.key" :class="['whitespace-nowrap py-4', getAdaptivePaddingClass()]">
+          <td
+            v-for="(column, index) in columns" :key="column.key"
+            :class="['whitespace-nowrap py-4', getAdaptivePaddingClass(), columnLayout[index].classes, column.class]"
+            :style="columnLayout[index].style"
+          >
             <div class="animate-pulse">
               <div class="h-4 w-3/4 rounded bg-gray-200 dark:bg-dark-700"></div>
             </div>
@@ -232,7 +245,7 @@
             @dragend="resetDragState"
             @click="clickableRows && emit('rowClick', item.row)"
           >
-            <td v-if="selectable" class="w-11 min-w-11 px-3 py-4 text-center">
+            <td v-if="selectable" class="w-11 min-w-11 px-3 py-4 text-center" :class="selectionClasses">
               <input
                 type="checkbox"
                 class="h-4 w-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500 dark:border-dark-600 dark:bg-dark-800"
@@ -246,10 +259,12 @@
             <td
               v-for="(column, colIndex) in columns"
               :key="column.key"
+              :data-column="column.key"
+              :style="columnLayout[colIndex].style"
               :class="[
                 'whitespace-nowrap py-4 text-sm text-gray-900 dark:text-gray-100',
                 getAdaptivePaddingClass(),
-                getStickyColumnClass(column, colIndex),
+                columnLayout[colIndex].classes,
                 column.class
               ]"
             >
@@ -299,6 +314,10 @@ const emit = defineEmits<{
 
 // 表格容器引用
 const tableWrapperRef = ref<HTMLElement | null>(null)
+const cardWrapperRef = ref<HTMLElement | null>(null)
+// 平板展开侧栏后，可用宽度可能远小于视口。两侧固定会挤占数据区时沿用卡片。
+const narrowContainer = ref(false)
+const useCards = computed(() => !isDesktopViewport.value || (props.compact && narrowContainer.value))
 const isScrollable = ref(false)
 const actionsColumnNeedsExpanding = ref(false)
 
@@ -332,7 +351,7 @@ const checkScrollable = () => {
 
 // 检查操作列是否需要展开
 const checkActionsColumnWidth = () => {
-  if (!props.expandableActions) {
+  if (props.compact || !props.expandableActions) {
     actionsColumnNeedsExpanding.value = false
     actionsExpanded.value = false
     return
@@ -396,21 +415,49 @@ const detachDesktopTableTracking = () => {
   }
 }
 
-const attachDesktopTableTracking = () => {
+// 只测量表头，不随行数增加工作量。读取布局宽度避免入场动画的 scale 影响固定列。
+const measureTable = () => {
+  const wrapper = tableWrapperRef.value ?? cardWrapperRef.value
+  if (!wrapper) return
+  if (props.compact && wrapper.offsetWidth) narrowContainer.value = wrapper.offsetWidth < 600
+  if (!tableWrapperRef.value) return
   checkScrollable()
   checkActionsColumnWidth()
-  if (tableWrapperRef.value && typeof ResizeObserver !== 'undefined') {
-    resizeObserver = new ResizeObserver(() => {
-      checkScrollable()
-      checkActionsColumnWidth()
-    })
-    resizeObserver.observe(tableWrapperRef.value)
-  } else {
-    // 降级方案：不支持 ResizeObserver 时使用 window resize
-    resizeHandler = () => {
-      checkScrollable()
-      checkActionsColumnWidth()
+  const headers = wrapper.querySelectorAll<HTMLElement>('thead .sticky-col')
+  let left = 0
+  let right = 0
+  const offsets: number[] = []
+  for (const header of headers) {
+    const width = parseFloat(getComputedStyle(header).width) || header.offsetWidth
+    if (header.classList.contains('sticky-col-right')) {
+      right = width
+    } else {
+      offsets.push(left)
+      left += width
     }
+  }
+  // 整列共用偏移，包含内置勾选框、自定义勾选框、排序手柄等任意前置列。
+  offsets.forEach((offset, i) => wrapper.style.setProperty(`--dt-left-${i}`, `${offset}px`))
+  // 给键盘导航留出两侧空间，避免聚焦中间列时按钮落在固定列下方。
+  wrapper.style.scrollPaddingLeft = left ? `${left}px` : ''
+  wrapper.style.scrollPaddingRight = right ? `${right}px` : ''
+}
+
+const attachDesktopTableTracking = () => {
+  detachDesktopTableTracking()
+  const wrapper = tableWrapperRef.value ?? cardWrapperRef.value
+  if (!wrapper || !isDesktopViewport.value) return
+  measureTable()
+  if (typeof ResizeObserver !== 'undefined') {
+    const observer = new ResizeObserver(measureTable)
+    resizeObserver = observer
+    observer.observe(wrapper)
+    // 切语言、异步数据和字体加载都可能只改变列宽而不改变容器宽度。
+    if (tableWrapperRef.value && (pinnedCount.value || props.stickyActionsColumn)) {
+      wrapper.querySelectorAll('table, thead .sticky-col').forEach(el => observer.observe(el))
+    }
+  } else {
+    resizeHandler = measureTable
     window.addEventListener('resize', resizeHandler)
   }
 }
@@ -448,7 +495,10 @@ interface Props {
   data: any[]
   loading?: boolean
   stickyFirstColumn?: boolean
+  /** Pin every visible column up to and including this identity key. */
+  stickyThrough?: string
   stickyActionsColumn?: boolean
+  compact?: boolean
   expandableActions?: boolean
   actionsCount?: number // 操作按钮总数，用于判断是否需要展开功能
   rowKey?: string | ((row: any) => string | number)
@@ -725,26 +775,44 @@ const columnsSignature = computed(() =>
   props.columns.map((column) => `${column.key}:${column.sortable ? '1' : '0'}`).join('|')
 )
 
+const pinnedCount = computed(() => {
+  if (props.stickyThrough) return props.columns.findIndex(col => col.key === props.stickyThrough) + 1
+  if (!props.stickyFirstColumn) return 0
+  return props.columns[0]?.key === 'select' ? 2 : 1
+})
+const selectionClasses = computed(() => ({
+  'dt-tool': true,
+  'sticky-col sticky-col-left': pinnedCount.value > 0
+}))
+const columnLayout = computed(() => props.columns.map((column, index) => {
+  const right = props.stickyActionsColumn && column.key === 'actions'
+  const left = !right && index < pinnedCount.value
+  const position = index + Number(props.selectable)
+  return {
+    classes: {
+      'dt-tool': column.key === 'select' || column.key === 'sort_order',
+      'dt-actions': column.key === 'actions',
+      'sticky-col': left || right,
+      'sticky-col-left': left,
+      'sticky-col-edge': left && index === pinnedCount.value - 1,
+      'sticky-col-right': right
+    },
+    style: left && position ? { left: `var(--dt-left-${position}, 0px)` } : undefined
+  }
+}))
+
 watch(
-  isDesktopViewport,
-  async (isDesktop) => {
-    detachDesktopTableTracking()
-    if (!isDesktop) return
-    await nextTick()
-    attachDesktopTableTracking()
-  },
-  { immediate: true, flush: 'post' }
+  [tableWrapperRef, cardWrapperRef, isDesktopViewport, columnsSignature, pinnedCount,
+    () => props.stickyActionsColumn, () => props.selectable, () => props.compact],
+  attachDesktopTableTracking,
+  { flush: 'post' }
 )
 
 // 数据/列变化时重新检查滚动状态
 // 注意：不能监听 actionsExpanded，因为 checkActionsColumnWidth 会临时修改它，会导致无限循环
 watch(
-  [() => props.data.length, columnsSignature],
-  async () => {
-    await nextTick()
-    checkScrollable()
-    checkActionsColumnWidth()
-  },
+  () => props.data.length,
+  measureTable,
   { flush: 'post' }
 )
 
@@ -840,7 +908,7 @@ const toggleAllVisible = (checked: boolean) => {
 // 是否启用虚拟化:仅桌面端且行数超过阈值时开启。小列表全量渲染,彻底绕开虚拟器的
 // 估算/测量/滚动补偿链路,消除可变行高导致的滚动抖动。
 const shouldVirtualize = computed(() =>
-  isDesktopViewport.value && (sortedData.value?.length ?? 0) > (props.virtualizeThreshold ?? 100)
+  !useCards.value && (sortedData.value?.length ?? 0) > (props.virtualizeThreshold ?? 100)
 )
 
 const rowVirtualizer = useVirtualizer(computed(() => ({
@@ -934,38 +1002,6 @@ const hasActionsColumn = computed(() => {
   return props.columns.some(column => column.key === 'actions')
 })
 
-const hasSelectColumn = computed(() => {
-  return props.columns.length > 0 && props.columns[0].key === 'select'
-})
-
-// 生成固定列的 CSS 类
-const getStickyColumnClass = (column: Column, index: number) => {
-  const classes: string[] = []
-
-  if (props.stickyFirstColumn) {
-    // 如果第一列是勾选列，固定前两列（勾选+名称）
-    if (hasSelectColumn.value) {
-      if (index === 0) {
-        classes.push('sticky-col sticky-col-left-first')
-      } else if (index === 1) {
-        classes.push('sticky-col sticky-col-left-second')
-      }
-    } else {
-      // 否则只固定第一列
-      if (index === 0) {
-        classes.push('sticky-col sticky-col-left')
-      }
-    }
-  }
-
-  // 操作列固定（最后一列）
-  if (props.stickyActionsColumn && column.key === 'actions') {
-    classes.push('sticky-col sticky-col-right')
-  }
-
-  return classes.join(' ')
-}
-
 // 根据列数自适应调整内边距
 const getAdaptivePaddingClass = () => {
   const columnCount = props.columns.length
@@ -1040,13 +1076,55 @@ defineExpose({
 <style scoped>
 /* 表格横向滚动 */
 .table-wrapper {
-  --select-col-width: 52px; /* 勾选列宽度：px-6 (24px*2) + checkbox (16px) */
   position: relative;
   overflow-x: auto;
   overflow-y: auto;
   flex: 1;
   min-height: 0;
   isolation: isolate;
+}
+
+/* 密集管理表单独收紧间距，普通列表和虚拟占位行保留原来的高度。 */
+.table-wrapper.dt-compact th {
+  padding: 0.5rem 0.625rem;
+}
+.table-wrapper.dt-compact td[data-column],
+.table-wrapper.dt-compact td.dt-tool {
+  padding: 0.375rem 0.625rem;
+}
+.table-wrapper.dt-compact :is(th, td).dt-tool {
+  width: 2.5rem;
+  padding-inline: 0.375rem;
+  text-align: center;
+}
+.table-wrapper.dt-compact :is(th, td).dt-actions {
+  /* 操作按钮是同一行的可用控件，不能让表格算法把它压成 0 宽导致按钮重叠。 */
+  width: max-content;
+  min-width: 13rem;
+  padding-inline: 0.5rem;
+}
+.table-wrapper.dt-compact :is(th.dt-tool, th.dt-actions) > div {
+  justify-content: center;
+}
+.dt-compact .dt-actions > :deep(div) {
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.dt-compact .dt-actions :deep(button) {
+  justify-content: center;
+}
+/* 窄分屏仍在桌面固定高度的父容器中，需要自己的纵向滚动区。 */
+.dt-card-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0.5rem;
+}
+@media (pointer: coarse), (max-width: 767px) {
+  .dt-compact .dt-actions :deep(button) {
+    min-height: 44px;
+    min-width: 44px;
+  }
 }
 
 /* 表头容器，确保在滚动时覆盖表体内容 */
@@ -1085,19 +1163,9 @@ defineExpose({
   z-index: 20; /* 表体固定列 */
 }
 
-/* 单列固定（无勾选列时） */
+/* 前置列从表格左边缘连续排列，具体偏移由表头测量结果给出。 */
 .sticky-col-left {
   left: 0;
-}
-
-/* 双列固定（有勾选列时）：第一列（勾选） */
-.sticky-col-left-first {
-  left: 0;
-}
-
-/* 双列固定（有勾选列时）：第二列（名称） */
-.sticky-col-left-second {
-  left: var(--select-col-width);
 }
 
 /* 操作列固定 */
@@ -1120,17 +1188,16 @@ tbody .sticky-col {
 }
 
 /* hover 状态保持 */
-tbody tr:hover .sticky-col {
+tbody tr:is(:hover, :focus-within) .sticky-col {
   background-color: var(--vsve-kumo-elevated);
 }
 
-.dark tbody tr:hover .sticky-col {
+.dark tbody tr:is(:hover, :focus-within) .sticky-col {
   background-color: var(--vsve-kumo-recessed);
 }
 
 /* 显式开启 sticky 时的克制 1px 边界线（取消厚重阴影割裂感） */
-.is-scrollable .sticky-col-left::after,
-.is-scrollable .sticky-col-left-second::after {
+.is-scrollable .sticky-col-edge::after {
   content: '';
   position: absolute;
   top: 0;

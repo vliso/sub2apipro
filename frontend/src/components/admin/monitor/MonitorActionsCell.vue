@@ -1,5 +1,5 @@
 <template>
-  <div class="flex items-center gap-1">
+  <div class="flex flex-wrap items-center gap-1 md:max-w-64 xl:max-w-none">
     <button
       @click="$emit('run', row)"
       :disabled="running"

@@ -2,12 +2,10 @@
   <AppLayout>
     <TablePageLayout>
       <template #filters>
-        <div
-          class="flex flex-col justify-between gap-4 lg:flex-row lg:items-start"
-        >
-          <!-- Left: fuzzy search + filters (can wrap to multiple lines) -->
-          <div class="flex flex-1 flex-wrap items-center gap-3">
-            <div class="relative w-full sm:w-64">
+        <!-- 窄屏筛选分两列，宽屏与操作共用可换行的工具栏。 -->
+        <div class="flex min-w-0 flex-wrap items-center gap-2">
+          <div class="grid w-full grid-cols-2 gap-2 sm:contents">
+            <div class="relative col-span-2 sm:w-52">
               <Icon
                 name="search"
                 size="md"
@@ -17,6 +15,7 @@
                 v-model="searchQuery"
                 type="text"
                 :placeholder="t('admin.groups.searchGroups')"
+                :aria-label="t('admin.groups.searchGroups')"
                 class="input pl-10"
                 @input="handleSearch"
               />
@@ -25,14 +24,14 @@
               v-model="filters.platform"
               :options="platformFilterOptions"
               :placeholder="t('admin.groups.allPlatforms')"
-              class="w-44"
+              class="min-w-0 sm:w-40"
               @change="loadGroups"
             />
             <Select
               v-model="filters.status"
               :options="statusOptions"
               :placeholder="t('admin.groups.allStatus')"
-              class="w-40"
+              class="min-w-0 sm:w-36"
               @change="loadGroups"
             />
             <Select
@@ -40,20 +39,19 @@
               v-model="filters.is_exclusive"
               :options="exclusiveOptions"
               :placeholder="t('admin.groups.allGroups')"
-              class="w-44"
+              class="col-span-2 min-w-0 sm:w-40"
               @change="loadGroups"
             />
           </div>
 
           <!-- Right: actions -->
-          <div
-            class="flex w-full flex-shrink-0 flex-wrap items-center justify-end gap-3 lg:w-auto"
-          >
+          <div class="flex max-w-full flex-wrap items-center gap-2">
             <button
               @click="loadGroups"
               :disabled="loading"
               class="btn btn-secondary"
               :title="t('common.refresh')"
+              :aria-label="t('common.refresh')"
             >
               <Icon
                 name="refresh"
@@ -67,8 +65,9 @@
                 @click="showColumnDropdown = !showColumnDropdown"
                 class="btn btn-secondary"
                 :title="t('admin.groups.columnSettings')"
+                :aria-label="t('admin.groups.columnSettings')"
               >
-                <Icon name="grid" size="md" class="mr-2" />
+                <Icon name="grid" size="md" />
                 <span class="hidden md:inline">{{
                   t("admin.groups.columnSettings")
                 }}</span>
@@ -82,6 +81,7 @@
                   v-for="col in toggleableColumns"
                   :key="col.key"
                   @click="toggleColumn(col.key)"
+                  :aria-pressed="isColumnVisible(col.key)"
                   class="flex w-full items-center justify-between px-4 py-2 text-left text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-dark-700"
                 >
                   <span>{{ col.label }}</span>
@@ -100,7 +100,7 @@
               class="btn btn-primary"
               data-tour="groups-create-btn"
             >
-              <Icon name="plus" size="md" class="mr-2" />
+              <Icon name="plus" size="md" />
               {{ t("admin.groups.createGroup") }}
             </button>
           </div>
@@ -109,6 +109,9 @@
 
       <template #table>
         <DataTable
+          sticky-through="name"
+          sticky-actions-column
+          compact
           :columns="[orderColumn, ...columns]"
           :row-draggable="canDrag"
           @reorder="reorder"
@@ -128,7 +131,7 @@
             >⠿</span>
           </template>
           <template #cell-name="{ value }">
-            <span class="font-medium text-gray-900 dark:text-white">{{
+            <span :title="value" class="block max-w-full whitespace-normal font-medium text-gray-900 [overflow-wrap:anywhere] md:max-w-[12rem] dark:text-white">{{
               value
             }}</span>
           </template>
@@ -387,7 +390,11 @@
           </template>
 
           <template #cell-actions="{ row }">
-            <div class="flex items-center gap-1">
+            <!-- 平板把完整动作排成两行，避免固定操作列覆盖中间数据。 -->
+            <div
+              class="group-row-actions flex flex-wrap items-stretch gap-0.5 xl:flex-nowrap"
+              :class="{ 'md:max-xl:grid md:max-xl:grid-cols-3': !authStore.isSimpleMode }"
+            >
               <button
                 @click="handleEdit(row)"
                 class="flex flex-col items-center gap-0.5 rounded-lg p-1.5 text-gray-500 transition-colors hover:bg-gray-100 hover:text-primary-600 dark:hover:bg-dark-700 dark:hover:text-primary-400"
@@ -6730,3 +6737,11 @@ const { canDrag, orderColumn, reorder } = useDisplayOrder(
   loadGroups
 )
 </script>
+
+<style scoped>
+/* 英文倍率与 RPM 标签按单词换行，保留完整操作名。 */
+.group-row-actions > button {
+  @apply max-w-[4.75rem] whitespace-normal px-1;
+  overflow-wrap: anywhere;
+}
+</style>
